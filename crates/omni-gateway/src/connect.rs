@@ -3936,12 +3936,12 @@ mod tests {
         assert_eq!(request.url, MUSE_DEVICE_URL);
         assert_eq!(request.method, "POST");
         assert_eq!(request.body, format!("client_id={MUSE_CLIENT_ID}"));
+        // 1.4.25's auth headers: never the inference `text/event-stream`, and
+        // no `x-api-version` on the device flow (`muse_fingerprint.rs`).
         for pair in [
-            ("Content-Type", "application/x-www-form-urlencoded"),
-            // JSON, not the profile's `text/event-stream`: these endpoints
-            // answer JSON and asking for SSE would be a lie.
-            ("Accept", "application/json"),
-            ("x-api-version", "1.0.0"),
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("accept", "*/*"),
+            ("user-agent", "muse-build/0.1.0"),
         ] {
             assert!(
                 request
@@ -4150,12 +4150,13 @@ mod tests {
         assert_eq!(sent[0].url, MUSE_TOKEN_URL);
         assert_eq!(sent[0].body, MUSE_EXCHANGE_BODY);
         // The mint is the one call the OAuth token is for, and it is sent an
-        // empty object, never an empty body (the live endpoint refuses "").
+        // object, never an empty body (the live endpoint refuses "").
         assert_eq!(sent[1].url, MUSE_MINT_URL);
-        assert_eq!(sent[1].body, "{}");
+        assert_eq!(sent[1].body, r#"{"onboard":false}"#);
         for pair in [
-            ("Authorization", "Bearer oauth-tok"),
-            ("Content-Type", "application/json"),
+            ("authorization", "Bearer oauth-tok"),
+            ("x-api-version", "1.0.0"),
+            ("content-type", "application/json"),
         ] {
             assert!(
                 sent[1]
@@ -4536,7 +4537,7 @@ mod tests {
         assert!(
             sent[1]
                 .headers
-                .contains(&("Authorization".to_owned(), "Bearer tok-2".to_owned()))
+                .contains(&("authorization".to_owned(), "Bearer tok-2".to_owned()))
         );
         let stored = store
             .credential(&key, "m1")

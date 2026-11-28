@@ -382,11 +382,12 @@ Translation invariants:
   `cch_matches_the_claude_code_runtime`,
   `crates/omni-providers/tests/anthropic_fingerprint_literals.rs`, `anthropic_codec.rs`
   `a_stored_id_salt_keys_the_ids_across_access_tokens`.
-- Captured client fingerprints (Codex, Claude Code, Antigravity, Grok, Kimi, Kilo, Qoder) move
-  version and shape together, only with a new capture (harnesses: `scripts/*-capture/`). Pins:
-  `crates/omni-providers/tests/fixtures/<client>-<version>.json` (Kilo: `kilo_codec.rs`). Claude's
-  version is single-copy `DEFAULT_CLI_VERSION` (`omni-crypto/src/cch.rs`). Muse is constructed
-  and knowingly stale (`muse/profile.rs` module doc); never bump its number alone (**unpinned**).
+- Captured client fingerprints (Codex, Claude Code, Antigravity, Grok, Kimi, Kilo, Qoder, Muse)
+  move version and shape together, only with a new capture (harnesses: `scripts/*-capture/`).
+  Pins: `crates/omni-providers/tests/fixtures/<client>-<version>.json` (Kilo: `kilo_codec.rs`;
+  Muse: `muse_fingerprint.rs`). Claude's version is single-copy `DEFAULT_CLI_VERSION`
+  (`omni-crypto/src/cch.rs`). Muse's session id is a keyed v7 thread id (`muse/codec.rs`
+  `session_id`); native reasoning reads the client's `include`, never the body's.
 - OpenAI chat ingress reads images from `messages[].images` (Ollama; non-image there refused) and
   `attachments`/`experimental_attachments` (non-image dropped); the payload's own magic bytes beat
   a declared type; remote URLs never fetched (`omni-dialects/src/ingress/openai.rs`).

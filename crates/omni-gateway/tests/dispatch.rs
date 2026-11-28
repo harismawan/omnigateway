@@ -1524,26 +1524,26 @@ async fn muse_registered_codec_dispatches_the_responses_stream() {
         assert!(
             calls[0]
                 .headers
-                .contains(&("Authorization".into(), "Bearer sk-up".into()))
+                .contains(&("authorization".into(), "Bearer sk-up".into()))
         );
         assert!(
             calls[0]
                 .headers
-                .contains(&("Accept".into(), "text/event-stream".into()))
+                .contains(&("accept".into(), "text/event-stream".into()))
         );
         let sent: serde_json::Value = serde_json::from_str(&calls[0].body).expect("body");
         assert_eq!(sent["model"], "muse-spark-1.3");
         assert_eq!(sent["stream"], true);
         assert_eq!(sent["store"], false);
         // The session header and the body's cache key name the same
-        // conversation.
+        // conversation, the key in 1.4.25's `tbh:main:<session>` shape.
         let session = calls[0]
             .headers
             .iter()
             .find(|(n, _)| n == "x-meta-ai-gateway-session-id")
             .map(|(_, v)| v.clone())
             .expect("session header");
-        assert_eq!(sent["prompt_cache_key"], session);
+        assert_eq!(sent["prompt_cache_key"], format!("tbh:main:{session}"));
     }
     flush(h).await;
 }

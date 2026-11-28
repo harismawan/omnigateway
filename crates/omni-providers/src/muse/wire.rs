@@ -177,12 +177,26 @@ pub fn to_muse_wire(req: &ChatRequest, model: &str) -> Encoded {
             message.role.as_str()
         };
 
+        // A message that is one text part goes as a bare string, which is
+        // how 1.4.25 writes every text turn, user and assistant alike; only
+        // a turn with images, files or several parts needs the array.
         let flush = |parts: &mut Vec<Value>, input: &mut Vec<Value>| {
             if !parts.is_empty() {
+                let mut content = Value::Array(std::mem::take(parts));
+                if let Value::Array(items) = &content
+                    && let [only] = items.as_slice()
+                    && matches!(
+                        only.get("type").and_then(Value::as_str),
+                        Some("input_text" | "output_text")
+                    )
+                    && let Some(text) = only.get("text").and_then(Value::as_str)
+                {
+                    content = json!(text);
+                }
                 input.push(json!({
                     "type": "message",
                     "role": role,
-                    "content": std::mem::take(parts),
+                    "content": content,
                 }));
             }
         };
@@ -374,6 +388,16 @@ pub fn to_muse_wire(req: &ChatRequest, model: &str) -> Encoded {
         _ => {}
     }
 
+    // On every request, as 1.4.25 sends it, whether or not the client asked:
+    // replaying reasoning needs it, and the codec decides from the client's
+    // own `include` whether the items go back to it (`codec.rs`). Before the
+    // vendor merge, so a client's own list replaces it.
+    omni_ir::deep::insert(
+        &mut body,
+        "include".into(),
+        json!(["reasoning.encrypted_content"]),
+    );
+
     let key = supplied_key(req).unwrap_or_else(|| {
         cache_key(
             req,
@@ -398,7 +422,8 @@ pub fn to_muse_wire(req: &ChatRequest, model: &str) -> Encoded {
     // the merge copies the client's bag verbatim, including a
     // `prompt_cache_key` that `supplied_key` already rejected — an empty
     // string, a number — so assigning first would let the merge put the
-    // rejected value back.
+    // rejected value back. The codec then replaces it with the session-shaped
+    // key 1.4.25 sends, derived from this one (`codec.rs` `session_id`).
     omni_ir::deep::insert(&mut body, "prompt_cache_key".into(), json!(key));
     Encoded {
         body,
