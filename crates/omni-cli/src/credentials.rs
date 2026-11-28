@@ -367,7 +367,7 @@ pub fn run(
         None
     };
     let store = crate::context::open(flags).map_err(|e| (1, e))?;
-    let rows = omni_control::credentials::cli_rows_for(&store, id.map(|s| s.as_str()))
+    let rows = omni_control::credentials::cli_public_rows_for(&store, id.map(|s| s.as_str()))
         .map_err(|e| (1, e))?;
     let color = !flags.contains_key("no-color")
         && std::env::var("NO_COLOR").unwrap_or_default().is_empty()
@@ -543,4 +543,71 @@ pub fn run(
         _ => unreachable!(),
     };
     Ok(jsjson::stringify_pretty(&out).expect("credential projection"))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    const SALT: &str = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210";
+
+    /// `omni credentials list|show --json` print `providerData` without the
+    /// secret keys `omni_control::credentials::SECRET_PROVIDER_DATA_KEYS`
+    /// names; the stored row keeps them.
+    #[test]
+    fn json_listings_omit_the_id_salt_and_the_row_keeps_it() {
+        struct Root(std::path::PathBuf);
+        impl Drop for Root {
+            fn drop(&mut self) {
+                drop(std::fs::remove_dir_all(&self.0));
+            }
+        }
+        let dir =
+            Root(std::env::temp_dir().join(format!("omni-cli-credentials-{}", std::process::id())));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        std::fs::write(
+            dir.0.join(".env"),
+            "OMNI_ENCRYPTION_KEY=cli-credentials-test-key-0123\n",
+        )
+        .unwrap();
+        let db = dir.0.join("omni.db");
+        let store = omni_store::SqliteStore::open(&db, 0).unwrap();
+        let data = format!(r#"{{"orgId":"org-1","idSalt":"{SALT}"}}"#);
+        store
+            .connection()
+            .execute(
+                "INSERT INTO credentials(id,provider,label,auth_type,provider_data,created_at,updated_at) VALUES ('c1','anthropic','claude','oauth',?1,0,0)",
+                [&data],
+            )
+            .unwrap();
+        drop(store);
+        let flags: HashMap<String, String> = [
+            ("root", dir.0.to_str().unwrap()),
+            ("db", db.to_str().unwrap()),
+            ("json", ""),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_owned(), v.to_owned()))
+        .collect();
+        let list = run("credentials-list", &flags, &[]).unwrap();
+        let show = run("credentials-show", &flags, &["c1".into()]).unwrap();
+        for out in [&list, &show] {
+            assert!(!out.contains("idSalt") && !out.contains(SALT), "{out}");
+        }
+        let list: serde_json::Value = serde_json::from_str(&list).unwrap();
+        let show: serde_json::Value = serde_json::from_str(&show).unwrap();
+        let public = serde_json::json!({"orgId":"org-1"});
+        assert_eq!(list["credentials"][0]["providerData"], public);
+        assert_eq!(show["providerData"], public);
+        let stored: String = rusqlite::Connection::open(&db)
+            .unwrap()
+            .query_row(
+                "SELECT provider_data FROM credentials WHERE id='c1'",
+                [],
+                |r| r.get(0),
+            )
+            .unwrap();
+        assert_eq!(stored, data);
+    }
 }

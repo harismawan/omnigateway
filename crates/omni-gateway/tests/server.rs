@@ -3546,3 +3546,80 @@ async fn admin_keys_models_settings_and_passwords_end_to_end() {
     assert_eq!(s, 401, "a password change ends the caller's own session");
     drop(stop(g).await);
 }
+
+/// `GET /api/credentials` renders `providerData` without its secret keys
+/// (`SECRET_PROVIDER_DATA_KEYS`, `omni-control/src/credentials.rs`) for an
+/// admin and a viewer alike, every other key intact; the stored row, which
+/// dispatch and refresh read, keeps the salt.
+#[tokio::test]
+async fn credential_listings_omit_the_id_salt_for_admin_and_viewer() {
+    const SALT: &str = "00112233445566778899aabbccddeeff00112233445566778899aabbccddeeff";
+    let g = boot().await;
+    // Disabled and tokenless, so no refresh or quota probe ever reaches out.
+    let data = format!(r#"{{"orgId":"org-9","idSalt":"{SALT}"}}"#);
+    rusqlite::Connection::open(&g.f.path)
+        .expect("open")
+        .execute(
+            "INSERT INTO credentials (id, provider, label, auth_type, enabled, tier, weight,
+                provider_data, created_at, updated_at)
+             VALUES ('salted','anthropic','claude','oauth',0,2,1,?,0,0)",
+            [&data],
+        )
+        .expect("credential");
+    let (s, h, _) = call(
+        &g.base,
+        "POST",
+        "/api/setup",
+        &[],
+        r#"{"password":"correct-horse-battery"}"#,
+    )
+    .await;
+    assert_eq!(s, 200);
+    let admin = format!("omni_admin={}", token_of(&set_cookie(&h).expect("cookie")));
+    let (s, _, b) = call(
+        &g.base,
+        "PUT",
+        "/api/settings/viewer-password",
+        &[("cookie", &admin)],
+        r#"{"password":"viewer-password-1"}"#,
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    let (s, h, b) = call(
+        &g.base,
+        "POST",
+        "/api/login",
+        &[],
+        r#"{"password":"viewer-password-1","mode":"viewer"}"#,
+    )
+    .await;
+    assert_eq!(s, 200, "{b}");
+    let viewer = format!("omni_admin={}", token_of(&set_cookie(&h).expect("cookie")));
+    for cookie in [&admin, &viewer] {
+        let (s, _, b) = call(
+            &g.base,
+            "GET",
+            "/api/credentials",
+            &[("cookie", cookie)],
+            "",
+        )
+        .await;
+        assert_eq!(s, 200, "{b}");
+        assert!(!b.contains("idSalt") && !b.contains(SALT), "{b}");
+        let listed: serde_json::Value = serde_json::from_str(&b).expect("credentials JSON");
+        let rows = listed["credentials"].as_array().expect("rows");
+        let row = |id: &str| rows.iter().find(|r| r["id"] == id).expect("row");
+        assert_eq!(
+            row("salted")["providerData"],
+            serde_json::json!({"orgId":"org-9"})
+        );
+        assert_eq!(row("salted")["provider"], "anthropic");
+        assert_eq!(row("c0")["providerData"]["endpointId"], "e0");
+    }
+    let store = omni_store::SqliteStore::open(&g.f.path, 0).expect("store");
+    let stored = store.list_credentials(&key()).expect("credentials");
+    let salted = stored.iter().find(|c| c.id == "salted").expect("salted");
+    assert_eq!(salted.provider_data["idSalt"], SALT);
+    drop(store);
+    drop(stop(g).await);
+}

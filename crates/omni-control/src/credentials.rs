@@ -29,6 +29,43 @@ fn sql_value(v: ValueRef<'_>) -> JsValue {
         ValueRef::Text(s) | ValueRef::Blob(s) => text(&String::from_utf8_lossy(s)),
     }
 }
+/// `providerData` keys that never leave the server. The criterion: a value the
+/// gateway holds only to *key* what it sends upstream (an HMAC key or salt, a
+/// signing key), so anyone holding it could predict those values for any
+/// conversation. `idSalt` keys the Codex (`openai/identity.rs`) and Anthropic
+/// (`anthropic/identity.rs`) session, prompt and thread ids. Identifiers sent
+/// upstream verbatim (Codex `accountId`/`installationId`, Grok `agentId`, Kimi
+/// `deviceId`, Kilo `orgId`, Qoder `machineId`/`uid`) are already on the wire
+/// and stay visible.
+pub const SECRET_PROVIDER_DATA_KEYS: &[&str] = &["idSalt"];
+
+/// Removes [`SECRET_PROVIDER_DATA_KEYS`] from one credential row's
+/// `providerData`, for every caller (admin, viewer, CLI). Rendering only:
+/// dispatch, refresh, reconnect merges, quota probes and doctor read the
+/// stored row, and a redacted row is never written back.
+pub(crate) fn redact_provider_data(row: &mut JsValue) {
+    let JsValue::Object(fields) = row else {
+        return;
+    };
+    for (key, value) in fields.iter_mut() {
+        if let JsValue::Object(data) = value
+            && key.iter().copied().eq("providerData".encode_utf16())
+        {
+            data.retain(|(name, _)| {
+                !SECRET_PROVIDER_DATA_KEYS
+                    .iter()
+                    .any(|secret| name.iter().copied().eq(secret.encode_utf16()))
+            });
+        }
+    }
+}
+
+/// Every row as rendered for a caller: [`redact_provider_data`] applied.
+fn public(mut rows: Vec<JsValue>) -> Vec<JsValue> {
+    rows.iter_mut().for_each(redact_provider_data);
+    rows
+}
+
 fn provider_data(raw: ValueRef<'_>, id: ValueRef<'_>) -> Result<JsValue> {
     crate::cli_cell::json(raw).map_err(|_| {
         Failure::internal(format!(
@@ -144,20 +181,30 @@ fn rows_with(
 pub fn list(s: &SqliteStore) -> Result<String> {
     Ok(stringify(&obj(vec![(
         "credentials",
-        JsValue::Array(rows(s, None)?),
+        JsValue::Array(public(rows(s, None)?)),
     )])))
 }
 /// CLI status propagates JSON.parse diagnostics; HTTP retains its safe failures.
 pub fn cli_list(s: &SqliteStore) -> std::result::Result<String, String> {
     Ok(stringify(&obj(vec![(
         "credentials",
-        JsValue::Array(cli_rows(s)?),
+        JsValue::Array(public(cli_rows(s)?)),
     )])))
 }
 pub fn cli_rows(s: &SqliteStore) -> std::result::Result<Vec<JsValue>, String> {
     cli_rows_for(s, None)
 }
+/// [`cli_rows_for`] as printed: secret `providerData` keys removed. Anything
+/// that writes a row back (reconnect merges) reads [`cli_rows_for`] instead.
+pub fn cli_public_rows_for(
+    s: &SqliteStore,
+    id: Option<&str>,
+) -> std::result::Result<Vec<JsValue>, String> {
+    cli_rows_for(s, id).map(public)
+}
 /// A show command must not parse metadata belonging to unrelated accounts.
+/// Every stored `providerData` key, for internal reads; print
+/// [`cli_public_rows_for`].
 pub fn cli_rows_for(
     s: &SqliteStore,
     id: Option<&str>,
@@ -830,6 +877,7 @@ fn check_endpoint(data: &JsValue, rows: Vec<JsValue>, cli: bool) -> Result<()> {
 }
 
 fn created(id: &str, input: CredentialInput, mut row: JsValue) -> String {
+    redact_provider_data(&mut row);
     if let JsValue::Object(fields) = &mut row {
         for (k, v) in fields {
             if k.iter().copied().eq("label".encode_utf16()) {
@@ -864,7 +912,7 @@ pub(crate) async fn pg_rows(
 pub async fn list_postgres(pg: &omni_store::pg::PgStore) -> Result<String> {
     Ok(stringify(&obj(vec![(
         "credentials",
-        JsValue::Array(pg_rows(pg, None).await?),
+        JsValue::Array(public(pg_rows(pg, None).await?)),
     )])))
 }
 
@@ -886,4 +934,85 @@ pub async fn create_postgres(
         .pop()
         .ok_or_else(|| Failure::internal("credential write not found"))?;
     Ok((id.clone(), created(&id, input, row)))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod tests {
+    use super::*;
+
+    const SALT: &str = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+
+    fn store() -> (tempfile::TempDir, SqliteStore) {
+        let dir = tempfile::tempdir().unwrap();
+        let store = SqliteStore::open(dir.path().join("omni.db"), 0).unwrap();
+        store
+            .connection()
+            .execute(
+                "INSERT INTO credentials(id,provider,label,auth_type,provider_data,created_at,updated_at) VALUES ('c','openai','codex','oauth',?1,0,0)",
+                [format!(
+                    r#"{{"accountId":"acct-1","installationId":"11111111-2222-4333-8444-555555555555","idSalt":"{SALT}"}}"#
+                )],
+            )
+            .unwrap();
+        (dir, store)
+    }
+
+    fn data(row: &JsValue) -> serde_json::Value {
+        serde_json::from_str(&stringify(get(row, "providerData").unwrap())).unwrap()
+    }
+
+    /// Every rendered credential row drops `idSalt` and keeps every other
+    /// `providerData` key; the internal reads still carry the stored salt.
+    #[test]
+    fn rendered_rows_drop_the_id_salt_and_internal_reads_keep_it() {
+        let (_dir, s) = store();
+        let public = serde_json::json!({
+            "accountId": "acct-1",
+            "installationId": "11111111-2222-4333-8444-555555555555",
+        });
+        for listed in [list(&s).unwrap(), cli_list(&s).unwrap()] {
+            assert!(
+                !listed.contains("idSalt") && !listed.contains(SALT),
+                "{listed}"
+            );
+            let listed: serde_json::Value = serde_json::from_str(&listed).unwrap();
+            assert_eq!(listed["credentials"][0]["providerData"], public);
+        }
+        let shown = cli_public_rows_for(&s, Some("c")).unwrap();
+        assert_eq!(data(&shown[0]), public);
+        for internal in [
+            rows(&s, None).unwrap(),
+            cli_rows_for(&s, Some("c")).unwrap(),
+            cli_rows(&s).unwrap(),
+        ] {
+            assert_eq!(data(&internal[0])["idSalt"], SALT);
+        }
+    }
+
+    #[test]
+    fn redaction_leaves_non_object_provider_data_and_other_fields_alone() {
+        for stored in [
+            JsValue::Null,
+            text("idSalt"),
+            JsValue::Array(vec![text(SALT)]),
+        ] {
+            let mut row = obj(vec![("id", text("c")), ("providerData", stored.clone())]);
+            redact_provider_data(&mut row);
+            assert_eq!(get(&row, "providerData"), Some(&stored));
+        }
+        let mut row = obj(vec![
+            ("idSalt", text(SALT)),
+            (
+                "providerData",
+                obj(vec![("idSalt", text(SALT)), ("orgId", text("o"))]),
+            ),
+        ]);
+        redact_provider_data(&mut row);
+        assert_eq!(get(&row, "idSalt"), Some(&text(SALT)));
+        assert_eq!(
+            get(&row, "providerData"),
+            Some(&obj(vec![("orgId", text("o"))]))
+        );
+    }
 }

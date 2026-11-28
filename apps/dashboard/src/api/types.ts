@@ -99,7 +99,10 @@ export type Credential = {
   /** Milliseconds since epoch, or null when the token does not expire. */
   expiresAt: number | null;
   accountEmail: string | null;
-  /** Provider-specific durable state, e.g. a custom account's `endpointId`. */
+  /**
+   * Provider-specific durable state, e.g. a custom account's `endpointId`. Secret keys
+   * (`SECRET_PROVIDER_DATA_KEYS`, e.g. `idSalt`) are removed server-side and never arrive.
+   */
   providerData: Record<string, unknown>;
   /** Why `enabled` is false. Null whenever the credential is enabled. */
   disabledReason: DisabledReason | null;
