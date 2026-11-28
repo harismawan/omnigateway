@@ -8,6 +8,10 @@ use serde_json::{Map, Value};
 /// tag, and it would go upstream on every request. The value is made up once
 /// at connect time and then frozen onto the credential — upstream needs it
 /// stable, not true.
+///
+/// v5-shaped, as 1.0.92's own `agent_id` is (a UUIDv5 over a machine hash,
+/// cached at `$GROK_HOME/agent_id`); here the name hashed is random.
+/// Credentials minted before this kept their v4 id, which stays frozen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrokDevice {
     pub agent_id: String,
@@ -15,7 +19,10 @@ pub struct GrokDevice {
 
 pub fn mint() -> GrokDevice {
     GrokDevice {
-        agent_id: omni_crypto::codex::random_uuid_v4(),
+        agent_id: omni_crypto::codex::uuid_v5(
+            omni_crypto::codex::NAMESPACE_OID,
+            &crate::oauth::random_state(),
+        ),
     }
 }
 

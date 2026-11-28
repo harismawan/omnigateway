@@ -6,9 +6,15 @@ tells you what Codex *can* send; only a capture tells you what it *does* send
 for a given model and entry point. This directory runs the real client against a
 local server that records every request byte for byte, with a synthetic login.
 
-Current measured release: **0.170.0** (2026-11-18), fixture
-`crates/omni-providers/tests/fixtures/codex-0.170.0.json`. See the design's "Current
-fingerprint" section for additions and deliberate gaps.
+Current measured release: **0.172.0** (2026-11-28), fixture
+`crates/omni-providers/tests/fixtures/codex-0.172.0.json`. See the design's "Current
+fingerprint" section for additions and deliberate gaps. Captured headers the gateway
+deliberately omits sit under the fixture's `notSent`.
+
+Install with `bun add` if there is no npm; check that the platform package
+(`@openai/codex-linux-x64`) arrived, since it is an optional dependency. To tell a
+release's change from a harness artefact, capture the previous release the same way
+into a separate directory and compare.
 
 Nothing here talks to OpenAI. The login is unsigned and fake, the server answers
 locally, and the captures never leave the machine.
@@ -95,7 +101,11 @@ committed**.
    changes the shape and a profile that only bumps the number is the
    half-fingerprint the design rules out.
 
-7. **Clean up:** stop the server, delete `$W` (CA key included).
+7. **Clean up:** stop the server, delete `$W` (CA key included). The TUI leaves a
+   managed `codex app-server` daemon running from
+   `$CODEX_HOME/packages/app-server-daemon/` (seen 2026-11-28; under 0.170.0 it was
+   a 0.172.0 build, so it tracks the latest release). Kill it too:
+   `ps -eo pid,args | grep app-server-daemon`.
 
 ## What a capture cannot tell you
 

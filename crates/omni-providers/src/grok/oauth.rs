@@ -49,11 +49,16 @@ pub struct Endpoints {
 /// Unauthenticated on purpose, and said so by the absence of any credential:
 /// discovery is what runs before there is anything to present. The host
 /// applies the short (15 second) deadline — a connect flow waits on it.
+///
+/// Captured from 1.0.92: `accept: */*` and the user agent, nothing else — no
+/// client-identity headers, no version.
 pub fn discovery_request() -> AuthRequest {
+    let mut extra = vec![("accept".into(), "*/*".into())];
+    extra.extend(super::profile::host_of(DISCOVERY_URL).map(|h| ("host".into(), h)));
     AuthRequest {
         url: DISCOVERY_URL.into(),
         method: "GET".into(),
-        headers: super::profile::headers(vec![("Accept".into(), "application/json".into())]),
+        headers: super::profile::auth_headers(extra),
         body: String::new(),
     }
 }
@@ -147,7 +152,8 @@ pub fn start(
     set("code_challenge", challenge);
     set("code_challenge_method", "S256");
     set("state", state);
-    set("nonce", &crate::oauth::random_state());
+    // 1.0.92 sends a UUIDv7 here (and as `state`, which the host mints).
+    set("nonce", &nonce());
     // xAI's own client identifies itself here. There is deliberately no
     // `plan` parameter: the widely copied `plan=generic&referrer=hermes-agent`
     // pair belongs to a different third-party product.
@@ -170,6 +176,16 @@ pub fn start(
     })
 }
 
+/// A random UUIDv7 stamped with now, the shape 1.0.92's nonce has.
+fn nonce() -> String {
+    let now_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
+    #[allow(clippy::cast_precision_loss)]
+    let now_ms = now_ms as f64;
+    omni_crypto::codex::uuid_v7_from(&crate::oauth::random_state(), now_ms)
+}
+
 /// Unpicks a pasted callback (`<code>#<state>`) and refuses a forged state
 /// BEFORE any discovery request: the code must never leave the process on a
 /// mismatch. Returns the trimmed raw code.
@@ -187,9 +203,12 @@ pub fn pasted_code(code: &str, pending: &PendingFlow) -> Result<String, GatewayE
     Ok(omni_ir::js::trim(raw_code).to_owned())
 }
 
+/// The code exchange: the one OAuth request 1.0.92 sends
+/// `x-grok-client-version` on. Body order as captured.
 pub fn exchange_request(raw_code: &str, pending: &PendingFlow, token_url: &str) -> AuthRequest {
     post_token(
         token_url,
+        true,
         &[
             ("grant_type", "authorization_code"),
             ("code", raw_code),
@@ -200,33 +219,42 @@ pub fn exchange_request(raw_code: &str, pending: &PendingFlow, token_url: &str) 
     )
 }
 
+/// The refresh grant as 1.0.92 sends it: no version header, and
+/// `refresh_token` before `client_id`.
 pub fn refresh_request(refresh_token: &str, token_url: &str) -> AuthRequest {
     post_token(
         token_url,
+        false,
         &[
             ("grant_type", "refresh_token"),
-            ("client_id", CLIENT_ID),
             ("refresh_token", refresh_token),
+            ("client_id", CLIENT_ID),
         ],
     )
 }
 
 /// The form post the token endpoint takes. Form-encoded, and with no
 /// client_secret: a public client has none to send.
-fn post_token(url: &str, pairs: &[(&str, &str)]) -> AuthRequest {
+fn post_token(url: &str, with_version: bool, pairs: &[(&str, &str)]) -> AuthRequest {
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs.iter().copied())
+        .finish();
+    let mut extra = Vec::new();
+    if with_version {
+        extra.push(super::profile::version_header());
+    }
+    extra.push((
+        "content-type".into(),
+        "application/x-www-form-urlencoded".into(),
+    ));
+    extra.push(("accept".into(), "*/*".into()));
+    extra.extend(super::profile::host_of(url).map(|h| ("host".into(), h)));
+    extra.push(("content-length".into(), body.len().to_string()));
     AuthRequest {
         url: url.into(),
         method: "POST".into(),
-        headers: super::profile::headers(vec![
-            (
-                "Content-Type".into(),
-                "application/x-www-form-urlencoded".into(),
-            ),
-            ("Accept".into(), "application/json".into()),
-        ]),
-        body: url::form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(pairs.iter().copied())
-            .finish(),
+        headers: super::profile::auth_headers(extra),
+        body,
     }
 }
 

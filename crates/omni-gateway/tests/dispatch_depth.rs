@@ -348,7 +348,7 @@ fn run_case(name: &'static str, anthropic: bool, mode: &'static str) {
                             if wire.len() >= end + 4 + size { break; }
                         }
                     }
-                    let path = if openai { "/v1/responses" } else if anthropic { "/v1/messages" } else { "/v1/chat/completions" };
+                    let path = if openai { "/v1/responses" } else if anthropic { "/v1/messages?beta=true" } else { "/v1/chat/completions" };
                     assert!(wire.starts_with(format!("POST {path} HTTP/1.1\r\n").as_bytes()), "codec destination");
                     assert!(wire.split(|b| *b != b'[').any(|w| w.len() == 39_980), "full deep payload reached HTTP");
                     if mode == "error" || (mode == "retry" && attempt == 0) {

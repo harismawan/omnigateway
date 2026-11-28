@@ -1,5 +1,14 @@
 //! `toKiloWire`: Kilo's Chat Completions body plus OpenRouter's `reasoning`.
 //!
+//! Message shapes follow the OpenRouter AI SDK provider's converter bundled
+//! into `@kilocode/cli` 7.8.40 (read from the shipped binary 2026-11-28, and
+//! seen in its captured requests): a system message is always one text part
+//! in an array; a user message of one text part is a bare string, anything
+//! else the part array; an assistant message's text is concatenated with no
+//! separator and always present, `""` beside tool calls; a tool message names
+//! its tool. Usage is requested as OpenRouter's `usage: {include: true}`, not
+//! `stream_options`, which that provider never sends in its default mode.
+//!
 //! Forked from the Kimi encoder rather than shared with it: Kilo proxies a
 //! catalog of several hundred third-party models and carries OpenRouter's own
 //! extensions, so a shared encoder would collect a branch per vendor quirk.
@@ -15,6 +24,7 @@ use omni_ir::request::{
     CONTEXT_1M_BETA, ChatRequest, ContentBlock, ReasoningConfig, ToolChoice, ToolDef,
 };
 use serde_json::{Map, Value, json};
+use std::collections::HashMap;
 
 use crate::response_format::{ResponseFormatRead, read_response_format};
 use crate::system::system_text;
@@ -59,13 +69,10 @@ impl Part {
     }
 }
 
-/// `collapse`: a message of nothing but text is a plain string, which is what
-/// every client of this API sends and what the upstream echoes back. Only a
-/// message carrying an image or file needs the array form.
-fn collapse(parts: &[Part]) -> Value {
-    if parts.is_empty() {
-        return Value::Null;
-    }
+/// One message's content, shaped by role as the client's converter shapes it.
+/// Only a message carrying an image or file keeps the part array whatever its
+/// role, since the string forms cannot hold one.
+fn content(role: &str, parts: &[Part]) -> Value {
     let texts: Option<Vec<&str>> = parts
         .iter()
         .map(|p| match p {
@@ -73,10 +80,14 @@ fn collapse(parts: &[Part]) -> Value {
             _ => None,
         })
         .collect();
-    if let Some(texts) = texts {
-        return json!(texts.join("\n"));
+    match (role, texts) {
+        // `content: [{type: "text", text}]`, always.
+        ("system", Some(texts)) => json!([{"type": "text", "text": texts.join("\n")}]),
+        // `g += part.text` over the text parts: no separator, never absent.
+        ("assistant", Some(texts)) => json!(texts.concat()),
+        (_, Some(texts)) if texts.len() == 1 => json!(texts[0]),
+        _ => Value::Array(parts.iter().map(Part::value).collect()),
     }
-    Value::Array(parts.iter().map(Part::value).collect())
 }
 
 fn encode_tool_choice(c: &ToolChoice) -> Value {
@@ -138,14 +149,26 @@ fn flush(
     if !tool_calls.is_empty() {
         messages.push(json!({
             "role": role,
-            "content": collapse(parts),
+            "content": content(role, parts),
             "tool_calls": std::mem::take(tool_calls),
         }));
     } else if !parts.is_empty() {
-        messages.push(json!({"role": role, "content": collapse(parts)}));
+        messages.push(json!({"role": role, "content": content(role, parts)}));
     }
     parts.clear();
     tool_calls.clear();
+}
+
+/// Each tool call's name by id, so a result can name the tool it answers.
+fn tool_names(req: &ChatRequest) -> HashMap<&str, &str> {
+    req.messages
+        .iter()
+        .flat_map(|m| &m.content)
+        .filter_map(|b| match b {
+            ContentBlock::ToolUse(u) => Some((u.id.as_str(), u.name.as_str())),
+            _ => None,
+        })
+        .collect()
 }
 
 pub fn to_kilo_wire(req: &ChatRequest, model: &str) -> Encoded {
@@ -166,8 +189,9 @@ pub fn to_kilo_wire(req: &ChatRequest, model: &str) -> Encoded {
     let mut messages: Vec<Value> = Vec::new();
     let system = system_text(req.system.as_deref(), "kilo", &mut |d| notes.note(d));
     if let Some(system) = system.filter(|s| !s.is_empty()) {
-        messages.push(json!({"role": "system", "content": system}));
+        messages.push(json!({"role": "system", "content": [{"type": "text", "text": system}]}));
     }
+    let names = tool_names(req);
 
     for message in &req.messages {
         let mut parts: Vec<Part> = Vec::new();
@@ -210,11 +234,18 @@ pub fn to_kilo_wire(req: &ChatRequest, model: &str) -> Encoded {
                     let files = split_files(r.files.as_deref().unwrap_or_default(), |t| {
                         t == "application/pdf"
                     });
-                    messages.push(json!({
-                        "role": "tool",
-                        "tool_call_id": r.tool_use_id,
-                        "content": with_file_text(&r.content, &files.text),
-                    }));
+                    let mut tool = Map::new();
+                    omni_ir::deep::insert(&mut tool, "role".into(), json!("tool"));
+                    omni_ir::deep::insert(&mut tool, "tool_call_id".into(), json!(r.tool_use_id));
+                    omni_ir::deep::insert(
+                        &mut tool,
+                        "content".into(),
+                        json!(with_file_text(&r.content, &files.text)),
+                    );
+                    if let Some(name) = names.get(r.tool_use_id.as_str()) {
+                        omni_ir::deep::insert(&mut tool, "name".into(), json!(name));
+                    }
+                    messages.push(Value::Object(tool));
                     if !files.text.is_empty() {
                         notes.note("kilo:tool-result-files-inlined");
                     }
@@ -254,18 +285,18 @@ pub fn to_kilo_wire(req: &ChatRequest, model: &str) -> Encoded {
         }
     }
 
-    // The adapter always streams upstream, and an OpenAI-compatible chat
-    // stream reports no usage at all without `stream_options` — which reaches
-    // the request log as a request that cost nothing and cached nothing.
+    // The adapter always streams upstream and bills from the usage on the
+    // final chunk. Asked the way the client asks — OpenRouter's
+    // `usage.include`, set for `@kilocode/kilo-gateway` exactly as for
+    // OpenRouter; its provider adds `stream_options` only in `strict` mode,
+    // which the Kilo provider never uses. That Kilo's gateway answers it is
+    // unmeasured, so a stream without usage is estimated and noted by the
+    // decoder rather than logged as free.
     let mut body = Map::new();
     omni_ir::deep::insert(&mut body, "model".into(), json!(model));
     omni_ir::deep::insert(&mut body, "messages".into(), Value::Array(messages));
     omni_ir::deep::insert(&mut body, "stream".into(), json!(req.stream));
-    omni_ir::deep::insert(
-        &mut body,
-        "stream_options".into(),
-        json!({"include_usage": true}),
-    );
+    omni_ir::deep::insert(&mut body, "usage".into(), json!({"include": true}));
     if let Some(v) = req.max_tokens {
         omni_ir::deep::insert(&mut body, "max_tokens".into(), num(v));
     }

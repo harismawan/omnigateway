@@ -230,7 +230,7 @@ async fn anthropic_api_key_dispatch_uses_messages_codec() {
         "{events:?}"
     );
     let sent = h.script.seen.lock().expect("seen")[0].clone();
-    assert_eq!(sent.url, "https://api.anthropic.com/v1/messages");
+    assert_eq!(sent.url, "https://api.anthropic.com/v1/messages?beta=true");
     assert!(sent.headers.iter().any(|(k, _)| k == "x-api-key"));
     assert!(sent.body.contains("cch="));
     assert_eq!(
@@ -605,7 +605,7 @@ async fn null_expiry_does_not_trigger_refresh() {
     {
         let seen = h.script.seen.lock().expect("seen");
         assert_eq!(seen.len(), 1);
-        assert!(seen[0].url.ends_with("/v1/messages"));
+        assert!(seen[0].url.ends_with("/v1/messages?beta=true"));
     }
     assert_eq!(
         h.deps.refresher.sweep(None).await.expect("sweep").touched,
@@ -966,10 +966,11 @@ async fn kimi_registered_codec_dispatches_the_coding_stream() {
             calls[0].url,
             "https://api.kimi.com/coding/v1/chat/completions"
         );
+        // Lowercase, as Kimi Code CLI 2.8.1's openai SDK writes it.
         assert!(
             calls[0]
                 .headers
-                .contains(&("Authorization".into(), "Bearer sk-up".into()))
+                .contains(&("authorization".into(), "Bearer sk-up".into()))
         );
         assert!(
             calls[0]
@@ -1052,7 +1053,7 @@ async fn kimi_retryable_failure_before_commit_fails_over() {
 }
 
 #[tokio::test]
-async fn kilo_registered_codec_dispatches_the_openrouter_stream() {
+async fn kilo_oauth_credential_dispatches_the_ai_gateway_stream() {
     let f = fixture(&["c0"]);
     let conn = rusqlite::Connection::open(&f.path).expect("db");
     conn.execute(
@@ -1082,10 +1083,10 @@ async fn kilo_registered_codec_dispatches_the_openrouter_stream() {
         let calls = h.script.seen.lock().expect("seen");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].provider, "kilo");
-        // An OAuth credential goes to the OpenRouter path, not the gateway one.
+        // Kilo CLI 7.8.40 sends both credential types to the one AI gateway.
         assert_eq!(
             calls[0].url,
-            "https://api.kilo.ai/api/openrouter/chat/completions"
+            "https://ai-gateway.kilo.ai/api/v1/chat/completions"
         );
         assert!(
             calls[0]
@@ -1095,20 +1096,17 @@ async fn kilo_registered_codec_dispatches_the_openrouter_stream() {
         assert!(
             calls[0]
                 .headers
-                .contains(&("X-Kilocode-OrganizationID".into(), "org-42".into()))
+                .contains(&("X-KILOCODE-ORGANIZATIONID".into(), "org-42".into()))
         );
         assert!(
             calls[0]
                 .headers
-                .contains(&("X-KILOCODE-EDITORNAME".into(), "vscode".into()))
+                .contains(&("X-KILOCODE-EDITORNAME".into(), "Kilo CLI 7.8.40".into()))
         );
         let sent: serde_json::Value = serde_json::from_str(&calls[0].body).expect("body");
         assert_eq!(sent["model"], "anthropic/claude-sonnet-5");
         assert_eq!(sent["stream"], true);
-        assert_eq!(
-            sent["stream_options"],
-            serde_json::json!({"include_usage": true})
-        );
+        assert_eq!(sent["usage"], serde_json::json!({"include": true}));
     }
     flush(h).await;
 }
@@ -1147,9 +1145,86 @@ async fn kilo_non_streaming_client_is_served_by_collecting_the_stream() {
             !calls[0]
                 .headers
                 .iter()
-                .any(|(n, _)| n == "X-Kilocode-OrganizationID")
+                .any(|(n, _)| n.eq_ignore_ascii_case("X-KILOCODE-ORGANIZATIONID"))
         );
     }
+    flush(h).await;
+}
+
+/// A Kilo turn whose stream never reports usage: `hi ` twice, 6 units.
+fn kilo_sse_without_usage() -> Reply {
+    Reply::Http(
+        200,
+        vec![("content-type".into(), "text/event-stream".into())],
+        vec![
+            "data: {\"id\":\"g1\",\"model\":\"up\",\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi \"}}]}\n\n".into(),
+            "data: {\"choices\":[{\"index\":0,\"delta\":{\"content\":\"hi \"}}]}\n\n".into(),
+            "data: {\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n".into(),
+            "data: [DONE]\n\n".into(),
+        ],
+    )
+}
+
+#[tokio::test]
+async fn kilo_usage_the_stream_never_reports_is_estimated_and_noted() {
+    // Streaming and collected alike: the row carries the estimate, never 0,
+    // so token and spend windows over-count rather than under-count, and the
+    // note says the counts are not the upstream's.
+    for stream in [true, false] {
+        let f = fixture(&["c0"]);
+        let conn = rusqlite::Connection::open(&f.path).expect("db");
+        conn.execute(
+            "UPDATE credentials SET provider='kilo',auth_type='oauth',access_token=api_key,provider_data='{}'",
+            [],
+        )
+        .expect("provider");
+        let h = harness(&f, vec![kilo_sse_without_usage()]);
+        let request = Request {
+            request: chat("kilo/anthropic/claude-sonnet-5", stream),
+            request_id: "req_t".into(),
+            api_key_id: Some("k1".into()),
+            route_started_at: 1_000,
+        };
+        let mut d = dispatch(h.deps.clone(), request);
+        let events = drain(&mut d).await;
+        let Some(StreamEvent::End { usage, .. }) = events.last() else {
+            panic!("{events:?}");
+        };
+        // The request "hi": one message (4) of one text block (4 + 1).
+        assert!(usage.input_tokens >= 9.0, "{usage:?}");
+        assert!(usage.output_tokens >= 2.0, "{usage:?}");
+        let log = d.log.lock().expect("log").clone();
+        assert_eq!(log.status, 200);
+        assert!(log.input_tokens >= 9 && log.output_tokens >= 2, "{log:?}");
+        assert!(log.cost_usd > 0.0, "{log:?}");
+        assert!(
+            log.degradations.iter().any(|n| n == "kilo:usage-estimated"),
+            "{:?}",
+            log.degradations
+        );
+        flush(h).await;
+    }
+}
+
+#[tokio::test]
+async fn kilo_usage_the_stream_reports_is_billed_as_is_with_no_note() {
+    let f = fixture(&["c0"]);
+    let conn = rusqlite::Connection::open(&f.path).expect("db");
+    conn.execute(
+        "UPDATE credentials SET provider='kilo',auth_type='oauth',access_token=api_key,provider_data='{}'",
+        [],
+    )
+    .expect("provider");
+    let h = harness(&f, vec![sse_ok(1)]);
+    let mut d = dispatch(h.deps.clone(), req("kilo/anthropic/claude-sonnet-5"));
+    drain(&mut d).await;
+    let log = d.log.lock().expect("log").clone();
+    assert_eq!((log.input_tokens, log.output_tokens), (10, 4));
+    assert!(
+        !log.degradations.iter().any(|n| n == "kilo:usage-estimated"),
+        "{:?}",
+        log.degradations
+    );
     flush(h).await;
 }
 
@@ -1277,10 +1352,10 @@ async fn kilo_api_key_dispatches_the_gateway_path_and_decodes_the_stream() {
         let calls = h.script.seen.lock().expect("seen");
         assert_eq!(calls.len(), 1);
         assert_eq!(calls[0].provider, "kilo");
-        // An apiKey credential goes to the gateway path, not the OpenRouter one.
+        // An apiKey credential goes to the same AI gateway as OAuth.
         assert_eq!(
             calls[0].url,
-            "https://api.kilo.ai/api/gateway/chat/completions"
+            "https://ai-gateway.kilo.ai/api/v1/chat/completions"
         );
         assert!(
             calls[0]
@@ -1340,11 +1415,11 @@ async fn grok_registered_codec_dispatches_the_proxy_stream() {
         // The OAuth bearer goes to the proxy, never to api.x.ai.
         assert_eq!(calls[0].url, "https://cli-chat-proxy.grok.com/v1/responses");
         for pair in [
-            ("Authorization", "Bearer sk-up"),
-            ("X-XAI-Token-Auth", "xai-grok-cli"),
+            ("authorization", "Bearer sk-up"),
+            ("x-xai-token-auth", "xai-grok-cli"),
             ("x-authenticateresponse", "authenticate-response"),
             ("x-grok-agent-id", "agent-1"),
-            ("x-grok-req-id", "req_t"),
+            ("x-grok-req-id", "t"),
         ] {
             assert!(
                 calls[0]
@@ -1619,8 +1694,11 @@ async fn qoder_registered_codec_dispatches_the_cosy_stream() {
         assert_eq!(sent["model_config"]["key"], "synthetic");
         assert_eq!(sent["model_config"]["display_name"], "Synthetic");
         assert_eq!(sent["model_config"]["max_input_tokens"], 1234);
-        // Text-only content travels as a plain string on this wire.
-        assert_eq!(sent["messages"][0]["content"], "hi");
+        // CLI 1.1.101 carries a user turn's parts as an array, text-only too.
+        assert_eq!(
+            sent["messages"][0]["content"],
+            serde_json::json!([{"type": "text", "text": "hi"}])
+        );
     }
     flush(h).await;
 }

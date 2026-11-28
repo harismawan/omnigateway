@@ -133,7 +133,7 @@ Bun.serve({
       });
     }
     if (
-      ["/coding/v1/chat/completions", "/api/gateway/chat/completions"].includes(path) &&
+      ["/coding/v1/chat/completions", "/api/v1/chat/completions"].includes(path) &&
       req.method === "POST"
     ) {
       const body = (await req.json()) as { model?: string; stream?: boolean };

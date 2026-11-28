@@ -109,6 +109,18 @@ fn rebound(id: &str, error: GatewayError) -> GatewayError {
     out
 }
 
+/// Applies `rewrite` to a body a codec built for `provider` (a transport-seam
+/// rewrite, after the codec and before the wire) and re-applies any seal the
+/// provider's codec put over the old bytes, so the body sent carries a seal
+/// over its own bytes. Anthropic re-signs `cch` (`anthropic/body.rs`
+/// `reseal`); a provider without a body seal gets the rewrite alone.
+pub fn rewrite_sealed_body(provider: &str, body: &mut String, rewrite: impl FnOnce(&mut String)) {
+    match provider {
+        "anthropic" => crate::anthropic::body::reseal(body, rewrite),
+        _ => rewrite(body),
+    }
+}
+
 const HTTP_METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
 /// `isSendableUrl`: parses as a WHATWG URL with an http(s) scheme.
@@ -271,6 +283,13 @@ impl EventStream {
             }
             self.advance().await;
         }
+    }
+
+    /// The decoder's own notes ([`StreamDecoder::degradations`]), under the
+    /// same bounds as the codec's build-time ones. Meaningful once `End` has
+    /// been read.
+    pub fn degradations(&self) -> Vec<String> {
+        bounded_degradations(&self.decoder.degradations())
     }
 
     /// Reads one body chunk and decodes it, or finishes the stream.

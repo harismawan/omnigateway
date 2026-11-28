@@ -4,14 +4,21 @@
 //! mints a code, a GET on that code answers with an HTTP status until the
 //! operator approves, and approval hands back a bare token. Pure request
 //! builders and result parsers; the host owns HTTP, the polling loop and the
-//! deadline. Kilo identifies an editor, not a machine, so no device identity
-//! is minted or sent.
+//! deadline. No device identity is minted for the flow: the CLI's machine id
+//! rides inference requests only (see `identity.rs`).
+//!
+//! Headers captured 2026-11-28 from `@kilocode/cli` 7.8.40 against a local
+//! recorder: the code request sends only `Content-Type: application/json`, the
+//! poll nothing, the profile read `Authorization` and `Content-Type`; Bun adds
+//! `Connection`, its `User-Agent` (`kilo/<v>` process-wide), `Accept: */*` and
+//! `Host` (`profile::auth_headers`), then `Accept-Encoding`.
 use crate::oauth::{AuthRequest, AuthorizeStart, DeviceError, FlowResult, PendingFlow};
 use omni_ir::{
     error::{ErrorCode, GatewayError},
     jsjson::{JsValue, parse_js},
 };
 
+const HOST: &str = "api.kilo.ai";
 const CODES_URL: &str = "https://api.kilo.ai/api/device-auth/codes";
 const PROFILE_URL: &str = "https://api.kilo.ai/api/profile";
 /// Where the operator ends up if `begin()` never got to state a URL.
@@ -38,10 +45,10 @@ pub fn begin_request() -> AuthRequest {
     AuthRequest {
         url: CODES_URL.into(),
         method: "POST".into(),
-        headers: super::profile::headers(vec![
-            ("Content-Type".into(), "application/json".into()),
-            ("Accept".into(), "application/json".into()),
-        ]),
+        headers: super::profile::auth_headers(
+            vec![("Content-Type".into(), "application/json".into())],
+            HOST,
+        ),
         body: String::new(),
     }
 }
@@ -126,7 +133,7 @@ pub fn exchange_request(pending: &PendingFlow, now: f64) -> Result<AuthRequest, 
     Ok(AuthRequest {
         url: format!("{CODES_URL}/{}", encode_uri_component(code)),
         method: "GET".into(),
-        headers: super::profile::headers(vec![("Accept".into(), "application/json".into())]),
+        headers: super::profile::auth_headers(Vec::new(), HOST),
         body: String::new(),
     })
 }
@@ -192,15 +199,34 @@ pub fn org_request(access: &str) -> AuthRequest {
     AuthRequest {
         url: PROFILE_URL.into(),
         method: "GET".into(),
-        headers: super::profile::headers(vec![
-            ("Authorization".into(), format!("Bearer {access}")),
-            ("Accept".into(), "application/json".into()),
-        ]),
+        headers: super::profile::auth_headers(
+            vec![
+                ("Authorization".into(), format!("Bearer {access}")),
+                ("Content-Type".into(), "application/json".into()),
+            ],
+            HOST,
+        ),
         body: String::new(),
     }
 }
 
 /// The organization the credential bills to, or nothing.
+///
+/// The profile's `selectedOrganizationId` when it names one of
+/// `organizations`; otherwise none when `hasPersonalAccount` is `true`, which
+/// bills the personal account; otherwise (`false`, **absent**, or not a
+/// boolean) the first organization, if there is one.
+///
+/// The CLI (7.8.40, read from the shipped binary) differs on the absent flag
+/// alone: its `hasPersonalAccount === false` test reads absent as personal.
+/// The gateway's choice is deliberate. Its profile schema makes the flag
+/// optional, so an org-only account whose profile omits it would bill a
+/// personal account that does not exist, and the failure would surface only
+/// as billing errors on every request. A personal account omitting the flag
+/// bills its first organization instead, which the operator can see on the
+/// credential (`providerData.orgId`) and fix by selecting an organization.
+/// Taking the first organization when the flag says `true` would bill an
+/// organization the operator never picked.
 ///
 /// Best-effort by construction: an account with no organization is normal, and
 /// a failed read here must not fail a connect the operator already approved in
@@ -211,11 +237,29 @@ pub fn org_id(status: u16, text: &str) -> Option<String> {
         return None;
     }
     let body = parsed(text);
-    let JsValue::Array(organizations) = get(&body, "organizations")? else {
-        return None;
+    let organizations = match get(&body, "organizations") {
+        Some(JsValue::Array(organizations)) => organizations.as_slice(),
+        _ => &[],
     };
-    let first = organizations.first()?;
-    string_from(first, "id").map(|s| String::from_utf16_lossy(s))
+    let id = |org: &JsValue| match get(org, "id") {
+        Some(JsValue::String(s)) => Some(s.clone()),
+        _ => None,
+    };
+    if let Some(JsValue::String(selected)) = get(&body, "selectedOrganizationId")
+        && !selected.is_empty()
+        && organizations
+            .iter()
+            .any(|o| id(o).as_ref() == Some(selected))
+    {
+        return Some(String::from_utf16_lossy(selected));
+    }
+    if matches!(get(&body, "hasPersonalAccount"), Some(JsValue::Bool(true))) {
+        return None;
+    }
+    organizations
+        .first()
+        .and_then(|o| string_from(o, "id"))
+        .map(|s| String::from_utf16_lossy(s))
 }
 
 /// Kilo issues no refresh token and no expiry, so every refresh path should

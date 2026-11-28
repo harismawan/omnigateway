@@ -163,15 +163,16 @@ omni-providers/src/adapter.rs :: async fn next(&mut self) -> Option<Result<Strea
 omni-providers/src/adapter.rs :: async fn send<C: ProviderCodec>( codec: &C, id: &str, req: AdapterRequest<'_>, http: &dyn HttpClient, ) -> Result<AdapterResult, SendError>	borrows request/credentials; provider codec scopes assembly; returned events own iterative Drop
 omni-providers/src/adapter.rs :: fn bounded_degradations(entries: &[String]) -> Vec<String>	borrows request/credentials; provider codec scopes assembly; returned events own iterative Drop
 omni-providers/src/adapter.rs :: fn code(&self) -> ErrorCode	borrows request/credentials; provider codec scopes assembly; returned events own iterative Drop
+omni-providers/src/adapter.rs :: fn degradations(&self) -> Vec<String>	decoder notes as bounded strings only; no JSON
+omni-providers/src/adapter.rs :: fn rewrite_sealed_body(provider: &str, body: &mut String, rewrite: impl FnOnce(&mut String))	strings only: the built body and a caller rewrite; Anthropic re-signs cch over bytes, no JSON parse
 omni-providers/src/adapter.rs :: fn is_sendable_url(value: &str) -> bool	borrows request/credentials; provider codec scopes assembly; returned events own iterative Drop
 omni-providers/src/adapter.rs :: fn new(request: &'a ChatRequest, model: &'a str, credentials: &'a Credentials) -> Self	borrows request/credentials; provider codec scopes assembly; returned events own iterative Drop
 omni-providers/src/agent_identity.rs :: fn banned(paragraph: &str) -> bool	string predicate only; borrows paragraph text, returns bool, no JSON ownership
-omni-providers/src/anthropic/body.rs :: fn apply_system(system: &[Value], first_user_text: &str) -> Vec<Value>	internal: caller must be inside a deep scope; production entry points are the codec and ingest
+omni-providers/src/anthropic/body.rs :: fn apply_system(system: &[Value], first_user_text: &str, prompt_fields: &str) -> Vec<Value>	internal: caller must be inside a deep scope; production entry points are the codec and ingest
 omni-providers/src/anthropic/cloak.rs :: fn build(request: &ChatRequest) -> Self	borrows IR names only; produces string maps, never clones/releases nested JSON
 omni-providers/src/antigravity/cloak.rs :: fn build(request: &ChatRequest) -> Self	borrows IR names only; produces string maps, never clones/releases nested JSON
 omni-providers/src/antigravity/cloak.rs :: fn name<'a>(&'a self, name: &'a str) -> &'a str	scalar/string API; no arbitrary JSON ownership
 omni-providers/src/antigravity/cloak.rs :: fn original<'a>(&'a self, name: &'a str) -> &'a str	scalar/string API; no arbitrary JSON ownership
-omni-providers/src/antigravity/profile.rs :: fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)>	scalar/string API; no arbitrary JSON ownership
 omni-providers/src/antigravity/profile.rs :: fn initialize()	scalar/string API; no arbitrary JSON ownership
 omni-providers/src/antigravity/wire.rs :: fn to_wire( req: &ChatRequest, model: &str, project: &str, request_id: &str, cloak: &ToolCloak, ) -> Result<(Value, Vec<String>), crate::codec::BuildError>	Value is JsValue here; takes borrowed IR, uses iterative release on both success and failures
 omni-providers/src/antigravity/codec.rs :: fn build_request( &self, input: &CodecInput<'_>, ) -> Result<CodecRequest<DecodeState>, GatewayError>	borrows IR; jsjson serialization and deep disposal of assembled envelope; 39990-level build/serialize/drop pinned on 2 MiB threads; serialization is stack-safe beyond the 40000-container acceptance limit
@@ -190,7 +191,7 @@ omni-providers/src/antigravity/oauth.rs :: fn token_result( status: u16, text: &
 omni-providers/src/anthropic/oauth.rs :: fn exchange_request(code: &str, pending: &PendingFlow) -> Result<AuthRequest, GatewayError>	borrow-only JSON field extraction; output tokens/errors contain strings/numbers
 omni-providers/src/anthropic/oauth.rs :: fn refresh_request(token: &str) -> AuthRequest	borrow-only JSON field extraction; output tokens/errors contain strings/numbers
 omni-providers/src/anthropic/oauth.rs :: fn start(verifier: &str, challenge: &str, state: &str) -> AuthorizeStart	borrow-only JSON field extraction; output tokens/errors contain strings/numbers
-omni-providers/src/anthropic/oauth.rs :: fn token_result( status: u16, text: &str, fallback: Option<&str>, now: f64, ) -> Result<FlowResult, GatewayError>	borrow-only JSON field extraction; output tokens/errors contain strings/numbers
+omni-providers/src/anthropic/oauth.rs :: fn token_result( status: u16, text: &str, fallback: Option<&str>, now: f64, prior: &Value, ) -> Result<FlowResult, GatewayError>	borrow-only JSON field extraction; prior providerData only borrowed for a validated idSalt string; output tokens/errors contain strings/numbers
 omni-providers/src/anthropic/profile.rs :: fn env(name: &str, fallback: &str) -> String	scalar/string API; no arbitrary JSON ownership
 omni-providers/src/anthropic/profile.rs :: fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)>	scalar/string API; no arbitrary JSON ownership
 omni-providers/src/anthropic/profile.rs :: fn initialize()	scalar/string API; no arbitrary JSON ownership
@@ -312,7 +313,7 @@ omni-ir/src/text.rs :: fn to_utf16(&self) -> Vec<u16>	scalar text only
 omni-ir/src/text.rs :: fn to_utf8_lossy(&self) -> std::borrow::Cow<'_, str>	explicit UTF-8-only diagnostic and hashing boundary
 omni-ir/src/text.rs :: fn with_json_source<R>(&self, f: impl FnOnce(&str) -> R) -> R	borrows UTF-8 JSON source or escapes lone units only in JSON string positions
 omni-providers/src/antigravity/codec.rs :: fn build_canonical( &self, request: &CanonicalRequest, model: &str, access_token: &str, project: &Text, request_id: Option<&Text>, ) -> Result<CodecRequest<DecodeState>, BuildError>	borrows canonical request and uses JsValue iteration and stack-growing serialization
-omni-providers/src/kilo/decode.rs :: fn new() -> Self	constructor creates empty decoder; queued StreamEvent owns iterative Drop
+omni-providers/src/kilo/decode.rs :: fn new(input_estimate: f64) -> Self	constructor takes one number, otherwise empty decoder; queued StreamEvent owns iterative Drop
 omni-providers/src/kilo/oauth.rs :: fn begin_request() -> AuthRequest	request contains only strings and header pairs
 omni-providers/src/kilo/oauth.rs :: fn begin_result(status: u16, text: &str, now: f64) -> Result<AuthorizeStart, GatewayError>	iteratively dropped JsValue parse; pending extras hold scalar strings and one number only
 omni-providers/src/kilo/oauth.rs :: fn exchange_request(pending: &PendingFlow, now: f64) -> Result<AuthRequest, GatewayError>	borrows pending extras; request contains only strings and header pairs
@@ -336,7 +337,7 @@ omni-providers/src/kimi/oauth.rs :: fn poll_result( status: u16, text: &str, dev
 omni-providers/src/kimi/oauth.rs :: fn refresh_request(token: &str, device: &KimiDevice) -> AuthRequest	request contains only strings and header pairs
 omni-providers/src/kimi/oauth.rs :: fn start() -> AuthorizeStart	owned strings only
 omni-providers/src/kimi/oauth.rs :: fn token_result( status: u16, text: &str, fallback: Option<&str>, now: f64, device: &KimiDevice, ) -> Result<FlowResult, GatewayError>	borrow-only JSON field extraction; device identity cloned as scalar strings; FlowResult owns deep-safe Clone/Drop
-omni-providers/src/kimi/oauth.rs :: fn usage_request(access: &str, device: &KimiDevice) -> AuthRequest	request contains only strings and header pairs
+omni-providers/src/kimi/oauth.rs :: fn usage_request(access: &str, _device: &KimiDevice) -> AuthRequest	request contains only strings and header pairs
 omni-providers/src/kimi/profile.rs :: fn initialize()	scalar/string API; no arbitrary JSON ownership
 omni-providers/src/kimi/wire.rs :: fn to_chat_wire(req: &ChatRequest, model: &str) -> Encoded	internal: caller must be inside a deep scope; production entry points are the codec and ingest
 omni-providers/src/muse/decode.rs :: fn new(native_reasoning: bool) -> Self	constructor creates empty decoder; queued StreamEvent owns iterative Drop
@@ -359,6 +360,7 @@ omni-providers/src/qoder/crypto.rs :: fn wrap_key(key: &str) -> Result<String, C
 omni-providers/src/qoder/crypto.rs :: fn wrap_key_with_pem(pem: &str, key: &str) -> Result<String, CryptoError>	strings only; RSA-wrapped base64 string, no JSON ownership
 omni-providers/src/qoder/decode.rs :: fn new() -> Self	scalar-only constructor; parsed payloads are scoped and iteratively dropped inside message()
 omni-providers/src/qoder/endpoint.rs :: fn trusted_inference_origin(value: &JsValue) -> Option<String>	borrow-only JsValue read; returns an owned allowlisted origin string
+omni-providers/src/qoder/endpoint.rs :: fn trusted_region(value: &str) -> Option<String>	string allowlist check; no JSON ownership
 omni-providers/src/qoder/endpoint.rs :: fn trusted_str(value: &str) -> Option<String>	string allowlist check; no JSON ownership
 omni-providers/src/qoder/model_catalog.rs :: fn bundle_rows(models: &[QoderModel]) -> Value	owned scalar rows built via deep::insert; no arbitrary JSON input
 omni-providers/src/qoder/model_catalog.rs :: fn inference_rows(models: &[QoderModel]) -> Value	owned scalar rows built via deep::insert; no arbitrary JSON input

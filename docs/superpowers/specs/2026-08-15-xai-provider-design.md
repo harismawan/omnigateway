@@ -149,8 +149,8 @@ count is far harder to diagnose than a recorded degradation.
 results flow through untouched today; a decode test covers a tool result carrying an incomplete
 escape sequence.
 
-`BODY_ORDER.grok` mirrors `BODY_ORDER.openai`, which already lists `include` and `prompt_cache_key`
-(`body.ts:31,34`), so no new field vocabulary is needed.
+`BODY_ORDER` follows the 1.0.92 capture (sorted keys, `temperature` after `tools`); see
+[Body shape](#body-shape).
 
 ### Images
 
@@ -193,75 +193,114 @@ needs an IR representation for an opaque provider-owned blob, and that is a sepa
 
 ## Client Identity
 
-The gateway presents as xAI's own CLI. Two corrections to what third-party clients do, both sourced:
+The gateway presents as xAI's own CLI, `@xai-official/grok` on npm (a native Rust binary per
+platform). **Current fingerprint: 1.0.92**, captured 2026-11-28 by running the shipped
+`grok-linux-x64` binary (`grok 1.0.92 (b06756fd6256)`) headless (`grok -p`) in a loopback-only
+network namespace against a local HTTP/1.1 recorder, with synthetic logins: `XAI_API_KEY` for the
+API-key leg, and a completed loopback PKCE login against a fake OIDC issuer
+(`[grok_com_config.oauth2] issuer`) for the session leg; `GROK_CLI_CHAT_PROXY_BASE_URL` and
+`GROK_XAI_API_BASE_URL` pointed both legs at the recorder. The sanitized capture is
+`crates/omni-providers/tests/fixtures/grok-1.0.92.json`, pinned by
+`crates/omni-providers/tests/grok_fingerprint.rs`. The version moves only with a new capture, and
+its shape with it.
 
-- The product token is **`grok-shell`**, not `grok-cli`. No `grok-cli/<version>` user-agent exists
-  anywhere in xAI's source. The format is
-  `grok-shell/<version> (<os>; <arch>)` (`xai-grok-sampler/src/client.rs:45,510-537`), with `arm64`
-  normalized to `aarch64` and the OS lowercased — different enough from `stainlessHost` that
-  `PROFILES.grok` needs its own small normalizer rather than reusing that helper.
-- The authorize URL carries **`referrer=grok-build`** and no `plan` parameter at all
-  (`auth/config.rs:168`, frozen test at `auth/oidc/protocol.rs:819-827`). The widely-copied
-  `plan=generic&referrer=hermes-agent` combination belongs to a different third-party product;
-  sending it would identify this gateway as that product.
+Two corrections to what third-party clients do, both confirmed by the 1.0.92 binary:
 
-`PROFILES.grok` static headers:
+- The product token is **`grok-shell`**, not `grok-cli`. The format is
+  `grok-shell/<version> (<os>; <arch>)` with Rust's `std::env::consts` spellings, compiled in:
+  the Linux x64 binary holds `linux`/`x86_64`, the macOS arm64 binary `macos`/`aarch64`. There is
+  no Node-style `darwin`/`win32`/`x64` renaming (the 0.2.120 profile had one; it was wrong).
+- The authorize URL carries **`referrer=grok-build`** and no `plan` parameter. The widely-copied
+  `plan=generic&referrer=hermes-agent` combination belongs to a different third-party product.
+
+Static inference headers (`profile.rs`), lowercase as the client writes them:
 
 | Header | Value |
 | --- | --- |
-| `User-Agent` | `grok-shell/<version> (<os>; <arch>)`, env `OMNI_UA_GROK` |
-| `x-grok-client-identifier` | `grok-shell` (`client.rs:42,649-660`) |
-| `x-grok-client-version` | version, env `OMNI_GROK_CLI_VERSION` |
-| `x-grok-client-mode` | `headless` (`xai-grok-http/src/lib.rs:284-299`) |
-| `Accept` | `text/event-stream` |
+| `user-agent` | `grok-shell/<version> (<os>; <arch>)`, env `OMNI_UA_GROK` |
+| `x-grok-client-mode` | `headless` |
+| `x-xai-token-auth` | `xai-grok-cli` — **both legs** |
+| `x-authenticateresponse` | `authenticate-response` — **both legs** |
+| `x-grok-client-version` | `1.0.92`, env `OMNI_GROK_CLI_VERSION` |
+| `x-grok-client-identifier` | `grok-shell` |
+| `accept` | `text/event-stream` |
+| `x-grok-doom-loop-check` | `1024` |
+| `x-grok-exact-repetition-check` | `64` |
 
-Proxy-only, injected when the credential is OAuth (`agent/config.rs:5235-5247`):
-`X-XAI-Token-Auth: xai-grok-cli` and `x-authenticateresponse: authenticate-response`.
+1.0.92 sends the two token-auth headers to the API host with an API key too, so they are no longer
+proxy-only. The two loop-check headers ride every main-turn Responses request (only the
+session-title helper omits them); they are the client's defaults, and what the server does with
+them is not measured.
 
-The version is the weakest constant here, and the obvious value is the wrong one.
-`x-grok-client-version` exists specifically for version gating at the proxy (`client.rs:623`,
-`mvp_agent/mod.rs:1288`). xAI's source resolves it as `option_env!("GROK_VERSION")` falling back to
-`CARGO_PKG_VERSION` (`xai-grok-version/src/lib.rs:7-10`), and the crate manifest reads `1.0.3` — but
-release builds export `GROK_VERSION`, so `1.0.3` is the *fallback*, not what a shipped binary reports.
+Order differs by leg, because the session bearer comes from a resolver applied late:
 
-That is consistent with what everyone who actually talks to the proxy observed on the wire:
-CLIProxyAPI pins `0.2.120` under the comment *"Keep in sync with the current Grok CLI client version
-that chat-proxy expects"*, OmniRoute `0.2.106`, grok-build-auth `0.2.93`. No implementation pins
-`1.0.3`. The default here is therefore **`0.2.120`** — the newest observed on-the-wire value — behind
-`OMNI_GROK_CLI_VERSION`, with a comment recording that it is an observation rather than a quote and
-that `1.0.3` is a source-tree artefact.
+- API key: `content-type, authorization, x-grok-client-mode, x-xai-token-auth,
+  x-authenticateresponse, x-grok-client-version, x-grok-client-identifier, x-grok-conv-group-id,
+  user-agent, [traceparent], x-grok-conv-id, x-grok-req-id, x-grok-model-override,
+  x-grok-session-id, x-grok-agent-id, x-grok-turn-idx, accept, x-grok-doom-loop-check,
+  x-grok-exact-repetition-check, accept-encoding, host, content-length`.
+- Session: the same, except `user-agent` second and `authorization` after `x-grok-conv-group-id`.
 
-No captured rejection message exists in any source, so the gate's actual behaviour is unknown; the env
-override is what makes a stale value an operator fix rather than a release. `PROFILES.grok` carries
-the same explicit weaker-guarantee note that `profile.ts:179-180` already applies to kimi.
+Not sent: `traceparent` (provider HTTP carries no trace header). `accept-encoding: gzip, br, zstd,
+deflate` (reqwest's) is sent; the shared transport decodes the answer (`http/decode.rs`). The codec gives
+`host` and `content-length` itself so they land in the captured order; the shared transport still
+adds `connection: keep-alive`, which the client does not send. `OMNI_ORDER_GROK` reorders the
+inference headers only.
+
+**The version.** The 0.2.120 default was an on-the-wire observation borrowed from CLIProxyAPI,
+chosen because xAI's source tree only showed a build-time `GROK_VERSION` falling back to the crate
+version. xAI now ships the CLI itself on npm, so the version is a quote of a shipped artefact:
+`grok --version` and every `x-grok-client-version` the binary sends read `1.0.92`. CLIProxyAPI
+(secondary source) records the proxy answering **426** below `1.0.13` from 2026-10-01 (their
+issue #6249), so 0.2.120 would be refused. Live acceptance of 1.0.92 is not measured; the env
+override remains the operator's fix for the next gate.
 
 ### Per-request headers
 
-xAI's client sends five per-request identifiers (`client.rs:60-79`). Mapping them without inventing
-randomness:
+Captured semantics (1.0.92, across a two-prompt session with a tool loop):
 
-- `x-grok-req-id` ← the gateway's existing `requestId`, so stdout and `request_logs` still join on
-  one value and the upstream id is not a third unrelated identifier.
-- `x-grok-conv-id`, `x-grok-session-id` ← both derived deterministically from `requestId`, and equal
-  to each other. xAI's own client sets `conv-id` to the session id for main turns, so their being
-  equal matches its behaviour rather than approximating it.
-- `x-grok-model-override` ← the resolved model slug.
-- `x-grok-agent-id` ← a stable device fingerprint, described below.
+- `x-grok-conv-id` = `x-grok-session-id` = body `prompt_cache_key`: one UUIDv7 per session,
+  stable across prompts.
+- `x-grok-conv-group-id`: a v5-shaped id per session.
+- `x-grok-req-id`: a UUIDv4 per **user prompt**, reused across the tool loop answering it.
+- `x-grok-turn-idx`: the prompt's 1-based index in the session, unchanged within its tool loop.
+- `x-grok-model-override`: the model slug. `x-grok-agent-id`: the installation id (below).
 
-Deriving rather than minting keeps adapter tests deterministic without threading a random source
-through `AdapterRequest`.
+The gateway's mapping, deterministic so a request built once per attempt stays the same:
+
+- `prompt_cache_key` is derived from the conversation's stable prefix (instructions + first input)
+  keyed per credential (HMAC under `agentId`, else the API key, in `grok/codec.rs`
+  `session_salt`; the same opening from two tenants must never share a session id), and shaped
+  as a UUIDv7 (`thread_id_from`); `x-grok-conv-id` and `x-grok-session-id` read it back from the
+  body, so a conversation keeps one id across requests, as the client's session
+  does. `x-grok-conv-group-id` is a v5-shaped digest of it.
+- `x-grok-req-id` ← the gateway `requestId` without its `req_` prefix, so stdout, `request_logs`
+  and the upstream still join on one value. It is a v7 where the client's is a v4 — a known shape
+  difference kept for the join. Omitted when the caller has no request id.
+- `x-grok-turn-idx` ← the number of user turns that carry anything but tool results (minimum 1).
 
 ### Device identity
 
-`x-grok-agent-id` is a **stable machine fingerprint** in xAI's client — a UUIDv5 over a machine hash,
-cached at `$GROK_HOME/agent_id` with mode 0600 (`xai-grok-telemetry/src/id.rs:34-68`). A fresh random
-value on every request is a visible behavioural difference.
+`x-grok-agent-id` is a **stable machine fingerprint** in xAI's client — a UUIDv5 over a machine
+hash, cached at `$GROK_HOME/agent_id`. `grok/device.rs` mints a synthetic but stable id once at
+connect time, freezes it onto `credential.providerData`, and reads it back per request. Made up
+rather than read from the host — a hostname is routinely the operator's own name — but v5-shaped
+since 1.0.92 (credentials minted earlier keep their v4). The client also sends its agent id with an
+API key; an API-key credential here has none, so it sends none.
 
-The gateway already has this pattern. `grok/device.ts` mirrors `kimi/device.ts`: mint a synthetic but
-stable id once at connect time, freeze it onto `credential.providerData`, and read it back per
-request. As with kimi, the value is *made up rather than read from the host* — `os.hostname()` is
-routinely the operator's own name or an employer asset tag, and it would go upstream on every
-request. Upstream needs the id to be stable, not true.
+### Body shape
+
+Captured from 1.0.92: top-level keys are written **sorted** (`include, input, max_output_tokens,
+model, prompt_cache_key, reasoning, store, stream, text, tool_choice, tools`), except
+`temperature`, which follows `tools` (seen only on the session-title helper). `BODY_ORDER` follows
+that, placing keys the client never sent (`instructions`, `metadata`, `parallel_tool_calls`,
+`service_tier`) at their sorted position. A `function_call` input item is `type, arguments,
+call_id, name`.
+
+Two body differences are recorded and **not** adopted, because they change translation rather
+than identity: the client sends its system prompt as `input[0]` with `role: "system"` and never
+sends `instructions`; and it sends text-only message `content` as a plain string, not an
+`input_text` part array.
 
 ## OAuth
 
@@ -280,6 +319,21 @@ request. Upstream needs the id to be stable, not true.
 
 Authorize and token endpoints come from OIDC discovery rather than being hardcoded, matching xAI's
 client (`protocol.rs:306`).
+
+**1.0.92 capture.** Client id, scopes, `referrer=grok-build` and the authorize query order
+(`response_type, client_id, redirect_uri, scope, code_challenge, code_challenge_method, state,
+nonce, referrer`) are unchanged; `state` and `nonce` are UUIDv7s (the codec's nonce now is; the
+host mints `state`). The OAuth requests carry none of the inference identity headers:
+
+| Request | Headers, in order | Form keys |
+| --- | --- | --- |
+| discovery `GET` | `accept: */*`, `user-agent` | — |
+| code exchange | `x-grok-client-version`, `content-type`, `accept: */*`, `user-agent` | `grant_type, code, redirect_uri, client_id, code_verifier` |
+| refresh | `content-type`, `accept: */*`, `user-agent` | `grant_type, refresh_token, client_id` |
+
+`accept-encoding: gzip, br, zstd, deflate` follows `user-agent` on each; the codec gives `host` and
+`content-length`. The client's device-code request additionally carries
+`x-grok-client-surface: headless`; the gateway has no grok device flow.
 
 ### Discovery validation
 
@@ -472,8 +526,10 @@ Recorded so a future reader knows which numbers were quoted and which were chose
    confirms acceptance. The one first-hand probe in the corpus (pi-xai-oauth ADR 0002) never got past
    a 402 entitlement gate, which is itself worth knowing — **entitlement is checked before schema
    validation**, so an unentitled account cannot be used to test parameter support.
-2. **`x-grok-client-version: 0.2.120`** — an observed wire value, not a quoted constant, and no
-   captured rejection shows what the gate actually enforces. Env-overridable for this reason.
+2. **`x-grok-client-version: 1.0.92`** — quoted from the shipped binary and its own wire, but
+   live acceptance by the proxy is not measured; the only rejection on record is CLIProxyAPI's 426
+   below 1.0.13. Env-overridable for this reason. HTTP/2 against the real TLS proxy is also
+   unmeasured: the capture is HTTP/1.1, and this transport speaks nothing else.
 3. **Responses SSE event set** — assumed to match OpenAI's. No authoritative enumeration exists, which
    is why unknown events must fail visibly.
 
@@ -486,11 +542,27 @@ the proxy genuinely rejects are enumerated above with a verbatim error message b
 - Cap `Retry-After` in `packages/providers/src/http.ts` for every provider, and decide whether an
   HTTP-date should fall back to exponential backoff. Optionally read `x-should-retry`, which xAI
   emits and the shared retry path currently ignores.
-- Probe whether xAI's proxy accepts a `system` role inside `input`. The adapter currently inlines
-  mid-conversation system turns as marked user turns and records `grok:system-turn-inlined`, which is
-  inherited caution from the Codex fork rather than a quoted xAI constraint — if xAI accepts them,
-  that degradation is recorded on every request carrying one, for nothing.
+- Decide whether to send the system prompt as a `role: "system"` input item. xAI's own 1.0.92
+  client does exactly that, always as `input[0]`, and never sends `instructions` — first-hand
+  evidence that the proxy accepts a system role in `input`. The adapter still sends mid-conversation
+  system turns as `developer` (`grok:system-turn-as-developer`) and the top-level system as
+  `instructions`; changing either moves the cache key and the translation, not just identity.
+- Text-only message `content` as a plain string, as 1.0.92 sends it.
 - Round-trip xAI's encrypted reasoning content instead of dropping thinking blocks.
 - Server-side tools (`web_search`, `x_search`, `code_execution`) as Anthropic-native-style
   provider-owned tool definitions.
 - Untangle `custom`'s cross-provider imports now that forked-per-provider is the established pattern.
+
+## History
+
+- **2026-08-15** — first fingerprint: `0.2.120`, an observation borrowed from CLIProxyAPI, with a
+  Node-style platform normalizer (`darwin`/`x64`) and the token-auth headers on the proxy leg only.
+- **2026-11-28** — moved to **1.0.92** from a capture of the shipped npm binary (fixture
+  `grok-1.0.92.json`). Changed together with the version: platform spellings (Rust's, so `x86_64`
+  not `x64`), lowercase names, `x-xai-token-auth`/`x-authenticateresponse` on both legs, the
+  per-leg header order, `x-grok-conv-group-id`, `x-grok-turn-idx` and the two loop-check headers,
+  conversation/session ids equal to a UUIDv7 `prompt_cache_key` (previously a per-request v5 and a
+  32-hex key), the bare request id, the sorted body order, `function_call` key order, a v5-shaped
+  agent id, a UUIDv7 nonce, and OAuth requests without the inference identity headers (`accept:
+  */*`; version header on the code exchange only; refresh form `refresh_token` before
+  `client_id`). Urgent because the proxy reportedly answers 426 below 1.0.13.

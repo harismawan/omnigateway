@@ -7,7 +7,8 @@ use base64::engine::general_purpose::STANDARD as B64;
 use rsa::pkcs8::DecodePublicKey as _;
 use rsa::{Pkcs1v15Encrypt, RsaPublicKey};
 
-/// Public wrapping key shipped in Qoder CLI 1.1.82 (not the profile-storage key).
+/// Public wrapping key shipped in Qoder CLI 1.1.82 and, byte-identical, 1.1.101
+/// (not the profile-storage key).
 pub const QODER_PUBLIC_KEY: &str = "-----BEGIN PUBLIC KEY-----
 MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDA8iMH5c02LilrsERw9t6Pv5Nc
 4k6Pz1EaDicBMpdpxKduSZu5OANqUq8er4GM95omAGIOPOh+Nx0spthYA2BqGz+l

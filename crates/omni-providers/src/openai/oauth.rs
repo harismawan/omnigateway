@@ -4,8 +4,10 @@ use omni_crypto::codex;
 use omni_ir::jsjson;
 use serde_json::{Value, json};
 
-/// Release of the bundled Codex model defaults below.
-pub(super) const CODEX_CATALOG_RELEASE: &str = "0.170.0";
+/// Release of the bundled Codex model defaults below. `rust-v0.172.0`'s
+/// `codex-rs/models-manager/models.json` is byte-identical to 0.170.0's
+/// (compared 2026-11-28), so the per-model values are unchanged.
+pub(super) const CODEX_CATALOG_RELEASE: &str = "0.172.0";
 
 pub(crate) struct Catalog {
     pub lite: bool,

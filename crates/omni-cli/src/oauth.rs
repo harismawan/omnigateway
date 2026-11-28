@@ -612,7 +612,13 @@ fn token_result(
             at,
             prior,
         ),
-        _ => omni_providers::anthropic::oauth::token_result(response.0, &response.1, fallback, at),
+        _ => omni_providers::anthropic::oauth::token_result(
+            response.0,
+            &response.1,
+            fallback,
+            at,
+            prior,
+        ),
     }
     .map_err(gateway)
 }

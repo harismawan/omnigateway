@@ -4,27 +4,43 @@ use omni_ir::error::{ErrorCode, GatewayError};
 use serde_json::Value;
 
 const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
+/// Claude Code 2.1.332's claude.ai sign-in, captured 2026-11-28
+/// (`claude auth login --claudeai`, synthetic code, recorder behind a local
+/// CA; `scripts/claude-capture/README.md`): authorize at claude.com, exchange
+/// and refresh at platform.claude.com, the manual-paste redirect.
+const AUTHORIZE_URL: &str = "https://claude.com/cai/oauth/authorize";
+const TOKEN_HOST: &str = "platform.claude.com";
+const REDIRECT_URI: &str = "https://platform.claude.com/oauth/code/callback";
+/// The sign-in's scope list, in the captured order.
+const AUTHORIZE_SCOPES: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins user:privacy_consents:write org:desktop_config";
+/// What a refresh asks for: the client's subscriber set (`uRn`), sent when the
+/// stored grant holds none of the optional project/consent scopes. The
+/// gateway does not keep the granted list, so it always sends this one.
+const REFRESH_SCOPES: &str = "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins";
+/// The client posts token requests with axios 1.15.2 (`adapter: "http"`), not
+/// the SDK: none of the inference profile's headers ride them.
+const AXIOS_USER_AGENT: &str = "axios/1.15.2";
+
 pub fn start(verifier: &str, challenge: &str, state: &str) -> AuthorizeStart {
-    let redirect = "https://platform.claude.com/oauth/code/callback";
     let query = url::form_urlencoded::Serializer::new(String::new())
         .extend_pairs([
             ("code", "true"),
             ("client_id", CLIENT_ID),
             ("response_type", "code"),
-            ("redirect_uri", redirect),
-            ("scope", "org:create_api_key user:profile user:inference"),
+            ("redirect_uri", REDIRECT_URI),
+            ("scope", AUTHORIZE_SCOPES),
             ("code_challenge", challenge),
             ("code_challenge_method", "S256"),
             ("state", state),
         ])
         .finish();
     AuthorizeStart {
-        authorize_url: format!("https://claude.ai/oauth/authorize?{query}"),
+        authorize_url: format!("{AUTHORIZE_URL}?{query}"),
         pending: PendingFlow {
             verifier: verifier.into(),
             challenge: challenge.into(),
             state: state.into(),
-            redirect_uri: redirect.into(),
+            redirect_uri: REDIRECT_URI.into(),
             device_code: None,
             interval: None,
             extra: serde_json::Map::new(),
@@ -33,24 +49,32 @@ pub fn start(verifier: &str, challenge: &str, state: &str) -> AuthorizeStart {
     }
 }
 
+/// A token POST: the JSON fields in the given order, and axios's headers in
+/// its wire order (`Content-Length` before its `Accept-Encoding`, then the
+/// `Host` and `Connection` node adds). `compress` is axios's own default; no
+/// server answers with it.
 fn request(fields: &[(&str, &str)]) -> AuthRequest {
     let mut body = serde_json::Map::new();
     for (k, v) in fields {
         omni_ir::deep::insert(&mut body, (*k).into(), Value::String((*v).into()));
     }
-    omni_ir::deep::insert(
-        &mut body,
-        "client_id".into(),
-        Value::String(CLIENT_ID.into()),
-    );
+    let body = omni_ir::jsjson::to_string(&Value::Object(body));
     AuthRequest {
-        url: "https://api.anthropic.com/v1/oauth/token".into(),
+        url: format!("https://{TOKEN_HOST}/v1/oauth/token"),
         method: "POST".into(),
-        headers: super::profile::headers(vec![
-            ("Content-Type".into(), "application/json".into()),
-            ("Accept".into(), "application/json".into()),
-        ]),
-        body: omni_ir::jsjson::to_string(&Value::Object(body)),
+        headers: [
+            ("Accept", "application/json, text/plain, */*".to_owned()),
+            ("Content-Type", "application/json".to_owned()),
+            ("User-Agent", AXIOS_USER_AGENT.to_owned()),
+            ("Content-Length", body.len().to_string()),
+            ("Accept-Encoding", "gzip, compress, deflate, br".to_owned()),
+            ("Host", TOKEN_HOST.to_owned()),
+            ("Connection", "keep-alive".to_owned()),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.into(), v))
+        .collect(),
+        body,
     }
 }
 
@@ -67,18 +91,30 @@ pub fn exchange_request(code: &str, pending: &PendingFlow) -> Result<AuthRequest
         ("grant_type", "authorization_code"),
         ("code", omni_ir::js::trim(raw)),
         ("redirect_uri", &pending.redirect_uri),
+        ("client_id", CLIENT_ID),
         ("code_verifier", &pending.verifier),
         ("state", &pending.state),
     ]))
 }
 pub fn refresh_request(token: &str) -> AuthRequest {
-    request(&[("grant_type", "refresh_token"), ("refresh_token", token)])
+    request(&[
+        ("grant_type", "refresh_token"),
+        ("refresh_token", token),
+        ("client_id", CLIENT_ID),
+        ("scope", REFRESH_SCOPES),
+    ])
 }
+/// `fallback` is Some for refresh and None for exchange (including
+/// reconnect). `prior` is the credential's stored `providerData` (`null` for a
+/// new one): a valid `idSalt` there is kept, else one is minted, and the
+/// result's `provider_data` carries it for the host to merge, so the
+/// session-family ids (`identity.rs`) outlive the access token.
 pub fn token_result(
     status: u16,
     text: &str,
     fallback: Option<&str>,
     now: f64,
+    prior: &Value,
 ) -> Result<FlowResult, GatewayError> {
     use omni_ir::jsjson::{JsValue, parse_js};
     fn get<'a>(v: &'a JsValue, key: &str) -> Option<&'a JsValue> {
@@ -116,10 +152,14 @@ pub fn token_result(
         .ok_or_else(|| {
             GatewayError::new(ErrorCode::Auth, "token endpoint returned no access_token")
         })?;
+    let salt = prior
+        .as_object()
+        .and_then(super::identity::id_salt)
+        .map_or_else(super::identity::mint_salt, str::to_owned);
     Ok(FlowResult {
         id_token: None,
         api_key: None,
-        provider_data: serde_json::Map::new(),
+        provider_data: serde_json::Map::from_iter([("idSalt".into(), Value::String(salt))]),
         access_token: access.clone(),
         refresh_token: present(get(&body, "refresh_token"))
             .cloned()

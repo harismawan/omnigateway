@@ -51,10 +51,114 @@ impl omni_providers::http::HttpClient for JudgeTransport {
                 + '_,
         >,
     > {
-        for (marker, escape) in &self.escapes {
-            req.body = req.body.replace(marker, escape);
-        }
+        restore_escapes(&mut req, &self.escapes);
         self.inner.send(req)
+    }
+}
+
+/// Swaps the markers back and re-measures a caller-set `Content-Length`: a
+/// marker is longer than its escape, and codecs that frame their own length
+/// (Kimi, Grok, Antigravity) set it before this seam sees the body. A codec
+/// that seals its body (Anthropic's `cch`) sealed the marked bytes, so the
+/// swap goes through `rewrite_sealed_body`, which seals the restored ones.
+fn restore_escapes(req: &mut omni_providers::http::HttpRequest, escapes: &[(String, String)]) {
+    if escapes.iter().any(|(marker, _)| req.body.contains(marker)) {
+        omni_providers::adapter::rewrite_sealed_body(&req.provider, &mut req.body, |body| {
+            for (marker, escape) in escapes {
+                *body = body.replace(marker, escape);
+            }
+        });
+    }
+    let len = req.body.len().to_string();
+    for (name, value) in &mut req.headers {
+        if name.eq_ignore_ascii_case("content-length") {
+            value.clone_from(&len);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn restoring_escapes_re_measures_a_caller_set_content_length() {
+        let marker = "__omni_judge_utf16_0__".to_owned();
+        let body = format!(r#"{{"text":"{marker}"}}"#);
+        let mut req = omni_providers::http::HttpRequest {
+            provider: "kimi".into(),
+            url: "https://example.invalid".into(),
+            method: "POST".into(),
+            headers: vec![
+                ("content-type".into(), "application/json".into()),
+                ("content-length".into(), body.len().to_string()),
+            ],
+            body,
+            body_encoding: None,
+            request_id: None,
+        };
+        super::restore_escapes(&mut req, &[(marker, "\\ud800".into())]);
+        assert_eq!(req.body, r#"{"text":"\ud800"}"#);
+        assert_eq!(
+            req.headers[1],
+            ("content-length".into(), req.body.len().to_string())
+        );
+        assert_eq!(req.headers[0].1, "application/json");
+    }
+
+    fn request(provider: &str, body: String) -> omni_providers::http::HttpRequest {
+        omni_providers::http::HttpRequest {
+            provider: provider.into(),
+            url: "https://example.invalid".into(),
+            method: "POST".into(),
+            headers: vec![("Content-Length".into(), body.len().to_string())],
+            body,
+            body_encoding: None,
+            request_id: None,
+        }
+    }
+
+    /// The codec signed the marked body; what leaves carries the token the
+    /// runtime would write over the restored bytes, and the length of them.
+    #[test]
+    fn restoring_escapes_re_signs_an_anthropic_body() {
+        use omni_crypto::cch::sign_anthropic_body;
+        let marker = "__omni_judge_utf16_0__".to_owned();
+        let body = |text: &str| {
+            format!(
+                r#"{{"model":"claude-opus-5-5","messages":[{{"role":"user","content":[{{"type":"text","text":"{text}"}}]}}],"system":[{{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;"}}],"max_tokens":1024,"stream":true}}"#
+            )
+        };
+        let restored = sign_anthropic_body(&body(r"a \ud800 b"));
+        let mut req = request(
+            "anthropic",
+            sign_anthropic_body(&body(&format!("a {marker} b"))),
+        );
+        let swapped = req.body.replace(&marker, "\\ud800");
+        assert_ne!(
+            swapped, restored,
+            "a swap alone keeps the marked bytes' token"
+        );
+        super::restore_escapes(&mut req, &[(marker.clone(), "\\ud800".into())]);
+        assert_eq!(req.body, restored);
+        assert_ne!(req.body, body(r"a \ud800 b"), "signed");
+        assert_eq!(req.headers[0].1, req.body.len().to_string());
+        // A body with no marker in it is left exactly as the codec built it.
+        let untouched = sign_anthropic_body(&body("plain"));
+        let mut req = request("anthropic", untouched.clone());
+        super::restore_escapes(&mut req, &[(marker, "\\ud800".into())]);
+        assert_eq!(req.body, untouched);
+    }
+
+    /// Without a seal the swap is the whole change, even for a body that
+    /// would be signed had Anthropic's codec built it.
+    #[test]
+    fn restoring_escapes_leaves_other_providers_bodies_unsealed() {
+        let marker = "__omni_judge_utf16_0__".to_owned();
+        let body = |text: &str| {
+            format!(r#"{{"messages":[{{"content":"{text}"}}],"system":[{{"text":"cch=00000;"}}]}}"#)
+        };
+        let mut req = request("kimi", body(&marker));
+        super::restore_escapes(&mut req, &[(marker, "\\ud800".into())]);
+        assert_eq!(req.body, body(r"\ud800"));
     }
 }
 

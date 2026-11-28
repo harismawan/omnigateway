@@ -622,8 +622,8 @@ async fn a_request_the_server_received_is_never_resent() {
 
 /// Antigravity's bootstrap/quota RPCs on the wire (what a socket receives),
 /// not the header list handed to the transport: the captured App order
-/// `Host, User-Agent, Content-Length, Authorization, Content-Type` (gzip not
-/// adopted), then the transport's own `Connection`.
+/// `Host, User-Agent, Content-Length, Authorization, Content-Type,
+/// Accept-Encoding`, then the transport's own `Connection`.
 #[tokio::test]
 async fn antigravity_bootstrap_reaches_the_wire_in_the_captured_order() {
     let (port, mut rx) = capture_server(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").await;
@@ -664,6 +664,7 @@ async fn antigravity_bootstrap_reaches_the_wire_in_the_captured_order() {
             "Content-Length",
             "Authorization",
             "Content-Type",
+            "Accept-Encoding",
             "Connection"
         ],
         "{head}"
@@ -732,7 +733,8 @@ fn a_partial_antigravity_order_override_leaves_the_rest_in_captured_order() {
                 "Host",
                 "User-Agent",
                 "Content-Length",
-                "Content-Type"
+                "Content-Type",
+                "Accept-Encoding"
             ]
         );
         return;

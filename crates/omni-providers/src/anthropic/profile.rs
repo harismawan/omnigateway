@@ -65,8 +65,26 @@ mod tests {
     }
 }
 
+/// The Claude Code 2.1.332 interactive TUI's own headers, in its wire order.
+///
+/// Captured 2026-11-28 from the real client against a local recorder
+/// (`scripts/claude-capture/`, fixture
+/// `tests/fixtures/claude-code-2.1.332.json`), API-key and OAuth legs, in the
+/// shape it sends to api.anthropic.com. These are the values every request
+/// shares; the codec adds the per-request ones in their captured positions:
+/// `Accept: application/json` (also while streaming), `X-Stainless-Timeout`,
+/// the session family (`X-Claude-Code-Session-Id`, `x-claude-1p-request-class`,
+/// `x-claude-code-prompt-id`, `x-claude-code-request-class`,
+/// `x-claude-code-sandy-plover`, `x-client-request-id`; see `identity.rs`) and
+/// Bun's `Connection`, `Host`, `Accept-Encoding`, before the writer's
+/// `Content-Length`. Not sent: `x-claude-code-prev-tool-durations`, the
+/// client's own timing of the tools of the turn before (`Read=17`), which the
+/// gateway cannot observe; it stays in the order so the position is recorded.
 pub fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
-    let version = env("OMNI_ANTHROPIC_CLI_VERSION", "2.1.296");
+    let version = env(
+        "OMNI_ANTHROPIC_CLI_VERSION",
+        omni_crypto::cch::DEFAULT_CLI_VERSION,
+    );
     let os = match std::env::consts::OS {
         "linux" => "Linux",
         "macos" => "MacOS",
@@ -102,7 +120,7 @@ pub fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
         ("X-Stainless-Runtime", "node".into()),
         (
             "X-Stainless-Runtime-Version",
-            env("OMNI_ANTHROPIC_STAINLESS_RUNTIME_VERSION", "v26.3.0"),
+            env("OMNI_ANTHROPIC_STAINLESS_RUNTIME_VERSION", "v26.12.1"),
         ),
         ("X-Stainless-Retry-Count", "0".into()),
         ("Accept", "application/json".into()),
@@ -120,7 +138,7 @@ pub fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
             base.push(pair);
         }
     }
-    let default = "Accept,Authorization,Content-Type,User-Agent,X-Stainless-Arch,X-Stainless-Lang,X-Stainless-OS,X-Stainless-Package-Version,X-Stainless-Retry-Count,X-Stainless-Runtime,X-Stainless-Runtime-Version,X-Stainless-Timeout,anthropic-beta,anthropic-dangerous-direct-browser-access,anthropic-version,x-api-key,x-app,Connection,Host,Accept-Encoding,Content-Length";
+    let default = "Accept,Authorization,Content-Type,User-Agent,X-Claude-Code-Session-Id,X-Stainless-Arch,X-Stainless-Lang,X-Stainless-OS,X-Stainless-Package-Version,X-Stainless-Retry-Count,X-Stainless-Runtime,X-Stainless-Runtime-Version,X-Stainless-Timeout,anthropic-beta,anthropic-dangerous-direct-browser-access,anthropic-version,x-api-key,x-app,x-claude-1p-request-class,x-claude-code-prev-tool-durations,x-claude-code-prompt-id,x-claude-code-request-class,x-claude-code-sandy-plover,x-client-request-id,Connection,Host,Accept-Encoding,Content-Length";
     let raw = raw_env("OMNI_ORDER_ANTHROPIC").map_or("", String::as_str);
     let parts: Vec<_> = raw
         .split(',')

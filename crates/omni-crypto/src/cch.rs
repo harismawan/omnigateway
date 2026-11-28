@@ -1,45 +1,447 @@
 //! The Claude CLI's billing checksum and `cc_version` suffix.
+//!
+//! **`cch`.** The JavaScript only writes `cch=00000;` into the billing block;
+//! the token is written by the client's runtime (Anthropic's Bun fork) in
+//! `fetch`, over the body as it is about to be sent. Read from the 2.1.332
+//! native binary and checked against it (2026-11-28): every TUI capture (both
+//! legs, first and later turns, tool loops, api.anthropic.com and a local base
+//! URL) and 39 synthetic bodies posted through the binary's own `fetch`
+//! (`tests/data/cch.json`) reproduce. The runtime:
+//!
+//! 1. signs only a request whose URL contains `/v1/messages` and that carries
+//!    `anthropic-version` (the codec sends both);
+//! 2. finds the **first** `"system":[` in the body and looks for `cch=00000`
+//!    within the 300 bytes starting there; without one the body is sent as is.
+//!    The codec writes `messages` before `system`, so a `"system":[` in a
+//!    client's `tool_use.input` anchors the window, and the real system
+//!    block's placeholder then goes out unsigned unless it lies within those
+//!    300 bytes. Deliberate: the runtime does exactly that (vector `first
+//!    system key in messages, placeholder past its window: not signed`), so
+//!    the API receives the same body from the real client;
+//! 3. hashes the body *with the placeholder* using xxHash64 seeded
+//!    [`CCH_SEED`], skipping the value of every `"model":"…"` string (key and
+//!    closing quote are hashed) and every `"fallbacks":[…]`,
+//!    `"fallback_credit_token":"…"` and `"max_tokens":<digits>` member together
+//!    with one adjoining comma (the following one, else the preceding one);
+//! 4. writes the low 20 bits as five lowercase hex digits over `00000`.
+//!
+//! The skipped members are the ones the API may rewrite when it falls back to
+//! another model, so the token survives that rewrite.
+//!
+//! Transcribed directly, the loop asks for the next member afresh after each
+//! one, O(members × body) — seconds for a few hundred kilobytes of
+//! `{"max_tokens":1}` in a tool input; here every needle has a forward-only cursor and the `fallbacks`
+//! arrays are closed in one pass, so signing is linear with identical output
+//! (checked against the quadratic reference on generated bodies).
+//!
+//! History: until 2026-11-28 this used seed `0x6e52736ac806831e` over the
+//! whole body (OmniRoute's reading of an older binary); no capture reproduced
+//! it. See `docs/superpowers/specs/2026-11-28-claude-code-2.1.332-fingerprint-design.md`.
 
-use crate::cloak::xxh64_utf8;
+use crate::cloak::xxh64;
 use sha2::{Digest as _, Sha256};
+use std::collections::BTreeMap;
 
-pub const CCH_SEED: u64 = 0x6e52_736a_c806_831e;
+/// xxHash64 seed of the `cch` token, from the 2.1.332 runtime's state
+/// initialisation (`v3 = seed`; `v2 = seed + PRIME64_2` is the immediate
+/// `0x101840560aff1db7` beside it).
+pub const CCH_SEED: u64 = 0x4d65_9218_e32a_3268;
 const CCH_MASK: u64 = 0xf_ffff;
 pub const CCH_PLACEHOLDER: &str = "00000";
+/// Salt of the `cc_version` suffix. Read again from the 2.1.332 binary
+/// (2026-11-28) and checked against its capture: `"say hi"` gives `0b8`.
 const CCV_SALT: &str = "59cf53e54c78";
-/// `ANTHROPIC_CLI_VERSION` without an `OMNI_ANTHROPIC_CLI_VERSION` override.
-pub const DEFAULT_CLI_VERSION: &str = "2.1.296";
+/// `ANTHROPIC_CLI_VERSION` without an `OMNI_ANTHROPIC_CLI_VERSION` override:
+/// the Claude Code release the Anthropic profile presents as. The profile's
+/// User-Agent reads this same constant.
+pub const DEFAULT_CLI_VERSION: &str = "2.1.332";
 pub const BILLING_PREFIX: &str = "x-anthropic-billing-header:";
 
-/// xxHash64 of the body, masked to 20 bits, as five zero-padded hex digits.
-pub fn compute(body: &str) -> String {
-    format!("{:05x}", xxh64_utf8(body, CCH_SEED) & CCH_MASK)
+const SYSTEM_KEY: &[u8] = b"\"system\":[";
+const PLACEHOLDER_FIELD: &[u8] = b"cch=00000";
+/// The runtime looks for the placeholder this many bytes from `"system":[`.
+const PLACEHOLDER_WINDOW: usize = 300;
+const MODEL_KEY: &[u8] = b"\"model\":\"";
+const FALLBACKS_KEY: &[u8] = b"\"fallbacks\":[";
+const CREDIT_KEY: &[u8] = b"\"fallback_credit_token\":\"";
+const MAX_TOKENS_KEY: &[u8] = b"\"max_tokens\":";
+
+/// The first `needle` at or after `from`. Skips to each occurrence of the
+/// needle's first byte, so a body without it costs one byte scan.
+fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+    let (&first, rest) = needle.split_first()?;
+    let mut at = from;
+    loop {
+        let start = at + hay.get(at..)?.iter().position(|&b| b == first)?;
+        if hay.get(start + 1..)?.starts_with(rest) {
+            return Some(start);
+        }
+        at = start + 1;
+    }
 }
 
-/// Replaces the placeholder inside the system billing block with the token
-/// computed over the body *containing* the placeholder. Both are five
-/// characters, so the hashed bytes are the bytes sent.
+/// The first occurrence of a needle at or after a position that only moves
+/// forward. A cached hit at or past the asked position is still the first
+/// one, so every byte is searched once however often the cursor is asked.
+struct Cursor<'a> {
+    hay: &'a [u8],
+    needle: &'static [u8],
+    /// Whether an occurrence counts; the search moves past one that does not.
+    counts: fn(&[u8], usize) -> bool,
+    /// `None` before the first search; then the first counting occurrence at
+    /// or after the last searched position.
+    hit: Option<Option<usize>>,
+    #[cfg(debug_assertions)]
+    asked: usize,
+}
+
+impl<'a> Cursor<'a> {
+    fn new(hay: &'a [u8], needle: &'static [u8], counts: fn(&[u8], usize) -> bool) -> Self {
+        Self {
+            hay,
+            needle,
+            counts,
+            hit: None,
+            #[cfg(debug_assertions)]
+            asked: 0,
+        }
+    }
+
+    fn at_or_after(&mut self, from: usize) -> Option<usize> {
+        #[cfg(debug_assertions)]
+        {
+            debug_assert!(from >= self.asked, "cursor moved backwards");
+            self.asked = from;
+        }
+        match self.hit {
+            Some(None) => None,
+            Some(Some(hit)) if hit >= from => Some(hit),
+            _ => {
+                let mut at = from;
+                let hit = loop {
+                    match find(self.hay, self.needle, at) {
+                        Some(key) if !(self.counts)(self.hay, key) => at = key + 1,
+                        found => break found,
+                    }
+                };
+                self.hit = Some(hit);
+                hit
+            }
+        }
+    }
+}
+
+fn always(_: &[u8], _: usize) -> bool {
+    true
+}
+
+/// The runtime passes over a `"max_tokens":` followed by no digit.
+fn has_digits(body: &[u8], key: usize) -> bool {
+    body.get(key + MAX_TOKENS_KEY.len())
+        .is_some_and(u8::is_ascii_digit)
+}
+
+/// A skipped member `[start, end)` widened by one comma: the one after it,
+/// else (when the member does not start the search) the one before it.
+fn with_comma(body: &[u8], from: usize, start: usize, end: usize) -> (usize, usize) {
+    if body.get(end) == Some(&b',') {
+        (start, end + 1)
+    } else if from < start && body[start - 1] == b',' {
+        (start - 1, end)
+    } else {
+        (start, end)
+    }
+}
+
+/// Where the runtime's bracket scan stands: outside a string, inside one, or
+/// just after a backslash inside one (the next byte is skipped unseen).
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Lex {
+    Out,
+    In,
+    Escaped,
+}
+
+/// Scans in one lexer state, carrying the `fallbacks` arrays still open in
+/// them. Levels are depths in this run's own count; several arrays share a
+/// level once runs merge.
+struct Run {
+    lex: Lex,
+    depth: i64,
+    open: BTreeMap<i64, Vec<usize>>,
+    /// Arrays held, for merging the lighter run into the heavier.
+    weight: usize,
+}
+
+/// For each `"fallbacks":[` at `keys`, the `]` closing its array as the
+/// runtime finds it: a fresh scan from the byte after the `[`, outside a
+/// string at depth 1, skipping strings (a backslash skips the next byte),
+/// `None` when the body ends first.
 ///
-/// Only the occurrence after the billing anchor is replaced: a tool result
-/// quoting `cch=00000;` earlier in `messages` must keep its text.
+/// Scanning from every key would cost O(keys × body). Two scans that reach
+/// the same byte in the same lexer state read every later byte alike, their
+/// depths differing by a constant, so they are merged; with three states at
+/// most three runs are alive, and one pass answers every key. A key's scan
+/// joins the run already outside a string at its `[`, or starts one.
+fn fallback_ends(body: &[u8], keys: &[usize]) -> Vec<Option<usize>> {
+    let mut ends = vec![None; keys.len()];
+    let mut runs: Vec<Run> = Vec::new();
+    let mut next = 0;
+    let bracket = |key: usize| key + FALLBACKS_KEY.len() - 1;
+    let mut at = 0;
+    while next < keys.len() || !runs.is_empty() {
+        if runs.is_empty() {
+            at = bracket(keys[next]);
+        }
+        let Some(&byte) = body.get(at) else {
+            break;
+        };
+        let opens = keys.get(next).is_some_and(|&key| bracket(key) == at);
+        if opens && !runs.iter().any(|run| run.lex == Lex::Out) {
+            runs.push(Run {
+                lex: Lex::Out,
+                depth: 0,
+                open: BTreeMap::new(),
+                weight: 0,
+            });
+        }
+        for run in &mut runs {
+            run.lex = match (run.lex, byte) {
+                (Lex::Out, b'"') | (Lex::Escaped, _) => Lex::In,
+                (Lex::Out, b'[') => {
+                    run.depth += 1;
+                    if opens {
+                        run.open.entry(run.depth).or_default().push(next);
+                        run.weight += 1;
+                    }
+                    Lex::Out
+                }
+                (Lex::Out, b']') => {
+                    if let Some(level) = run.open.last_entry()
+                        && *level.key() == run.depth
+                    {
+                        for key in level.remove() {
+                            ends[key] = Some(at);
+                            run.weight -= 1;
+                        }
+                    }
+                    run.depth -= 1;
+                    Lex::Out
+                }
+                (Lex::In, b'"') => Lex::Out,
+                (Lex::In, b'\\') => Lex::Escaped,
+                (lex, _) => lex,
+            };
+        }
+        if opens {
+            next += 1;
+        }
+        runs.retain(|run| run.weight > 0);
+        merge_runs(&mut runs);
+        at += 1;
+    }
+    ends
+}
+
+/// Merges runs in the same lexer state, aligning their open levels from the
+/// top: the next `]` closes the innermost level of both.
+fn merge_runs(runs: &mut Vec<Run>) {
+    let mut i = 0;
+    while i < runs.len() {
+        let Some(j) = (i + 1..runs.len()).find(|&j| runs[j].lex == runs[i].lex) else {
+            i += 1;
+            continue;
+        };
+        let mut light = runs.swap_remove(j);
+        if light.weight > runs[i].weight {
+            std::mem::swap(&mut light, &mut runs[i]);
+        }
+        let heavy = &mut runs[i];
+        let shift = heavy.depth - light.depth;
+        for (level, keys) in light.open {
+            heavy.open.entry(level + shift).or_default().extend(keys);
+        }
+        heavy.weight += light.weight;
+    }
+}
+
+/// The skipped members of one body, asked in order of a position that only
+/// moves forward.
+struct Members<'a> {
+    body: &'a [u8],
+    /// Every `"fallbacks":[` with its array's end, and the first not yet
+    /// passed.
+    fallbacks: Vec<(usize, Option<usize>)>,
+    next_fallback: usize,
+    credits: Cursor<'a>,
+    credit_quotes: Cursor<'a>,
+    max_tokens: Cursor<'a>,
+}
+
+impl<'a> Members<'a> {
+    fn new(body: &'a [u8]) -> Self {
+        let mut keys = Vec::new();
+        let mut at = 0;
+        while let Some(key) = find(body, FALLBACKS_KEY, at) {
+            keys.push(key);
+            at = key + FALLBACKS_KEY.len();
+        }
+        let ends = fallback_ends(body, &keys);
+        Self {
+            body,
+            fallbacks: keys.into_iter().zip(ends).collect(),
+            next_fallback: 0,
+            credits: Cursor::new(body, CREDIT_KEY, always),
+            credit_quotes: Cursor::new(body, b"\"", always),
+            max_tokens: Cursor::new(body, MAX_TOKENS_KEY, has_digits),
+        }
+    }
+
+    /// The earliest skipped member at or after `from`. Each kind offers only
+    /// its first occurrence: a `fallbacks` array or credit token left open
+    /// hides a later one of its kind, as in the runtime.
+    fn first_at_or_after(&mut self, from: usize) -> Option<(usize, usize)> {
+        let body = self.body;
+        let mut best: Option<(usize, usize)> = None;
+        let mut take = |span: (usize, usize)| {
+            if best.is_none_or(|b| span.0 < b.0) {
+                best = Some(span);
+            }
+        };
+        while self
+            .fallbacks
+            .get(self.next_fallback)
+            .is_some_and(|&(key, _)| key < from)
+        {
+            self.next_fallback += 1;
+        }
+        if let Some(&(key, Some(close))) = self.fallbacks.get(self.next_fallback) {
+            take(with_comma(body, from, key, close + 1));
+        }
+        if let Some(key) = self.credits.at_or_after(from)
+            && let Some(quote) = self.credit_quotes.at_or_after(key + CREDIT_KEY.len())
+        {
+            take(with_comma(body, from, key, quote + 1));
+        }
+        if let Some(key) = self.max_tokens.at_or_after(from) {
+            let digits = key + MAX_TOKENS_KEY.len();
+            let end = digits
+                + body[digits..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit())
+                    .count();
+            take(with_comma(body, from, key, end));
+        }
+        best
+    }
+}
+
+/// The bytes the token covers: the body minus `model` values and the
+/// skipped members.
+///
+/// Linear in the body: every needle is found through a forward-only cursor
+/// and the `fallbacks` arrays are closed in one pass ([`fallback_ends`]).
+fn covered(body: &[u8]) -> Vec<u8> {
+    let mut members = Members::new(body);
+    let mut models = Cursor::new(body, MODEL_KEY, always);
+    let mut model_quotes = Cursor::new(body, b"\"", always);
+    let mut out = Vec::with_capacity(body.len());
+    let mut at = 0;
+    let mut member = members.first_at_or_after(0);
+    loop {
+        let model = models.at_or_after(at);
+        if let Some((start, end)) = member
+            && model.is_none_or(|m| m > start)
+        {
+            out.extend_from_slice(&body[at..start.max(at)]);
+            at = end.max(at);
+            member = members.first_at_or_after(at);
+            continue;
+        }
+        let Some(model) = model else {
+            break;
+        };
+        let value = model + MODEL_KEY.len();
+        let Some(quote) = model_quotes.at_or_after(value) else {
+            break;
+        };
+        out.extend_from_slice(&body[at..value]);
+        at = quote;
+    }
+    out.extend_from_slice(&body[at..]);
+    out
+}
+
+/// The token for a body that carries the placeholder, as five lowercase hex
+/// digits.
+pub fn compute(body: &str) -> String {
+    format!(
+        "{:05x}",
+        xxh64(&covered(body.as_bytes()), CCH_SEED) & CCH_MASK
+    )
+}
+
+/// What the client's runtime puts on the wire for `json`: the placeholder in
+/// the first `"system":[`'s 300-byte window replaced by [`compute`] over the
+/// body *containing* it (both are five characters, so the hashed bytes are
+/// the bytes sent), or the body unchanged when that window holds none — a
+/// `cch=00000` quoted in a message before the system block keeps its text.
 pub fn sign_anthropic_body(json: &str) -> String {
-    let anchor = format!("\"system\":[{{\"type\":\"text\",\"text\":\"{BILLING_PREFIX}");
-    let needle = format!("cch={CCH_PLACEHOLDER};");
-    let Some(anchor_at) = json.find(&anchor) else {
+    let body = json.as_bytes();
+    let Some(system) = find(body, SYSTEM_KEY, 0) else {
         return json.to_owned();
     };
-    let Some(relative) = json[anchor_at..].find(&needle) else {
+    let window = &body[system..body.len().min(system + PLACEHOLDER_WINDOW)];
+    let Some(at) = find(window, PLACEHOLDER_FIELD, 0).map(|at| system + at + 4) else {
         return json.to_owned();
     };
-    let at = anchor_at + relative;
     let token = compute(json);
     let mut out = String::with_capacity(json.len());
     out.push_str(&json[..at]);
-    out.push_str("cch=");
     out.push_str(&token);
-    out.push(';');
-    out.push_str(&json[at + needle.len()..]);
+    out.push_str(&json[at + CCH_PLACEHOLDER.len()..]);
     out
+}
+
+/// The body [`sign_anthropic_body`] was given, when `json` is a body it
+/// signed: the token it wrote turned back into the placeholder. `None` when
+/// `json` carries no token valid for its own bytes (a body the runtime sent
+/// unchanged, or one rewritten after signing), so a caller can never sign a
+/// body the runtime would not have.
+///
+/// The token sits where the placeholder did: the first `cch=` + five
+/// lowercase hex digits inside the first `"system":[`'s window whose value
+/// [`compute`] reproduces over the body with the placeholder back. An earlier
+/// `cch=00000` there would have been the one signed, so meeting one first
+/// means the body is not a signed one. Each candidate costs one hash; the
+/// 300-byte window bounds them.
+pub fn unseal_anthropic_body(json: &str) -> Option<String> {
+    let body = json.as_bytes();
+    let system = find(body, SYSTEM_KEY, 0)?;
+    let window = &body[system..body.len().min(system + PLACEHOLDER_WINDOW)];
+    let field = &PLACEHOLDER_FIELD[..4];
+    let mut from = 0;
+    while let Some(found) = find(window, field, from) {
+        let token = window.get(found + 4..found + 4 + CCH_PLACEHOLDER.len())?;
+        if token
+            .iter()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(b))
+        {
+            let at = system + found + 4;
+            let mut open = String::with_capacity(json.len());
+            open.push_str(&json[..at]);
+            open.push_str(CCH_PLACEHOLDER);
+            open.push_str(&json[at + CCH_PLACEHOLDER.len()..]);
+            if compute(&open).as_bytes() == token {
+                return Some(open);
+            }
+            if token == CCH_PLACEHOLDER.as_bytes() {
+                return None;
+            }
+        }
+        from = found + 1;
+    }
+    None
 }
 
 /// The three hex digits after the version in `cc_version`.
@@ -64,4 +466,426 @@ pub fn cc_version_suffix(first_user_text: &[u16], cli_version: &str) -> String {
     seed.push_str(cli_version);
     let digest = Sha256::digest(seed.as_bytes());
     crate::hex_lower(&digest[..2])[..3].to_owned()
+}
+
+/// The algorithm as first written from the runtime's loop: every member asked
+/// afresh from the current position, O(members × body). Kept as the reference
+/// the linear [`covered`] is compared against.
+#[cfg(test)]
+mod reference {
+    use super::{CREDIT_KEY, FALLBACKS_KEY, MAX_TOKENS_KEY, MODEL_KEY};
+
+    pub(super) fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
+        hay.get(from..)?
+            .windows(needle.len())
+            .position(|w| w == needle)
+            .map(|at| at + from)
+    }
+
+    /// A skipped member `[start, end)` widened by one comma: the one after it,
+    /// else (when the member does not start the search) the one before it.
+    fn with_comma(body: &[u8], from: usize, start: usize, end: usize) -> (usize, usize) {
+        if body.get(end) == Some(&b',') {
+            (start, end + 1)
+        } else if from < start && body[start - 1] == b',' {
+            (start - 1, end)
+        } else {
+            (start, end)
+        }
+    }
+
+    /// The `]` closing the array whose `[` precedes `at`, skipping strings the
+    /// way the runtime does (a backslash skips the next byte).
+    pub(super) fn array_end(body: &[u8], mut at: usize) -> Option<usize> {
+        let mut depth = 1usize;
+        let mut in_string = false;
+        while at < body.len() {
+            let c = body[at];
+            if in_string {
+                match c {
+                    b'"' => in_string = false,
+                    b'\\' => {
+                        // The escaped byte is skipped unseen; a quote or backslash
+                        // right after it is read as the next byte.
+                        loop {
+                            if at + 1 >= body.len() {
+                                break;
+                            }
+                            at += 2;
+                            match body.get(at) {
+                                None => return None,
+                                Some(b'\\') => continue,
+                                Some(b'"') => in_string = false,
+                                Some(_) => {}
+                            }
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            } else {
+                match c {
+                    b'"' => in_string = true,
+                    b'[' => depth += 1,
+                    b']' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            return Some(at);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            at += 1;
+        }
+        None
+    }
+
+    /// The earliest skipped member at or after `from`.
+    fn skipped_member(body: &[u8], from: usize) -> Option<(usize, usize)> {
+        let len = body.len();
+        let mut best: Option<(usize, usize)> = None;
+        let mut take = |span: (usize, usize)| {
+            if best.is_none_or(|b| span.0 < b.0) {
+                best = Some(span);
+            }
+        };
+        if len - from > FALLBACKS_KEY.len() - 1
+            && let Some(key) = find(body, FALLBACKS_KEY, from)
+            && key + FALLBACKS_KEY.len() < len
+            && let Some(close) = array_end(body, key + FALLBACKS_KEY.len())
+        {
+            take(with_comma(body, from, key, close + 1));
+        }
+        if len - from >= CREDIT_KEY.len()
+            && let Some(key) = find(body, CREDIT_KEY, from)
+            && let Some(quote) = find(body, b"\"", key + CREDIT_KEY.len())
+        {
+            take(with_comma(body, from, key, quote + 1));
+        }
+        let mut at = from;
+        while len - at >= MAX_TOKENS_KEY.len() {
+            let Some(key) = find(body, MAX_TOKENS_KEY, at) else {
+                break;
+            };
+            let digits = key + MAX_TOKENS_KEY.len();
+            if digits >= len {
+                break;
+            }
+            let end = digits
+                + body[digits..]
+                    .iter()
+                    .take_while(|b| b.is_ascii_digit())
+                    .count();
+            if end == digits {
+                at = digits;
+                continue;
+            }
+            take(if end < len {
+                with_comma(body, from, key, end)
+            } else if from < key && body[key - 1] == b',' {
+                (key - 1, end)
+            } else {
+                (key, end)
+            });
+            break;
+        }
+        best
+    }
+
+    /// The bytes the token covers: the body minus `model` values and the
+    /// skipped members.
+    pub(super) fn covered(body: &[u8]) -> Vec<u8> {
+        let mut out = Vec::with_capacity(body.len());
+        let mut at = 0;
+        let mut member = skipped_member(body, 0);
+        loop {
+            let model = find(body, MODEL_KEY, at);
+            if let Some((start, end)) = member
+                && model.is_none_or(|m| m > start)
+            {
+                out.extend_from_slice(&body[at..start.max(at)]);
+                at = end.max(at);
+                member = skipped_member(body, at);
+                continue;
+            }
+            let Some(model) = model else {
+                break;
+            };
+            let value = model + MODEL_KEY.len();
+            let Some(quote) = find(body, b"\"", value) else {
+                break;
+            };
+            out.extend_from_slice(&body[at..value]);
+            at = quote;
+        }
+        out.extend_from_slice(&body[at..]);
+        out
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{
+        FALLBACKS_KEY, covered, fallback_ends, find, reference, sign_anthropic_body,
+        unseal_anthropic_body,
+    };
+
+    /// Unsealing gives back exactly what was signed; a body the runtime left
+    /// unchanged, or one whose bytes moved after signing, has no seal.
+    #[test]
+    fn unsealing_inverts_signing_and_refuses_what_was_not_signed() {
+        let body = r#"{"messages":[{"content":"cch=12345;"}],"system":[{"text":"cch=abcde; cch=00000;"}]}"#;
+        let signed = sign_anthropic_body(body);
+        assert_ne!(signed, body);
+        assert_eq!(unseal_anthropic_body(&signed).as_deref(), Some(body));
+        assert_eq!(sign_anthropic_body(body), signed);
+        for unsigned in [
+            "",
+            body,
+            r#"{"system":[{"text":"x"}]}"#,
+            r#"{"system":[{"text":"cch=00000; cch=abcde;"}]}"#,
+        ] {
+            assert_eq!(unseal_anthropic_body(unsigned), None, "{unsigned}");
+        }
+        let moved = signed.replace("12345", "1234");
+        assert_eq!(unseal_anthropic_body(&moved), None);
+    }
+
+    #[test]
+    fn a_body_without_a_system_window_placeholder_is_sent_unchanged() {
+        for body in [
+            "",
+            "cch=00000;",
+            r#"{"messages":[{"content":"cch=00000;"}]}"#,
+            r#"{"system":[{"text":"x"}]}"#,
+        ] {
+            assert_eq!(sign_anthropic_body(body), body);
+        }
+    }
+
+    #[test]
+    fn only_the_window_placeholder_is_replaced() {
+        let body = r#"{"messages":[{"content":"cch=00000;"}],"system":[{"text":"cch=00000;"}]}"#;
+        let signed = sign_anthropic_body(body);
+        assert!(
+            signed.starts_with(r#"{"messages":[{"content":"cch=00000;"}],"system":[{"text":"cch="#)
+        );
+        assert!(!signed.ends_with(r#"cch=00000;"}]}"#));
+        assert_eq!(signed.len(), body.len());
+    }
+
+    /// The codec writes `messages` before `system`, so a client's
+    /// `tool_use.input` holding a `"system":[` anchors the window. The runtime
+    /// does the same (vector `first system key in messages, placeholder past
+    /// its window: not signed`): the placeholder goes out as written.
+    #[test]
+    fn a_system_array_in_a_tool_input_anchors_the_window_as_in_the_runtime() {
+        let body = |input: &str| {
+            format!(
+                r#"{{"model":"claude-opus-5-5","messages":[{{"role":"assistant","content":[{{"type":"tool_use","id":"t","name":"n","input":{input}}}]}}],"system":[{{"type":"text","text":"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;"}}],"max_tokens":128000,"stream":true}}"#
+            )
+        };
+        let far = body(&format!(r#"{{"system":["{}"]}}"#, "p".repeat(300)));
+        assert_eq!(sign_anthropic_body(&far), far);
+        let near = body(r#"{"system":["x"]}"#);
+        assert_ne!(sign_anthropic_body(&near), near);
+    }
+
+    /// xorshift64*: deterministic bodies without a dependency.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 >> 12;
+            self.0 ^= self.0 << 25;
+            self.0 ^= self.0 >> 27;
+            let x = self.0.wrapping_mul(0x2545_f491_4f6c_dd1d) >> 32;
+            usize::try_from(x).expect("32 bits") % n
+        }
+
+        fn pick<'s>(&mut self, from: &[&'s str]) -> &'s str {
+            from[self.below(from.len())]
+        }
+    }
+
+    /// Needles whole and cut short, string and bracket syntax, escapes,
+    /// digits and non-ASCII text, concatenated at random: needles land
+    /// adjacent, nested, inside strings, at object ends and at the body's end.
+    const FRAGMENTS: &[&str] = &[
+        r#""model":""#,
+        r#""model":"m""#,
+        r#""model":"#,
+        r#""max_tokens":"#,
+        r#""max_tokens":""#,
+        r#",{"max_tokens":1}"#,
+        r#","max_tokens":64000,"#,
+        r#""fallbacks":["#,
+        r#""fallbacks":[]"#,
+        r#""fallbacks":"#,
+        r#""fallback_credit_token":""#,
+        r#""fallback_credit_token":"t""#,
+        r#""system":["#,
+        "cch=00000",
+        "\"",
+        "\\",
+        "\\\"",
+        "\\\\",
+        "[",
+        "]",
+        "{",
+        "}",
+        ",",
+        ",,",
+        ":",
+        "0",
+        "128000",
+        "x",
+        "é",
+        "日本",
+        "😀",
+        " ",
+    ];
+
+    fn soup(rng: &mut Rng, fragments: &[&str]) -> String {
+        let n = rng.below(80);
+        (0..n).map(|_| rng.pick(fragments)).collect()
+    }
+
+    const KEYS: &[&str] = &[
+        "model",
+        "max_tokens",
+        "fallbacks",
+        "fallback_credit_token",
+        "system",
+        "input",
+        "text",
+        "max_tokens2",
+    ];
+
+    /// JSON-shaped bodies: members named like the skipped ones carrying
+    /// values of every kind, at every depth and position.
+    fn value(rng: &mut Rng, depth: usize, out: &mut String) {
+        match rng.below(if depth > 4 { 3 } else { 5 }) {
+            0 => {
+                out.push('"');
+                for _ in 0..rng.below(6) {
+                    out.push_str(rng.pick(&[
+                        "a",
+                        "\\\"",
+                        "\\\\",
+                        "]",
+                        "[",
+                        "é",
+                        "😀",
+                        r#"\"model\":\""#,
+                        "cch=00000",
+                        ",",
+                    ]));
+                }
+                out.push('"');
+            }
+            1 => out.push_str(rng.pick(&["0", "7", "128000", "-1", "1.5", "true", "null"])),
+            2 => out.push_str(rng.pick(&["[]", "{}", r#""""#])),
+            3 => {
+                out.push('[');
+                for i in 0..rng.below(4) {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    value(rng, depth + 1, out);
+                }
+                out.push(']');
+            }
+            _ => {
+                out.push('{');
+                for i in 0..rng.below(5) {
+                    if i > 0 {
+                        out.push(',');
+                    }
+                    out.push('"');
+                    out.push_str(rng.pick(KEYS));
+                    out.push_str("\":");
+                    value(rng, depth + 1, out);
+                }
+                out.push('}');
+            }
+        }
+    }
+
+    #[test]
+    fn find_matches_the_reference() {
+        let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
+        let needles: &[&[u8]] = &[b"\"", b"\"model\":\"", FALLBACKS_KEY, b"cch=00000", b"\\\""];
+        for _ in 0..5_000 {
+            let body = soup(&mut rng, FRAGMENTS);
+            let body = body.as_bytes();
+            for needle in needles {
+                for from in 0..=body.len() + 1 {
+                    assert_eq!(
+                        find(body, needle, from),
+                        reference::find(body, needle, from),
+                        "{:?} {from}",
+                        String::from_utf8_lossy(body)
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn fallback_ends_match_a_scan_from_every_key() {
+        let mut rng = Rng(0x0123_4567_89ab_cdef);
+        let dense: &[&str] = &[
+            r#""fallbacks":["#,
+            r#""fallbacks":[]"#,
+            "\"",
+            "\\",
+            "\\\"",
+            "[",
+            "]",
+            "]]",
+            ",",
+            "x",
+        ];
+        for round in 0..20_000 {
+            let body = soup(&mut rng, if round % 2 == 0 { dense } else { FRAGMENTS });
+            let body = body.as_bytes();
+            let mut keys = Vec::new();
+            let mut at = 0;
+            while let Some(key) = find(body, FALLBACKS_KEY, at) {
+                keys.push(key);
+                at = key + FALLBACKS_KEY.len();
+            }
+            let expected: Vec<_> = keys
+                .iter()
+                .map(|&key| reference::array_end(body, key + FALLBACKS_KEY.len()))
+                .collect();
+            assert_eq!(
+                fallback_ends(body, &keys),
+                expected,
+                "{:?}",
+                String::from_utf8_lossy(body)
+            );
+        }
+    }
+
+    #[test]
+    fn covered_matches_the_reference_on_generated_bodies() {
+        let mut rng = Rng(0xdead_beef_cafe_f00d);
+        for round in 0..40_000 {
+            let body = if round % 2 == 0 {
+                soup(&mut rng, FRAGMENTS)
+            } else {
+                let mut body = String::new();
+                value(&mut rng, 0, &mut body);
+                body
+            };
+            assert_eq!(
+                covered(body.as_bytes()),
+                reference::covered(body.as_bytes()),
+                "{body:?}"
+            );
+        }
+    }
 }

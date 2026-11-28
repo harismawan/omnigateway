@@ -7,6 +7,16 @@
 //! env overrides (`OMNI_UA_MUSE`, `OMNI_MUSE_CLI_VERSION`,
 //! `OMNI_MUSE_API_VERSION`, `OMNI_ORDER_MUSE`) make a stale value an operator
 //! fix rather than a release.
+//!
+//! **Known stale, deliberately not bumped (2026-11-28).** `muse-stable` now
+//! serves `1.4.25-R9361.1` (launcher 4). Its `.rodata` still quotes
+//! `x-api-version: 1.0.0` and `x-meta-ai-gateway-session-id`, but also holds a
+//! `muse-build/{} ({}; {}-{}` template, `x-client-id: tbh:<surface>`,
+//! `x-tbh-{thread,root-session,parent-thread}-id`, `x-tbh-invocation-kind`,
+//! `traceparent` and gzip request-body counters. That reads as a new wire
+//! shape, but strings alone give no values, order or presence. Moving only
+//! the number would make a half-fingerprint, so these defaults stay as they
+//! are until a capture of the real client replaces them.
 use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::{Map, Value};

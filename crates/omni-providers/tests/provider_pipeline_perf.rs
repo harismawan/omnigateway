@@ -105,7 +105,7 @@ fn drive(
 fn provider_pipeline() {
     let providers = [
         chat_provider("kimi", || Box::new(KimiDecoder::new())),
-        chat_provider("kilo", || Box::new(KiloDecoder::new())),
+        chat_provider("kilo", || Box::new(KiloDecoder::new(0.0))),
         responses_provider("grok", || Box::new(GrokDecoder::new())),
         responses_provider("muse", || Box::new(MuseDecoder::new(false))),
         Provider {

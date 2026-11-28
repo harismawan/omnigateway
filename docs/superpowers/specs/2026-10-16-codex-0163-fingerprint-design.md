@@ -2,10 +2,51 @@
 
 Status: implemented, 2026-10-16. Builder's calls recorded under "Left to the builder".
 
-## Current fingerprint — 2026-11-18
+## Current fingerprint — 2026-11-28
 
-The current profile and bundled catalog are **Codex 0.170.0** (`rust-v0.170.0`).
-The sanitized fixture is `packages/providers/test/fixtures/codex-0.170.0.json`.
+The current profile and bundled catalog are **Codex 0.172.0** (`rust-v0.172.0`,
+published to npm 2026-11-24). The sanitized fixture is
+`crates/omni-providers/tests/fixtures/codex-0.172.0.json`.
+
+The real Linux binary (`@openai/codex@0.172.0`, `codex-linux-x64`) was captured
+locally with synthetic login credentials for `gpt-6.2-sol`, in the interactive TUI
+and an exec tool-history loop. A control capture of 0.170.0 under the same
+harness on the same day separated release changes from harness artefacts.
+
+One wire change: every request now carries `accept-encoding: zstd,gzip` between
+`user-agent` and `host`. It is reqwest's own header, from `gzip` and `zstd`
+features newly enabled in `codex-rs/http-client/Cargo.toml`. Codex decompresses
+the answer transparently; 0.170.0 sent no `accept-encoding`. Header order
+otherwise, body keys and values, turn metadata keys and values, client metadata
+keys, lite provenance (`content_item_metadata`), `configuration_update` placement
+and the history replay item shapes match 0.170.0. The bundled
+`codex-rs/models-manager/models.json` is byte-identical between the two tags, so
+per-model values are unchanged.
+
+**`accept-encoding: zstd,gzip` is sent** in its captured slot. The shared
+transport (`omni_providers::http`) decodes response `Content-Encoding`
+incrementally (`http/decode.rs`, pinned by `crates/omni-providers/tests/http_decompress.rs`),
+so a compressed SSE answer reaches the reader event by event, as it does Codex's.
+Until 2026-11-28 the header was withheld under the fixture's `notSent` because
+the transport did not decompress; `notSent` is now empty and
+`openai_fingerprint_literals.rs` pins the header among the captured values. The
+same `profile::headers` base also carries it on the token exchange and refresh
+(reqwest's features are crate-wide). Whether the backend actually compresses
+Codex's SSE is unmeasured.
+
+`core/src/client.rs` now injects W3C `traceparent`/`tracestate` on the
+**WebSocket** path when an OpenTelemetry span is live. Neither the HTTPS path
+nor default telemetry sends them, and the gateway stays on HTTPS. No live-account
+acceptance probe was run.
+
+Sources: [release](https://github.com/openai/codex/releases/tag/rust-v0.172.0),
+[release catalog](https://raw.githubusercontent.com/openai/codex/rust-v0.172.0/codex-rs/models-manager/models.json).
+
+## Previous fingerprint — 2026-11-18
+
+The profile and bundled catalog were **Codex 0.170.0** (`rust-v0.170.0`).
+The sanitized fixture was `crates/omni-providers/tests/fixtures/codex-0.170.0.json`
+(removed with the 0.172.0 refresh).
 The real Linux binary was captured locally with synthetic login credentials for
 `gpt-6.2-sol`, in the interactive TUI and an exec tool-history loop. Header order,
 body order, metadata, lite provenance and effort updates match 0.165.0; only the

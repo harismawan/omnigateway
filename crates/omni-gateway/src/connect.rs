@@ -597,7 +597,8 @@ async fn device_exchange(
             let (request, machine_id) =
                 omni_providers::qoder::oauth::exchange_request(pending, now)?;
             // Five requests at most: the poll, userinfo, endpoint election
-            // (v5 plus the anonymous v3 fallback) and the signed model list.
+            // (enterprise plus the anonymous public fallback) and the signed
+            // model list.
             let mut runner = crate::oauth_runner::ExchangeRunner::new(
                 host.http.as_ref(),
                 crate::oauth_runner::ExchangeConfig {
@@ -811,7 +812,13 @@ async fn complete(
         if provider == "openai" {
             omni_providers::openai::oauth::token_result(response.0, &response.1, None, now, data)?
         } else {
-            omni_providers::anthropic::oauth::token_result(response.0, &response.1, None, now)?
+            omni_providers::anthropic::oauth::token_result(
+                response.0,
+                &response.1,
+                None,
+                now,
+                data,
+            )?
         }
     } else {
         // No other pkce exchange exists; silently borrowing anthropic's
@@ -1393,6 +1400,77 @@ mod tests {
     async fn connect_finish_survives_waiter_cancellation() {
         survives_waiter_cancellation(false).await;
     }
+    /// A connected Anthropic credential carries the `idSalt` its
+    /// session-family ids are keyed by (`anthropic/identity.rs`), and a
+    /// reconnect keeps it.
+    #[tokio::test]
+    async fn an_anthropic_connect_stores_an_id_salt_and_a_reconnect_keeps_it() {
+        let dir = tempfile::tempdir().expect("dir");
+        let store = Arc::new(
+            omni_store::Store::open(
+                omni_store::StoreConfig::Sqlite {
+                    path: dir.path().join("db"),
+                },
+                0,
+            )
+            .await
+            .expect("store"),
+        );
+        let key = omni_crypto::field::derive_key("test-key");
+        let host = Arc::new(crate::refresh::Refresher::new(
+            store.clone(),
+            key.clone(),
+            Arc::new(Scripted {
+                status: 200,
+                body: r#"{"access_token":"a","refresh_token":"r","expires_in":3600}"#,
+            }),
+            crate::clock::now_ms,
+        ));
+        let holder = Arc::new(
+            omni_gateway_core::snapshot::SnapshotHolder::build(
+                &omni_store::SqliteStore::open(dir.path().join("db"), 0).expect("sqlite"),
+                key.clone(),
+                0.0,
+            )
+            .expect("snapshot"),
+        );
+        let flow = parse_js(r#"{"provider":"anthropic","label":"salted","pending":{"verifier":"v","challenge":"c","state":"s","redirectUri":""}}"#).expect("flow");
+        let id = finish_exchange(host.clone(), holder.clone(), flow, "code#s".into())
+            .await
+            .expect("connect");
+        let salt = |row: &omni_store::Credential| {
+            row.provider_data["idSalt"]
+                .as_str()
+                .expect("idSalt")
+                .to_owned()
+        };
+        let row = store
+            .credential(&key, &id)
+            .await
+            .expect("read")
+            .expect("row");
+        let minted = salt(&row);
+        assert_eq!(minted.len(), 64);
+        assert!(
+            minted
+                .bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+        );
+        let flow = parse_js(&format!(r#"{{"provider":"anthropic","label":"salted","credentialId":"{id}","pending":{{"verifier":"v","challenge":"c","state":"s","redirectUri":""}}}}"#)).expect("flow");
+        assert_eq!(
+            finish_exchange(host, holder, flow, "code#s".into())
+                .await
+                .expect("reconnect"),
+            id
+        );
+        let row = store
+            .credential(&key, &id)
+            .await
+            .expect("read")
+            .expect("row");
+        assert_eq!(salt(&row), minted);
+        assert_eq!(row.token_version, 1);
+    }
     #[tokio::test]
     async fn connect_poll_survives_waiter_cancellation_and_consumes() {
         survives_waiter_cancellation(true).await;
@@ -1557,7 +1635,7 @@ mod tests {
         pending: &PendingFlow,
         prior: &serde_json::Value,
     ) -> std::result::Result<FlowResult, DeviceError> {
-        let _ = (pending, prior);
+        let _ = pending;
         let mut runner = crate::oauth_runner::ExchangeRunner::new(
             host.http.as_ref(),
             crate::oauth_runner::ExchangeConfig {
@@ -1584,7 +1662,7 @@ mod tests {
         }
         #[allow(clippy::cast_precision_loss)]
         let now = (host.now)() as f64;
-        omni_providers::anthropic::oauth::token_result(response.0, &response.1, None, now)
+        omni_providers::anthropic::oauth::token_result(response.0, &response.1, None, now, prior)
             .map_err(DeviceError::from)
     }
 
@@ -1908,27 +1986,35 @@ mod tests {
     // the pure builders' bytes, the store/poll/persist machinery, and the
     // refresher's token classification.
 
-    const KIMI_DEVICE_DATA: &str = r#"{"deviceId":"11111111-2222-3333-4444-555555555555","deviceName":"MacBook-Pro","deviceModel":"MacBookPro18,3","osVersion":"15.3.1"}"#;
-    const KIMI_FLOW: &str = r#"{"provider":"kimi","label":"kimi","pending":{"verifier":"","challenge":"","state":"","redirectUri":"","deviceCode":"dc-1","interval":5,"extra":{"deviceId":"11111111-2222-3333-4444-555555555555","deviceName":"MacBook-Pro","deviceModel":"MacBookPro18,3","osVersion":"15.3.1"}}}"#;
+    const KIMI_DEVICE_DATA: &str = r#"{"deviceId":"11111111-2222-3333-4444-555555555555","deviceName":"MacBook-Pro","deviceModel":"macOS 15.3.1 arm64","osVersion":"24.3.0"}"#;
+    const KIMI_FLOW: &str = r#"{"provider":"kimi","label":"kimi","pending":{"verifier":"","challenge":"","state":"","redirectUri":"","deviceCode":"dc-1","interval":5,"extra":{"deviceId":"11111111-2222-3333-4444-555555555555","deviceName":"MacBook-Pro","deviceModel":"macOS 15.3.1 arm64","osVersion":"24.3.0"}}}"#;
     const KIMI_CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
     const KIMI_TOKEN_URL: &str = "https://auth.kimi.com/api/oauth/token";
-    const KIMI_EXCHANGE_BODY: &str = "grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code&device_code=dc-1&device_id=11111111-2222-3333-4444-555555555555&client_id=17e5f671-d194-4dfb-9706-5516cb48c098";
-    const KIMI_AUTH_HEADERS: [(&str, &str); 9] = [
-        ("Content-Type", "application/x-www-form-urlencoded"),
+    const KIMI_EXCHANGE_BODY: &str = "client_id=17e5f671-d194-4dfb-9706-5516cb48c098&device_code=dc-1&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code";
+    /// Kimi Code CLI 2.8.1's auth-leg order (`kimi-code-2.8.1.json`), less
+    /// the per-request `content-length` that `kimi_headers` appends.
+    const KIMI_AUTH_HEADERS: [(&str, &str); 14] = [
+        ("host", "auth.kimi.com"),
+        ("connection", "keep-alive"),
+        ("User-Agent", "kimi-code-cli/2.8.1"),
         ("X-Msh-Platform", "kimi_code_cli"),
-        ("X-Msh-Version", "0.26.0"),
-        ("X-Msh-Device-Id", "11111111-2222-3333-4444-555555555555"),
+        ("X-Msh-Version", "2.8.1"),
         ("X-Msh-Device-Name", "MacBook-Pro"),
-        ("X-Msh-Device-Model", "MacBookPro18,3"),
-        ("X-Msh-Os-Version", "15.3.1"),
-        ("User-Agent", "kimi-code-cli/0.26.0"),
+        ("X-Msh-Device-Model", "macOS 15.3.1 arm64"),
+        ("X-Msh-Os-Version", "24.3.0"),
+        ("X-Msh-Device-Id", "11111111-2222-3333-4444-555555555555"),
+        ("Content-Type", "application/x-www-form-urlencoded"),
         ("Accept", "application/json"),
+        ("accept-language", "*"),
+        ("sec-fetch-mode", "cors"),
+        ("accept-encoding", "br, gzip, deflate, zstd"),
     ];
 
-    fn kimi_headers() -> Vec<(String, String)> {
+    fn kimi_headers(body: &str) -> Vec<(String, String)> {
         KIMI_AUTH_HEADERS
             .iter()
             .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+            .chain([("content-length".to_owned(), body.len().to_string())])
             .collect()
     }
 
@@ -2098,7 +2184,7 @@ mod tests {
             "https://auth.kimi.com/api/oauth/device_authorization"
         );
         assert_eq!(request.method, "POST");
-        assert_eq!(request.headers, kimi_headers());
+        assert_eq!(request.headers, kimi_headers(&request.body));
         assert_eq!(request.body, format!("client_id={KIMI_CLIENT_ID}"));
 
         let start = omni_providers::kimi::oauth::begin_result(
@@ -2185,7 +2271,7 @@ mod tests {
         );
         let sent = http.last();
         assert_eq!(sent.url, KIMI_TOKEN_URL);
-        assert_eq!(sent.headers, kimi_headers());
+        assert_eq!(sent.headers, kimi_headers(&sent.body));
         assert_eq!(sent.body, KIMI_EXCHANGE_BODY);
         let stored = flows.pending("dev", false).await.expect("kept");
         let pending = pending_value(&stored).expect("pending");
@@ -2329,11 +2415,11 @@ mod tests {
         assert_eq!(secrets.refresh_token.as_deref(), Some("test-token-2"));
         let sent = http.last();
         assert_eq!(sent.url, KIMI_TOKEN_URL);
-        assert_eq!(sent.headers, kimi_headers());
+        assert_eq!(sent.headers, kimi_headers(&sent.body));
         assert_eq!(
             sent.body,
             format!(
-                "grant_type=refresh_token&refresh_token=test-token-2&device_id=11111111-2222-3333-4444-555555555555&client_id={KIMI_CLIENT_ID}"
+                "client_id={KIMI_CLIENT_ID}&grant_type=refresh_token&refresh_token=test-token-2"
             )
         );
         let stored = store
@@ -2517,10 +2603,16 @@ mod tests {
         assert_eq!(
             request.headers,
             vec![
+                // Kilo CLI 7.8.40's device-auth request: no editor identity.
                 ("Content-Type".to_owned(), "application/json".to_owned()),
-                ("X-KILOCODE-EDITORNAME".to_owned(), "vscode".to_owned()),
-                ("User-Agent".to_owned(), "Kilo-Code/4.140.0".to_owned()),
-                ("Accept".to_owned(), "application/json".to_owned()),
+                ("Connection".to_owned(), "keep-alive".to_owned()),
+                ("User-Agent".to_owned(), "kilo/7.8.40".to_owned()),
+                ("Accept".to_owned(), "*/*".to_owned()),
+                ("Host".to_owned(), "api.kilo.ai".to_owned()),
+                (
+                    "Accept-Encoding".to_owned(),
+                    "gzip, deflate, br, zstd".to_owned()
+                ),
             ]
         );
 
@@ -2768,7 +2860,7 @@ mod tests {
             KiloReply::Response(200, KILO_APPROVED),
             KiloReply::Response(
                 200,
-                r#"{"organizations":[{"id":"org-42"},{"id":"org-99"}]}"#,
+                r#"{"organizations":[{"id":"org-42"},{"id":"org-99"}],"selectedOrganizationId":"org-42"}"#,
             ),
         ]);
         let (_dir, host, holder, flows) = kilo_harness(http.clone(), KILO_FLOW).await;
@@ -2827,6 +2919,47 @@ mod tests {
             Some("kilo-token-1")
         );
         assert_eq!(rows[0].provider_data, serde_json::json!({}));
+    }
+
+    #[tokio::test]
+    async fn kilo_connect_freezes_the_organization_the_profile_rule_chooses() {
+        // `kilo::oauth::org_id`'s rule, through the connect that persists it.
+        // Absent `hasPersonalAccount` is the gateway's choice: not personal.
+        let cases = [
+            (
+                r#"{"organizations":[{"id":"org-1"},{"id":"org-2"}],"selectedOrganizationId":"org-2"}"#,
+                serde_json::json!({"orgId":"org-2"}),
+            ),
+            (
+                r#"{"organizations":[{"id":"org-1"},{"id":"org-2"}],"selectedOrganizationId":"org-9"}"#,
+                serde_json::json!({"orgId":"org-1"}),
+            ),
+            (
+                r#"{"organizations":[{"id":"org-1"},{"id":"org-2"}],"hasPersonalAccount":true}"#,
+                serde_json::json!({}),
+            ),
+            (
+                r#"{"organizations":[{"id":"org-1"},{"id":"org-2"}],"hasPersonalAccount":false}"#,
+                serde_json::json!({"orgId":"org-1"}),
+            ),
+            (
+                r#"{"organizations":[{"id":"org-1"},{"id":"org-2"}]}"#,
+                serde_json::json!({"orgId":"org-1"}),
+            ),
+        ];
+        for (profile, expected) in cases {
+            let http = KiloStub::new(vec![
+                KiloReply::Response(200, KILO_APPROVED),
+                KiloReply::Response(200, profile),
+            ]);
+            let (_dir, host, holder, flows) = kilo_harness(http, KILO_FLOW).await;
+            flows
+                .poll(host.clone(), holder, "dev".into())
+                .await
+                .expect("approved");
+            let rows = host.store.list_credentials(&host.key).await.expect("rows");
+            assert_eq!(rows[0].provider_data, expected, "{profile}");
+        }
     }
 
     #[tokio::test]
@@ -2992,7 +3125,7 @@ mod tests {
         r#"{"access_token":"test-token-1","refresh_token":"test-token-2","expires_in":3600}"#;
     const GROK_DISCOVERY: &str = r#"{"authorization_endpoint":"https://auth.x.ai/oauth2/auth","token_endpoint":"https://auth.x.ai/oauth2/token"}"#;
     const GROK_EXCHANGE_BODY: &str = "grant_type=authorization_code&code=auth-code&redirect_uri=http%3A%2F%2F127.0.0.1%3A56121%2Fcallback&client_id=b1a00492-073a-47ea-816f-4c329264a828&code_verifier=v";
-    const GROK_REFRESH_BODY: &str = "grant_type=refresh_token&client_id=b1a00492-073a-47ea-816f-4c329264a828&refresh_token=test-token-2";
+    const GROK_REFRESH_BODY: &str = "grant_type=refresh_token&refresh_token=test-token-2&client_id=b1a00492-073a-47ea-816f-4c329264a828";
 
     /// Answers discovery and the token endpoint separately, since every grok
     /// flow makes both calls. `token_req()` is the request assertions care about.
@@ -3260,10 +3393,15 @@ mod tests {
         assert_eq!(sent.method, "POST");
         assert_eq!(sent.body, GROK_EXCHANGE_BODY);
         assert!(!sent.body.contains("client_secret"));
+        // 1.0.92's code exchange: the version header, the form type and
+        // `accept: */*` — and none of the inference identity headers.
         for pair in [
-            ("Content-Type", "application/x-www-form-urlencoded"),
-            ("x-grok-client-identifier", "grok-shell"),
-            ("Accept", "application/json"),
+            (
+                "x-grok-client-version",
+                omni_providers::grok::profile::CLI_VERSION,
+            ),
+            ("content-type", "application/x-www-form-urlencoded"),
+            ("accept", "*/*"),
         ] {
             assert!(
                 sent.headers
@@ -3273,6 +3411,14 @@ mod tests {
                 sent.headers
             );
         }
+        assert!(
+            !sent
+                .headers
+                .iter()
+                .any(|(n, _)| n.eq_ignore_ascii_case("x-grok-client-identifier")),
+            "{:?}",
+            sent.headers
+        );
     }
 
     #[tokio::test]
@@ -3622,7 +3768,7 @@ mod tests {
             calls[0]
                 .headers
                 .iter()
-                .any(|(n, v)| (n.as_str(), v.as_str()) == ("Accept", "application/json"))
+                .any(|(n, v)| (n.as_str(), v.as_str()) == ("accept", "*/*"))
         );
         assert!(
             !calls[0]
@@ -4489,13 +4635,13 @@ mod tests {
     // --- qoder local-begin device flow ---------------------------------------
     // Mirrors control/test/oauth/qoder.test.ts against the real host wiring:
     // the zero-HTTP begin, the 404 poll, the local deadline, the finish chain
-    // (userinfo cross-check, v5→v3 election, signed listing), the bounded
+    // (userinfo cross-check, enterprise→public election, signed listing), the bounded
     // runner, and the refresh that carries the machine identity. `KiloStub`
     // is the shared sequence stub: an unexpected extra request panics.
 
     const QODER_NOW: f64 = 1_000_000.0;
     const QODER_CLIENT_ID: &str = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb";
-    const QODER_POLL_URL: &str = "https://openapi.qoder.sh/api/v1/deviceToken/poll?nonce=nonce-1&verifier=qoder-verifier&challenge_method=S256";
+    const QODER_POLL_URL: &str = "https://api.qoder.sh/api/v1/deviceToken/poll?nonce=nonce-1&verifier=qoder-verifier&challenge_method=S256";
     const QODER_FLOW: &str = r#"{"provider":"qoder","label":"qoder","pending":{"verifier":"qoder-verifier","challenge":"qoder-challenge","state":"nonce-1","redirectUri":"","deviceCode":"","interval":1,"extra":{"machineId":"synthetic-stable","deadline":1300000}}}"#;
     const QODER_EXPIRED_FLOW: &str = r#"{"provider":"qoder","label":"qoder","pending":{"verifier":"qoder-verifier","challenge":"qoder-challenge","state":"nonce-1","redirectUri":"","deviceCode":"","interval":1,"extra":{"machineId":"synthetic-stable","deadline":999999}}}"#;
     const QODER_TOKEN: &str = r#"{"token":"dummy-token","user_id":"u1","user_name":"Synthetic","refresh_token":"dummy-refresh","expires_in":3600}"#;
@@ -4541,6 +4687,13 @@ mod tests {
             Some(start.pending.challenge.as_str())
         );
         assert_eq!(param("challenge_method").as_deref(), Some("S256"));
+        // CLI 1.1.101 leads the query with its source type.
+        assert_eq!(
+            url.query_pairs()
+                .next()
+                .map(|(k, v)| (k.into_owned(), v.into_owned())),
+            Some(("sourceType".to_owned(), "CLI".to_owned()))
+        );
         assert_eq!(param("client_id").as_deref(), Some(QODER_CLIENT_ID));
         assert_eq!(param("machine_id").as_deref(), Some("synthetic-stable"));
         assert!(param("machine_token").is_none());
@@ -4673,7 +4826,7 @@ mod tests {
         let sent = http.requests();
         assert_eq!(sent.len(), 4);
         assert_eq!(sent[0].url, QODER_POLL_URL);
-        assert_eq!(sent[1].url, "https://openapi.qoder.sh/api/v1/userinfo");
+        assert_eq!(sent[1].url, "https://api.qoder.sh/api/v1/userinfo");
         assert!(
             sent[1]
                 .headers
@@ -4681,14 +4834,11 @@ mod tests {
         );
         assert_eq!(
             sent[2].url,
-            "https://center.qoder.sh/algo/api/v5/service/region/endpoints"
+            "https://center.qoder.sh/jarv/api/v1/endpoints/enterprise/encoded"
         );
         // The signed listing goes to the elected trusted origin, never to
         // the untrusted candidate the endpoints reply listed first.
-        assert_eq!(
-            sent[3].url,
-            "https://api2.qoder.sh/algo/api/v2/model/list?Encode=1"
-        );
+        assert_eq!(sent[3].url, "https://api2.qoder.sh/algo/api/v2/model/list");
         let rows = host.store.list_credentials(&host.key).await.expect("rows");
         assert_eq!(rows.len(), 1);
         assert_eq!(rows[0].provider, "qoder");
@@ -4818,14 +4968,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn qoder_endpoint_denial_falls_back_to_anonymous_v3() {
+    async fn qoder_endpoint_denial_falls_back_to_the_public_election() {
         let http = KiloStub::new(vec![
             KiloReply::Response(200, QODER_TOKEN),
             KiloReply::Response(200, QODER_USER),
             KiloReply::Response(403, "{}"),
             KiloReply::Response(
                 200,
-                r#"{"inferNodes":["https://evil.test","https://api1.qoder.sh"]}"#,
+                r#"{"inferNodes":[{"url":"https://evil.test"},{"url":"https://api3.qoder.sh","type":"enterprise"},{"url":"https://api1.qoder.sh","type":"public","region":"1"}]}"#,
             ),
             KiloReply::Response(200, QODER_MODELS),
         ]);
@@ -4838,36 +4988,41 @@ mod tests {
         assert_eq!(sent.len(), 5);
         assert_eq!(
             sent[3].url,
-            "https://center.qoder.sh/algo/api/v3/service/region/endpoints"
+            "https://center.qoder.sh/jarv/api/v1/endpoints/public/encoded"
         );
-        // The anonymous leg is signed, never bearer-authenticated.
-        assert!(
-            sent[3]
-                .headers
-                .contains(&("Appcode".to_owned(), "cosy".to_owned()))
-        );
-        assert!(sent[3].headers.iter().any(|(k, _)| k == "Signature"));
+        // The public leg is anonymous: never bearer-authenticated.
         assert!(
             !sent[3]
                 .headers
                 .iter()
                 .any(|(k, _)| k.eq_ignore_ascii_case("authorization"))
         );
-        let rows = host.store.list_credentials(&host.key).await.expect("rows");
-        assert_eq!(
-            qoder_bundle(rows[0].secrets.access_token.as_deref()).origin,
-            "https://api1.qoder.sh"
+        // The public election skips the enterprise node and carries the
+        // elected node's region to the listing.
+        assert_eq!(sent[4].url, "https://api1.qoder.sh/algo/api/v2/model/list");
+        assert!(
+            sent[4]
+                .headers
+                .contains(&("X-Qoder-Region".to_owned(), "1".to_owned()))
         );
+        let rows = host.store.list_credentials(&host.key).await.expect("rows");
+        let bundle = qoder_bundle(rows[0].secrets.access_token.as_deref());
+        assert_eq!(bundle.origin, "https://api1.qoder.sh");
+        assert_eq!(bundle.region.as_deref(), Some("1"));
+        assert_eq!(rows[0].provider_data["inferenceRegion"], "1");
     }
 
     #[tokio::test]
     async fn qoder_untrusted_origin_is_refused() {
+        // An enterprise answer electing nothing falls back to the public
+        // election; only when that elects nothing either is the connect refused.
         let http = KiloStub::new(vec![
             KiloReply::Response(200, QODER_TOKEN),
             KiloReply::Response(200, QODER_USER),
             KiloReply::Response(200, r#"{"inferNodes":[{"url":"https://evil.test"}]}"#),
+            KiloReply::Response(200, r#"{"inferNodes":[{"url":"https://evil.test"}]}"#),
         ]);
-        let (_dir, host, holder, flows) = kilo_harness(http, QODER_FLOW).await;
+        let (_dir, host, holder, flows) = kilo_harness(http.clone(), QODER_FLOW).await;
         let error = flows
             .poll(host, holder, "dev".into())
             .await
@@ -4877,7 +5032,36 @@ mod tests {
             error.message,
             "Qoder returned no trusted inference endpoint"
         );
+        assert_eq!(http.requests().len(), 4);
         assert!(flows.pending("dev", false).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn qoder_enterprise_answer_electing_nothing_falls_back_to_the_public_election() {
+        let http = KiloStub::new(vec![
+            KiloReply::Response(200, QODER_TOKEN),
+            KiloReply::Response(200, QODER_USER),
+            KiloReply::Response(200, r#"{"inferNodes":[]}"#),
+            KiloReply::Response(
+                200,
+                r#"{"inferNodes":[{"url":"https://api.qoder.sh","type":"public","region":"2"}]}"#,
+            ),
+            KiloReply::Response(200, QODER_MODELS),
+        ]);
+        let (_dir, host, holder, flows) = kilo_harness(http.clone(), QODER_FLOW).await;
+        flows
+            .poll(host.clone(), holder, "dev".into())
+            .await
+            .expect("approved");
+        let sent = http.requests();
+        assert_eq!(sent.len(), 5);
+        assert_eq!(
+            sent[3].url,
+            "https://center.qoder.sh/jarv/api/v1/endpoints/public/encoded"
+        );
+        let rows = host.store.list_credentials(&host.key).await.expect("rows");
+        let bundle = qoder_bundle(rows[0].secrets.access_token.as_deref());
+        assert_eq!(bundle.origin, "https://api.qoder.sh");
     }
 
     #[tokio::test]
@@ -4946,7 +5130,7 @@ mod tests {
             },
         );
         let request = || omni_providers::oauth::AuthRequest {
-            url: "https://openapi.qoder.sh/api/v1/userinfo".into(),
+            url: "https://api.qoder.sh/api/v1/userinfo".into(),
             method: "GET".into(),
             headers: Vec::new(),
             body: String::new(),
@@ -5084,7 +5268,7 @@ mod tests {
         assert_eq!(sent.len(), 4);
         assert_eq!(
             sent[0].url,
-            "https://openapi.qoder.sh/api/v1/deviceToken/refresh"
+            "https://api.qoder.sh/api/v1/deviceToken/refresh"
         );
         assert_eq!(sent[0].method, "POST");
         // The machine identity is part of the grant itself.
@@ -5194,9 +5378,12 @@ mod tests {
             (408, ErrorCode::Timeout),
             (429, ErrorCode::RateLimit),
         ] {
+            // The enterprise leg fails over to the public one (the CLI catches
+            // every enterprise failure); the public failure is what travels.
             let http = KiloStub::new(vec![
                 KiloReply::Response(200, QODER_TOKEN),
                 KiloReply::Response(200, QODER_USER),
+                KiloReply::Response(500, "{}"),
                 KiloReply::Response(status, "{}"),
             ]);
             let (_dir, host, holder, flows) = kilo_harness(http.clone(), QODER_FLOW).await;
@@ -5206,10 +5393,19 @@ mod tests {
             assert_eq!(error.code, code, "{status}");
             assert_eq!(error.message, "Qoder endpoint discovery failed", "{status}");
             assert_eq!(error.upstream_status, Some(status), "{status}");
-            // poll, userinfo, v5 discovery — no listing, no v3 retry on a 5xx.
+            // poll, userinfo, enterprise and public discovery — no listing.
             let sent = http.requests();
-            assert_eq!(sent.len(), 3, "{status}");
-            assert!(sent[2].url.contains("/api/v5/service/region/endpoints"));
+            assert_eq!(sent.len(), 4, "{status}");
+            assert!(
+                sent[2]
+                    .url
+                    .ends_with("/jarv/api/v1/endpoints/enterprise/encoded")
+            );
+            assert!(
+                sent[3]
+                    .url
+                    .ends_with("/jarv/api/v1/endpoints/public/encoded")
+            );
             assert!(
                 host.store
                     .list_credentials(&host.key)
@@ -5224,8 +5420,9 @@ mod tests {
 
     #[tokio::test]
     async fn qoder_refresh_both_discovery_legs_denied_is_auth_and_disables() {
-        // v5 401 elects the anonymous v3 leg; a second 401 is a repudiation,
-        // not a bad minute — the last-good origin never covers an AUTH error.
+        // An enterprise 401 elects the anonymous public leg; a second 401 is a
+        // repudiation, not a bad minute — the last-good origin never covers an
+        // AUTH error.
         let http = KiloStub::new(vec![
             KiloReply::Response(200, r#"{"device_token":"new-dummy-token"}"#),
             KiloReply::Response(200, QODER_USER),
@@ -5239,8 +5436,16 @@ mod tests {
         assert_eq!(error.message, "Qoder endpoint discovery failed");
         let sent = http.requests();
         assert_eq!(sent.len(), 4);
-        assert!(sent[2].url.contains("/api/v5/service/region/endpoints"));
-        assert!(sent[3].url.contains("/api/v3/service/region/endpoints"));
+        assert!(
+            sent[2]
+                .url
+                .ends_with("/jarv/api/v1/endpoints/enterprise/encoded")
+        );
+        assert!(
+            sent[3]
+                .url
+                .ends_with("/jarv/api/v1/endpoints/public/encoded")
+        );
         // The anonymous leg carries no bearer.
         assert!(
             !sent[3]
@@ -5265,6 +5470,7 @@ mod tests {
                     r#"{"device_token":"rotated-token","refresh_token":"rotated-refresh","expires_at":"2026-11-04T12:00:00Z"}"#,
                 ),
                 KiloReply::Response(200, QODER_USER),
+                KiloReply::Response(status, "{}"),
                 KiloReply::Response(status, "{}"),
                 KiloReply::Response(200, QODER_MODELS),
             ]);

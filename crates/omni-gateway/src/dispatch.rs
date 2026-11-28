@@ -963,12 +963,17 @@ fn run(mut s: RunState) -> EventsStream {
                         let is_end = matches!(event, StreamEvent::End { .. });
                         if let StreamEvent::End { usage, .. } = &event {
                             terminal = true;
-                            let mut l = lock(&log);
-                            l.input_tokens = int(usage.input_tokens);
-                            l.output_tokens = int(usage.output_tokens);
-                            l.cache_read_tokens = int(usage.cache_read_tokens);
-                            l.cache_write_tokens = int(usage.cache_write_tokens);
-                            l.cost_usd = price_of(&c.target.cost_per_m_tok, usage, &c.target.provider);
+                            {
+                                let mut l = lock(&log);
+                                l.input_tokens = int(usage.input_tokens);
+                                l.output_tokens = int(usage.output_tokens);
+                                l.cache_read_tokens = int(usage.cache_read_tokens);
+                                l.cache_write_tokens = int(usage.cache_write_tokens);
+                                l.cost_usd = price_of(&c.target.cost_per_m_tok, usage, &c.target.provider);
+                            }
+                            // What the decoder learned reading the stream
+                            // (an estimated usage, say), beside the build's.
+                            note(&log, &result.events.degradations());
                         }
                         if let StreamEvent::Error { code, message, .. } = &event {
                             let (code, message) = (*code, message.clone());

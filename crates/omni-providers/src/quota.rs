@@ -28,8 +28,8 @@ pub fn request(
         });
     }
     if (provider, operation) == ("kimi", "usage") {
-        // The probe carries the credential's device identity; kimi answers a
-        // probe from an unknown device differently.
+        // The device is passed through but unused on the wire: 2.8.1's
+        // `fetchManagedUsage` sends no device identity (`usage_request`).
         let device = crate::kimi::device::from_data(data.as_object());
         return Some(QuotaRequest {
             timeout: std::time::Duration::from_secs(15),
@@ -84,7 +84,8 @@ pub fn request(
                 "User-Agent".into(),
                 format!(
                     "claude-code/{}",
-                    std::env::var("OMNI_ANTHROPIC_CLI_VERSION").unwrap_or("2.1.296".into())
+                    std::env::var("OMNI_ANTHROPIC_CLI_VERSION")
+                        .unwrap_or(omni_crypto::cch::DEFAULT_CLI_VERSION.into())
                 ),
             ));
         }
@@ -224,6 +225,40 @@ pub(crate) fn window_from(
     });
     Some(json!({"windowType":kind,"used":used,"limit":limit,"resetsAt":reset,"windowMs":window_ms}))
 }
+/// Kimi Code 2.8.1's `parseQuotaUsages`: `usages.limit_5h` and
+/// `usages.limit_7d`, each `{used_ratio, reset_time}`. An entry whose
+/// `used_ratio` is not a finite number (or numeric string) is absent, as in
+/// the client; `reset_time` is an ISO string, and an unreadable one leaves
+/// the reset unknown. The ratio becomes a whole percent on a 100 ceiling,
+/// clamped to `0..=100` as the client's `safeUsageRatio` clamps it. `limit_month_total` /
+/// `limit_month_code` have no window type to land in and are not recorded,
+/// and `boosterWallet` (pay-as-you-go balance) has no place in the model.
+/// No duration is stated, so `windowMs` stays null and the type's nominal
+/// length applies.
+fn kimi_usages(v: &Value) -> Vec<Value> {
+    let Some(usages) = v.get("usages").filter(|u| u.is_object()) else {
+        return Vec::new();
+    };
+    [("limit_5h", "fiveHour"), ("limit_7d", "weekly")]
+        .iter()
+        .filter_map(|(key, kind)| {
+            let entry = usages.get(key).filter(|e| e.is_object())?;
+            let ratio = num(entry, &["used_ratio"])?;
+            // A whole percent, as antigravity's `remainingFraction`: Postgres
+            // stores `used` as BIGINT and SQLite would keep the fraction, so
+            // an integer keeps both backends' rows the same. Floored, so only
+            // a ratio of 1 reads as spent: rounding 0.995 up would park the
+            // account until `reset_time`, up to a week on `limit_7d`.
+            let used = (ratio.clamp(0.0, 1.0) * 100.0).floor();
+            let reset = entry
+                .get("reset_time")
+                .and_then(Value::as_str)
+                .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
+                .map(|d| d.timestamp_millis() as f64);
+            Some(json!({"windowType":kind,"used":used,"limit":100.0,"resetsAt":reset,"windowMs":null}))
+        })
+        .collect()
+}
 pub fn usage(provider: &str, v: &Value, now: f64) -> Vec<Value> {
     if provider == "muse" {
         // `subs_usage` is absent on an account with no active subscription —
@@ -235,12 +270,19 @@ pub fn usage(provider: &str, v: &Value, now: f64) -> Vec<Value> {
         return crate::muse::oauth::parse_usage(v.get("subs_usage").unwrap_or(&Value::Null), now);
     }
     if provider == "kimi" {
-        // One plan window under `usage`, counters as strings. The sibling
-        // `limits` array is per-minute burst ceilings, not the plan window:
-        // mixing them in would park an account for a minute of throttling.
-        // `windowFrom(root.usage ?? root.Usage, "weekly", now)`: the window
-        // is pinned to weekly with no duration — kimi states none, and a
-        // stray duration key must not reclassify the plan window.
+        // 2.8.1's shape (`usages.limit_*`) wins whenever it yields a window;
+        // the older top-level `usage` is read only when it yields none.
+        let rows = kimi_usages(v);
+        if !rows.is_empty() {
+            return rows;
+        }
+        // The older shape: one plan window under `usage`, counters as
+        // strings. The sibling `limits` array is per-minute burst ceilings,
+        // not the plan window: mixing them in would park an account for a
+        // minute of throttling. `windowFrom(root.usage ?? root.Usage,
+        // "weekly", now)`: the window is pinned to weekly with no duration —
+        // kimi states none, and a stray duration key must not reclassify the
+        // plan window.
         return v
             .get("usage")
             .filter(|v| !v.is_null())

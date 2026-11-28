@@ -31,7 +31,295 @@ fn system_cloaking_drops_agent_identity_and_rewrites_phrases() {
     assert!(body.contains("if the assistant honestly"));
     assert!(!body.contains("OpenCode"));
     assert!(!body.contains("opencode"));
-    assert!(body.contains("You are a Claude agent"));
+    assert!(!body.contains("You are a Claude agent"));
+    let sent: serde_json::Value = serde_json::from_str(body).expect("json");
+    assert_eq!(
+        sent["system"][1]["text"],
+        "You are Claude Code, Anthropic's official CLI for Claude."
+    );
+}
+
+/// A client's own copy of an identity line is sent once, as `system[1]`, and
+/// a breakpoint it carried stays on the line that replaces it.
+#[test]
+fn a_client_identity_block_folds_into_the_tui_identity() {
+    use omni_providers::{
+        anthropic::codec::AnthropicCodec,
+        codec::{CodecInput, Credentials},
+    };
+    let request: omni_ir::request::ChatRequest = serde_json::from_str(
+        r#"{"model":"m","stream":true,"max_tokens":64,"system":[{"type":"text","text":"You are Claude Code, Anthropic's official CLI for Claude, running within the Claude Agent SDK.","cacheControl":{"type":"ephemeral"}},{"type":"text","text":"Keep this rule."}],"messages":[{"role":"user","content":[{"type":"text","text":"hi"}]}]}"#,
+    )
+    .expect("request");
+    for oauth in [true, false] {
+        let credentials = Credentials {
+            access_token: oauth.then(|| "t".into()),
+            api_key: (!oauth).then(|| "k".into()),
+            provider_data: Default::default(),
+        };
+        let built = AnthropicCodec
+            .build_request(&CodecInput {
+                request: &request,
+                model: "m",
+                credentials: &credentials,
+                request_id: None,
+                auto_cache_enabled: None,
+                max_output_tokens: None,
+                request_started_at: None,
+            })
+            .expect("build");
+        let sent: serde_json::Value = serde_json::from_str(&built.request.body).expect("json");
+        let system = sent["system"].as_array().expect("system");
+        let texts: Vec<&str> = system
+            .iter()
+            .map(|b| b["text"].as_str().expect("text"))
+            .collect();
+        assert_eq!(
+            texts[1..],
+            [
+                "You are Claude Code, Anthropic's official CLI for Claude.",
+                "Keep this rule."
+            ],
+            "{oauth}"
+        );
+        assert_eq!(system[1]["cache_control"]["type"], "ephemeral", "{oauth}");
+    }
+}
+
+mod identity {
+    use omni_providers::anthropic::{cloak::ToolCloak, codec::AnthropicCodec};
+    use omni_providers::codec::{CodecInput, CodecRequest, Credentials, ProviderCodec};
+    use serde_json::Value;
+
+    fn build(request: &str, api_key: &str, request_id: &str) -> CodecRequest<ToolCloak> {
+        build_as(
+            request,
+            &Credentials {
+                access_token: None,
+                api_key: Some(api_key.into()),
+                provider_data: Default::default(),
+            },
+            request_id,
+        )
+    }
+    fn build_as(
+        request: &str,
+        credentials: &Credentials,
+        request_id: &str,
+    ) -> CodecRequest<ToolCloak> {
+        let request: omni_ir::request::ChatRequest =
+            serde_json::from_str(request).expect("request");
+        AnthropicCodec
+            .build_request(&CodecInput {
+                request: &request,
+                model: "claude-opus-5-5",
+                credentials,
+                request_id: Some(request_id),
+                auto_cache_enabled: None,
+                max_output_tokens: None,
+                request_started_at: None,
+            })
+            .expect("build")
+    }
+    fn header<'a>(b: &'a CodecRequest<ToolCloak>, name: &str) -> &'a str {
+        b.request
+            .headers
+            .iter()
+            .find(|(n, _)| n == name)
+            .map(|(_, v)| v.as_str())
+            .unwrap_or_else(|| panic!("{name}"))
+    }
+    fn billing(b: &CodecRequest<ToolCloak>) -> String {
+        let body: Value = serde_json::from_str(&b.request.body).expect("json");
+        body["system"][0]["text"]
+            .as_str()
+            .expect("billing")
+            .to_owned()
+    }
+    fn is_uuid_v4(s: &str) -> bool {
+        s.len() == 36 && s.as_bytes()[14] == b'4' && s.split('-').count() == 5
+    }
+
+    const FIRST: &str = r#"{"model":"m","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"read the notes"}]}]}"#;
+    const TOOL_LOOP: &str = r#"{"model":"m","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"read the notes"}]},{"role":"assistant","content":[{"type":"toolUse","id":"t1","name":"Read","input":{}},{"type":"toolUse","id":"t2","name":"mcp__notes__find","input":{}}]},{"role":"user","content":[{"type":"toolResult","toolUseId":"t1","content":"ok"},{"type":"toolResult","toolUseId":"t2","content":"ok"}]}]}"#;
+    const SECOND: &str = r#"{"model":"m","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"read the notes"}]},{"role":"assistant","content":[{"type":"toolUse","id":"t1","name":"Read","input":{}},{"type":"toolUse","id":"t2","name":"mcp__notes__find","input":{}}]},{"role":"user","content":[{"type":"toolResult","toolUseId":"t1","content":"ok"},{"type":"toolResult","toolUseId":"t2","content":"ok"}]},{"role":"assistant","content":[{"type":"text","text":"done"}]},{"role":"user","content":[{"type":"text","text":"thanks"}]}]}"#;
+
+    /// The captured shapes: a prompt's tool loop repeats its prompt id and
+    /// indices, the next prompt moves both; the session stays.
+    #[test]
+    fn a_conversation_keeps_its_session_and_moves_per_prompt() {
+        let first = build(FIRST, "key-a", "r1");
+        let looped = build(TOOL_LOOP, "key-a", "r2");
+        let second = build(SECOND, "key-a", "r3");
+        let session = header(&first, "X-Claude-Code-Session-Id");
+        assert!(is_uuid_v4(session), "{session}");
+        for b in [&looped, &second] {
+            assert_eq!(header(b, "X-Claude-Code-Session-Id"), session);
+        }
+        let prompt = header(&first, "x-claude-code-prompt-id");
+        assert!(is_uuid_v4(prompt), "{prompt}");
+        assert_eq!(header(&looped, "x-claude-code-prompt-id"), prompt);
+        assert_ne!(header(&second, "x-claude-code-prompt-id"), prompt);
+        let requests: Vec<&str> = [&first, &looped, &second]
+            .iter()
+            .map(|b| header(b, "x-client-request-id"))
+            .collect();
+        assert!(requests.iter().all(|r| is_uuid_v4(r)));
+        assert_ne!(requests[0], requests[1]);
+        for b in [&first, &looped, &second] {
+            assert_eq!(header(b, "x-claude-1p-request-class"), "main");
+            assert_eq!(header(b, "x-claude-code-request-class"), "main");
+        }
+        assert_eq!(header(&first, "x-claude-code-sandy-plover"), "[]");
+        assert_eq!(
+            header(&looped, "x-claude-code-sandy-plover"),
+            r#"[{"name":"Read"},{"name":"mcp__notes__find","mcp":true}]"#
+        );
+        let tail = |b, n| {
+            format!(
+                " cc_prompt_id={}; cc_turn_origin=human; cc_prompt_index={n}; cc_turn_index={n};",
+                header(b, "x-claude-code-prompt-id")
+            )
+        };
+        for (b, n) in [(&first, 1), (&looped, 1), (&second, 2)] {
+            let line = billing(b);
+            assert!(line.ends_with(&tail(b, n)), "{line}");
+            assert!(line.contains("; cc_entrypoint=cli; cch="), "{line}");
+        }
+        // The same request replayed builds the same request.
+        assert_eq!(build(FIRST, "key-a", "r1").request, first.request);
+    }
+
+    #[test]
+    fn ids_are_keyed_by_the_credential() {
+        let a = build(FIRST, "key-a", "r1");
+        let b = build(FIRST, "key-b", "r1");
+        for name in [
+            "X-Claude-Code-Session-Id",
+            "x-claude-code-prompt-id",
+            "x-client-request-id",
+        ] {
+            assert_ne!(header(&a, name), header(&b, name), "{name}");
+        }
+    }
+
+    fn oauth(token: &str, data: Value) -> Credentials {
+        Credentials {
+            access_token: Some(token.into()),
+            api_key: None,
+            provider_data: data.as_object().cloned().unwrap_or_default(),
+        }
+    }
+    const IDS: [&str; 3] = [
+        "X-Claude-Code-Session-Id",
+        "x-claude-code-prompt-id",
+        "x-client-request-id",
+    ];
+
+    /// The OAuth access token rotates on refresh; the stored `idSalt` does
+    /// not, so a conversation keeps its session across the refresh.
+    #[test]
+    fn a_stored_id_salt_keys_the_ids_across_access_tokens() {
+        let salt = serde_json::json!({"idSalt":"a".repeat(64)});
+        let before = build_as(TOOL_LOOP, &oauth("token-1", salt.clone()), "r1");
+        let after = build_as(TOOL_LOOP, &oauth("token-2", salt), "r1");
+        let other = build_as(
+            TOOL_LOOP,
+            &oauth("token-1", serde_json::json!({"idSalt":"b".repeat(64)})),
+            "r1",
+        );
+        for name in IDS {
+            assert_eq!(header(&before, name), header(&after, name), "{name}");
+            assert_ne!(header(&before, name), header(&other, name), "{name}");
+        }
+        assert_eq!(billing(&before), billing(&after));
+    }
+
+    /// A salt that is not 64 lowercase hex digits is ignored: the ids fall
+    /// back to the secret's hash, as for a credential that stores none.
+    #[test]
+    fn an_invalid_id_salt_falls_back_to_the_secret() {
+        for bad in [
+            serde_json::json!({"idSalt":"A".repeat(64)}),
+            serde_json::json!({"idSalt":"a".repeat(63)}),
+            serde_json::json!({"idSalt":"g".repeat(64)}),
+            serde_json::json!({"idSalt":64}),
+        ] {
+            let with = build_as(FIRST, &oauth("token-1", bad.clone()), "r1");
+            let without = build_as(FIRST, &oauth("token-1", serde_json::json!({})), "r1");
+            let rotated = build_as(FIRST, &oauth("token-2", bad.clone()), "r1");
+            for name in IDS {
+                assert_eq!(header(&with, name), header(&without, name), "{bad} {name}");
+                assert_ne!(header(&with, name), header(&rotated, name), "{bad} {name}");
+            }
+        }
+    }
+
+    /// A transport-seam rewrite of a signed body leaves with the token the
+    /// runtime would write over the rewritten bytes; an empty rewrite changes
+    /// nothing.
+    #[test]
+    fn a_rewritten_signed_body_is_signed_again() {
+        use omni_providers::adapter::rewrite_sealed_body;
+        let signed = build_as(FIRST, &oauth("token-1", serde_json::json!({})), "r1")
+            .request
+            .body;
+        let mut same = signed.clone();
+        rewrite_sealed_body("anthropic", &mut same, |_| {});
+        assert_eq!(same, signed);
+        let mut body = signed.clone();
+        rewrite_sealed_body("anthropic", &mut body, |b| {
+            *b = b.replace("read the notes", "read the notes \\ud800");
+        });
+        assert!(body.contains(r"read the notes \ud800"));
+        let at = body.find("cch=").expect("cch") + 4;
+        let placeholder = format!("{}00000{}", &body[..at], &body[at + 5..]);
+        assert_eq!(omni_crypto::cch::compute(&placeholder), &body[at..at + 5]);
+        assert_eq!(omni_crypto::cch::sign_anthropic_body(&placeholder), body);
+        assert_ne!(
+            body,
+            signed.replace("read the notes", "read the notes \\ud800"),
+            "the old token was replaced"
+        );
+    }
+
+    /// A body sent unsigned stays unsigned, and a provider without a seal
+    /// gets the rewrite alone.
+    #[test]
+    fn an_unsealed_body_is_only_rewritten() {
+        use omni_providers::adapter::rewrite_sealed_body;
+        let unsigned = r#"{"messages":[{"content":"x"}],"system":[{"text":"cch=00000;"}]}"#;
+        for (provider, body) in [
+            ("openai", unsigned.to_owned()),
+            ("kimi", unsigned.to_owned()),
+            (
+                "anthropic",
+                r#"{"system":[{"text":"cch=12345;x"}]}"#.to_owned(),
+            ),
+            (
+                "anthropic",
+                r#"{"messages":[{"content":"x cch=00000;"}]}"#.to_owned(),
+            ),
+        ] {
+            let mut out = body.clone();
+            rewrite_sealed_body(provider, &mut out, |b| *b = b.replace('x', "y"));
+            assert_eq!(out, body.replace('x', "y"), "{provider} {body}");
+        }
+    }
+
+    /// The token the client's runtime would write over the body as sent.
+    #[test]
+    fn the_sent_body_carries_its_own_cch() {
+        for request in [FIRST, TOOL_LOOP, SECOND] {
+            let b = build(request, "key-a", "r1");
+            let body = &b.request.body;
+            let at = body.find("cch=").expect("cch") + 4;
+            let token = &body[at..at + 5];
+            assert_ne!(token, "00000");
+            let placeholder = format!("{}00000{}", &body[..at], &body[at + 5..]);
+            assert_eq!(omni_crypto::cch::compute(&placeholder), token);
+        }
+    }
 }
 
 #[test]

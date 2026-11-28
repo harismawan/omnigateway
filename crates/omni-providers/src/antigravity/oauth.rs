@@ -66,29 +66,69 @@ pub fn exchange_request(code: &str, pending: &PendingFlow) -> Result<AuthRequest
             "authorization state mismatch",
         ));
     }
-    let mut request = refresh_request("");
-    request.body = url::form_urlencoded::Serializer::new(String::new())
-        .extend_pairs([
-            ("grant_type", "authorization_code"),
-            ("client_id", &client_id()),
-            ("client_secret", &client_secret()),
-            ("code", omni_ir::js::trim(raw)),
-            ("redirect_uri", &pending.redirect_uri),
-            ("code_verifier", &pending.verifier),
-        ])
-        .finish();
-    Ok(request)
+    Ok(token_request(&[
+        ("grant_type", "authorization_code"),
+        ("client_id", &client_id()),
+        ("client_secret", &client_secret()),
+        ("code", omni_ir::js::trim(raw)),
+        ("redirect_uri", &pending.redirect_uri),
+        ("code_verifier", &pending.verifier),
+    ]))
 }
 
-/// The host must apply the userinfo step's 15 second timeout.
+/// A token grant as Go's `url.Values.Encode` writes it, which the CLI 1.5.19
+/// exchange and the App 2.36.0 refresh showed: keys sorted, then each side
+/// escaped by `url.QueryEscape` (alphanumerics and `-_.~` kept, space as `+`,
+/// everything else `%XX`).
+fn token_request(pairs: &[(&str, &str)]) -> AuthRequest {
+    fn escape(s: &str, out: &mut String) {
+        for b in s.bytes() {
+            match b {
+                b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'-' | b'_' | b'.' | b'~' => {
+                    out.push(char::from(b));
+                }
+                b' ' => out.push('+'),
+                _ => out.push_str(&format!("%{b:02X}")),
+            }
+        }
+    }
+    let mut sorted = pairs.to_vec();
+    sorted.sort_by_key(|&(k, _)| k);
+    let mut body = String::new();
+    for (k, v) in sorted {
+        if !body.is_empty() {
+            body.push('&');
+        }
+        escape(k, &mut body);
+        body.push('=');
+        escape(v, &mut body);
+    }
+    AuthRequest {
+        url: "https://oauth2.googleapis.com/token".into(),
+        method: "POST".into(),
+        headers: super::profile::google_headers(
+            "oauth2.googleapis.com",
+            vec![(
+                "Content-Type".into(),
+                "application/x-www-form-urlencoded".into(),
+            )],
+            &body,
+        ),
+        body,
+    }
+}
+
+/// The host must apply the userinfo step's 15 second timeout. The App 2.36.0
+/// and CLI 1.5.19 read `v2/userinfo`; it carries `email` as `v1` did.
 pub fn email_request(access: &str) -> AuthRequest {
     AuthRequest {
-        url: "https://www.googleapis.com/oauth2/v1/userinfo?alt=json".into(),
+        url: "https://www.googleapis.com/oauth2/v2/userinfo".into(),
         method: "GET".into(),
-        headers: super::profile::headers(vec![
-            ("Authorization".into(), format!("Bearer {access}")),
-            ("Accept".into(), "application/json".into()),
-        ]),
+        headers: super::profile::google_headers(
+            "www.googleapis.com",
+            vec![("Authorization".into(), format!("Bearer {access}"))],
+            "",
+        ),
         body: String::new(),
     }
 }
@@ -147,15 +187,17 @@ pub fn project_result(status: u16, text: &str) -> (String, String) {
     (project(&body), tier)
 }
 /// One Cloud Code RPC in the captured App shape (bootstrap and quota share
-/// inference's host there). Also used by `crate::quota`.
+/// inference's host and headers there). `body` is compact JSON; it leaves with
+/// the App's spacing. Also used by `crate::quota`.
 pub(crate) fn code_assist_request(operation: &str, access: &str, body: String) -> AuthRequest {
+    let body = super::profile::go_json_spacing(&body);
     AuthRequest {
         url: format!(
             "https://{}/v1internal:{operation}",
             super::profile::INFERENCE_HOST
         ),
         method: "POST".into(),
-        headers: super::profile::bootstrap_headers(access, &body),
+        headers: super::profile::cloud_code_headers(access, &body),
         body,
     }
 }
@@ -185,25 +227,12 @@ pub fn onboard_result(status: u16, text: &str) -> String {
     get(&body, "response").map(project).unwrap_or_default()
 }
 pub fn refresh_request(token: &str) -> AuthRequest {
-    AuthRequest {
-        url: "https://oauth2.googleapis.com/token".into(),
-        method: "POST".into(),
-        headers: super::profile::headers(vec![
-            (
-                "Content-Type".into(),
-                "application/x-www-form-urlencoded".into(),
-            ),
-            ("Accept".into(), "application/json".into()),
-        ]),
-        body: url::form_urlencoded::Serializer::new(String::new())
-            .extend_pairs([
-                ("grant_type", "refresh_token"),
-                ("client_id", &client_id()),
-                ("client_secret", &client_secret()),
-                ("refresh_token", token),
-            ])
-            .finish(),
-    }
+    token_request(&[
+        ("grant_type", "refresh_token"),
+        ("client_id", &client_id()),
+        ("client_secret", &client_secret()),
+        ("refresh_token", token),
+    ])
 }
 fn get<'a>(body: &'a JsValue, key: &str) -> Option<&'a JsValue> {
     if let JsValue::Object(entries) = body {

@@ -387,6 +387,7 @@ impl Refresher {
                     &response.1,
                     Some(token),
                     (self.now)() as f64,
+                    &c.provider_data,
                 )
             };
             result

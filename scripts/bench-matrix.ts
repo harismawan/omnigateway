@@ -63,7 +63,7 @@ export const allProviders = [
     provider: "kilo",
     protocol: "apiKey",
     nearest: "chat",
-    origin: "https://api.kilo.ai",
+    origin: "https://ai-gateway.kilo.ai",
     script: "bench-anthropic-upstream.ts",
   },
   {

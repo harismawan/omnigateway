@@ -19,20 +19,29 @@ use crate::oauth::{
 };
 
 use super::crypto::encrypt_auth;
-use super::endpoint::{trusted_inference_origin, trusted_str};
+use super::endpoint::{trusted_inference_origin, trusted_region, trusted_str};
 use super::model_catalog::{
     InvalidCatalog, bundle_rows, inference_rows, parse_model_catalog, public_model_catalog,
 };
+use super::profile::{DEFAULT_REGION, REGION_HEADER};
 
-const OPENAPI: &str = "https://openapi.qoder.sh";
+/// CLI 1.1.101 folded `openapi.qoder.sh` into the inference host; the
+/// region rides `X-Qoder-Region`, not the hostname.
+const OPENAPI: &str = "https://api.qoder.sh";
 const CENTER: &str = "https://center.qoder.sh";
 const CLIENT_ID: &str = "e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb";
+/// The authorize URL's leading `sourceType` (new in 1.1.101).
+const SOURCE_TYPE: &str = "CLI";
 const MODEL_LIST_PATH: &str = "/api/v2/model/list";
+/// 1.1.101's endpoint discovery: the account's enterprise election, falling
+/// back to the anonymous public one. Both answer body-encoded JSON.
+const ENTERPRISE_ENDPOINTS: &str = "/jarv/api/v1/endpoints/enterprise/encoded";
+const PUBLIC_ENDPOINTS: &str = "/jarv/api/v1/endpoints/public/encoded";
 
 /// Origins the auth steps may talk to; hosts feed this to their bounded
 /// runner. The browser URL (`qoder.com`) is never requested from here.
 pub const AUTH_ORIGINS: &[&str] = &[
-    "https://openapi.qoder.sh",
+    "https://api.qoder.sh",
     "https://center.qoder.sh",
     "https://api1.qoder.sh",
     "https://api2.qoder.sh",
@@ -137,28 +146,37 @@ fn json(body: &str) -> Result<JsValue, GatewayError> {
         .map_err(|_| GatewayError::new(ErrorCode::Upstream, "Invalid Qoder response"))
 }
 
-/// `getJsonRequest` / `getJsonUnauthenticatedRequest`: bearer first, then
-/// Accept, then the caller's extras, merged over the profile and ordered.
-fn get_request(url: &str, access: Option<&str>, extra: &[(&str, &str)]) -> AuthRequest {
-    let mut headers: Vec<(String, String)> = Vec::new();
-    if let Some(token) = access {
-        headers.push(("Authorization".into(), format!("Bearer {token}")));
+fn pairs(headers: &[(&str, &str)]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(k, v)| ((*k).into(), (*v).into()))
+        .collect()
+}
+
+/// A GET through the CLI's request pipeline: the request's own headers, then
+/// the pipeline identity, then (openapi only) `X-Request-ID`.
+fn get_request(
+    origin: &str,
+    path: &str,
+    own: &[(&str, &str)],
+    request_id: Option<&str>,
+) -> AuthRequest {
+    let mut headers = pairs(own);
+    headers.extend(super::profile::identity());
+    if let Some(id) = request_id {
+        headers.push(("X-Request-ID".into(), id.into()));
     }
-    headers.push(("Accept".into(), "application/json".into()));
-    headers.extend(extra.iter().map(|(k, v)| ((*k).into(), (*v).into())));
     AuthRequest {
-        url: url.into(),
+        url: format!("{origin}{path}"),
         method: "GET".into(),
-        headers: super::profile::headers(headers),
+        headers: super::profile::headers(origin, headers),
         body: String::new(),
     }
 }
 
-/// `new Date(now).toUTCString()`.
-fn http_date(now_ms: f64) -> String {
-    chrono::DateTime::from_timestamp_millis(now_ms as i64)
-        .map(|d| d.format("%a, %d %b %Y %H:%M:%S GMT").to_string())
-        .unwrap_or_else(|| "Thu, 01 Jan 1970 00:00:00 GMT".into())
+/// The pipeline's `X-Request-ID` for openapi calls: an uppercase UUID.
+fn openapi_request_id(seed: &str) -> String {
+    synthetic_uuid(seed).to_uppercase()
 }
 
 /// A `Date.parse` subset: RFC 3339, IMF-fixdate, naive ISO date-times (read as
@@ -217,6 +235,7 @@ pub fn begin(provider_data: Option<&Map<String, Value>>, now: f64) -> AuthorizeS
         .and_then(|d| text_value(d.get("machineId")))
         .unwrap_or_else(|| synthetic_uuid(&crate::oauth::random_state()));
     let params = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("sourceType", SOURCE_TYPE)
         .append_pair("challenge", &challenge)
         .append_pair("challenge_method", "S256")
         .append_pair("nonce", &nonce)
@@ -275,9 +294,10 @@ pub fn exchange_request(
         .finish();
     Ok((
         get_request(
-            &format!("{OPENAPI}/api/v1/deviceToken/poll?{params}"),
-            None,
-            &[],
+            OPENAPI,
+            &format!("/api/v1/deviceToken/poll?{params}"),
+            &[(REGION_HEADER, DEFAULT_REGION)],
+            Some(&openapi_request_id(&crate::oauth::random_state())),
         ),
         machine_id,
     ))
@@ -317,14 +337,20 @@ pub fn refresh_request(
     let mut body = Map::new();
     omni_ir::deep::insert(&mut body, "refresh_token".into(), json!(refresh_token));
     omni_ir::deep::insert(&mut body, "machine_id".into(), json!(machine_id));
+    let mut headers = pairs(&[
+        ("Content-Type", "application/json"),
+        (REGION_HEADER, DEFAULT_REGION),
+    ]);
+    headers.extend(super::profile::identity());
+    headers.push((
+        "X-Request-ID".into(),
+        openapi_request_id(&crate::oauth::random_state()),
+    ));
     Ok((
         AuthRequest {
             url: format!("{OPENAPI}/api/v1/deviceToken/refresh"),
             method: "POST".into(),
-            headers: super::profile::headers(vec![
-                ("Content-Type".into(), "application/json".into()),
-                ("Accept".into(), "application/json".into()),
-            ]),
+            headers: super::profile::headers(OPENAPI, headers),
             body: jsjson::to_string(&Value::Object(body)),
         },
         machine_id,
@@ -358,10 +384,17 @@ pub fn refresh_token_result(
 async fn read_userinfo(
     exchange: &mut dyn AuthExchange,
     access: &str,
+    request_id: &str,
 ) -> Result<JsValue, GatewayError> {
+    let bearer = format!("Bearer {access}");
     let (status, body) = exchange
         .exchange(
-            get_request(&format!("{OPENAPI}/api/v1/userinfo"), Some(access), &[]),
+            get_request(
+                OPENAPI,
+                "/api/v1/userinfo",
+                &[(REGION_HEADER, DEFAULT_REGION), ("Authorization", &bearer)],
+                Some(request_id),
+            ),
             15,
         )
         .await?;
@@ -375,51 +408,79 @@ async fn read_userinfo(
     json(&body)
 }
 
-/// `discover`: the v5 election, falling back to the anonymous signed v3 when
-/// the account is refused, and trusting only the shipped inference origins.
+/// The first trusted inference node of a discovery answer, with the region
+/// the CLI would send to it. The public answer never elects an enterprise
+/// node (`rQe(…, false)`); the enterprise answer may.
+fn elect(nodes: &JsValue, public: bool) -> Option<(String, Option<String>)> {
+    let Some(JsValue::Array(nodes)) = nodes.get("inferNodes") else {
+        return None;
+    };
+    nodes.iter().filter(|n| n.is_object()).find_map(|node| {
+        if public && text(node.get("type")).as_deref() == Some("enterprise") {
+            return None;
+        }
+        let origin = node.get("url").and_then(trusted_inference_origin)?;
+        let region = match node.get("region") {
+            Some(JsValue::String(s)) => trusted_region(&String::from_utf16_lossy(s)),
+            Some(JsValue::Number(n)) if n.is_finite() && n.fract() == 0.0 && *n >= 0.0 => {
+                trusted_region(&format!("{n}"))
+            }
+            _ => None,
+        };
+        Some((origin, region))
+    })
+}
+
+/// `discoverEndpoints`: the account's enterprise election first; any failure
+/// there (the CLI catches every one) falls back to the anonymous public
+/// election, whose failure propagates. Only the gateway's own refusals skip
+/// the fallback. An enterprise answer that elects a trusted node is final, as
+/// the CLI does not consult the public election once the enterprise one
+/// answered. One that elects none (empty or untrusted `inferNodes`) also falls
+/// back: the gateway's choice, since failing there would refuse every connect
+/// of an account the public election can serve.
 async fn discover(
     exchange: &mut dyn AuthExchange,
     access: &str,
     uid: &str,
-    machine_id: &str,
-    now: &(dyn Fn() -> f64 + Sync),
-) -> Result<String, GatewayError> {
-    let (mut status, mut body) = exchange
+) -> Result<(String, Option<String>), GatewayError> {
+    let bearer = format!("Bearer {access}");
+    let enterprise = exchange
         .exchange(
             get_request(
-                &format!("{CENTER}/algo/api/v5/service/region/endpoints"),
-                Some(access),
+                CENTER,
+                ENTERPRISE_ENDPOINTS,
                 &[
                     ("x-gw-user-id", uid),
-                    ("Cosy-MachineId", machine_id),
-                    ("Cosy-MachineToken", machine_id),
+                    (REGION_HEADER, DEFAULT_REGION),
+                    ("Authorization", &bearer),
                 ],
+                None,
+            ),
+            15,
+        )
+        .await;
+    let elected = match enterprise {
+        Err(error) if error.gateway_authored => return Err(error),
+        Ok((status, body)) if (200..300).contains(&status) => {
+            json(&body).ok().and_then(|nodes| elect(&nodes, false))
+        }
+        _ => None,
+    };
+    if let Some(elected) = elected {
+        return Ok(elected);
+    }
+    let (status, body) = exchange
+        .exchange(
+            get_request(
+                CENTER,
+                PUBLIC_ENDPOINTS,
+                &[(REGION_HEADER, DEFAULT_REGION)],
+                None,
             ),
             15,
         )
         .await?;
-    let mut v3 = false;
-    if status == 401 || status == 403 {
-        v3 = true;
-        // Fresh clock, as TS reads `input.now()` at the anonymous leg.
-        let date = http_date(now());
-        let signature = omni_crypto::qoder::sign_anonymous(&date);
-        (status, body) = exchange
-            .exchange(
-                get_request(
-                    &format!("{CENTER}/algo/api/v3/service/region/endpoints"),
-                    None,
-                    &[
-                        ("Appcode", "cosy"),
-                        ("Date", &date),
-                        ("Signature", &signature),
-                        ("Cosy-MachineId", machine_id),
-                    ],
-                ),
-                15,
-            )
-            .await?;
-    }
     if !(200..300).contains(&status) {
         return Err(status_error(
             secondary_code(status),
@@ -427,23 +488,12 @@ async fn discover(
             status,
         ));
     }
-    let nodes = json(&body)?;
-    if let Some(JsValue::Array(nodes)) = nodes.get("inferNodes") {
-        for node in nodes {
-            let candidate = if v3 {
-                Some(node)
-            } else {
-                node.is_object().then_some(node).and_then(|n| n.get("url"))
-            };
-            if let Some(origin) = candidate.and_then(trusted_inference_origin) {
-                return Ok(origin);
-            }
-        }
-    }
-    Err(GatewayError::new(
-        ErrorCode::Upstream,
-        "Qoder returned no trusted inference endpoint",
-    ))
+    elect(&json(&body)?, true).ok_or_else(|| {
+        GatewayError::new(
+            ErrorCode::Upstream,
+            "Qoder returned no trusted inference endpoint",
+        )
+    })
 }
 
 /// `finish`: the chain after a token grant — userinfo, endpoint election,
@@ -455,8 +505,8 @@ async fn discover(
 /// and catalog when a transient failure would otherwise lose them.
 ///
 /// `now` is a clock, not a timestamp: TS reads `input.now()` freshly at the
-/// anonymous v3 `Date`, the listing's `Cosy-Date`, `issuedAt` and the expiry,
-/// and a chain that spans seconds must sign each step with its own minute.
+/// listing's `Cosy-Date`, `issuedAt` and the expiry, and a chain that spans
+/// seconds must sign each step with its own second.
 pub async fn finish(
     exchange: &mut dyn AuthExchange,
     token: &JsValue,
@@ -468,7 +518,12 @@ pub async fn finish(
     let access = text(token.get("token"))
         .or_else(|| text(token.get("device_token")))
         .ok_or_else(|| GatewayError::new(ErrorCode::Upstream, "Qoder returned no device token"))?;
-    let user = read_userinfo(exchange, &access).await?;
+    let user = read_userinfo(
+        exchange,
+        &access,
+        &openapi_request_id(&format!("{random_state}:userinfo")),
+    )
+    .await?;
     let user_id = text(user.get("id"))
         .or_else(|| text(user.get("user_id")))
         .or_else(|| text(user.get("uid")));
@@ -512,17 +567,23 @@ pub async fn finish(
         // Unreachable: the key above is always 16 lowercase hex characters.
         .map_err(|_| GatewayError::new(ErrorCode::Upstream, "Invalid Qoder encryption key"))?;
 
-    let origin = match discover(exchange, &access, &uid, machine_id, now).await {
-        Ok(origin) => origin,
+    let (origin, region) = match discover(exchange, &access, &uid).await {
+        Ok(elected) => elected,
         Err(error) => {
-            // A transient failure falls back to the last-good origin; a
-            // repudiation (or no last-good) propagates.
+            // A transient failure falls back to the last-good origin and its
+            // region; a repudiation (or no last-good) propagates.
             let last_good = previous
                 .get("inferenceOrigin")
                 .and_then(Value::as_str)
                 .and_then(trusted_str);
             match last_good {
-                Some(origin) if transient(&error) => origin,
+                Some(origin) if transient(&error) => (
+                    origin,
+                    previous
+                        .get("inferenceRegion")
+                        .and_then(Value::as_str)
+                        .and_then(trusted_region),
+                ),
                 _ => return Err(error),
             }
         }
@@ -546,30 +607,41 @@ pub async fn finish(
     let date = format!("{}", (now() / 1000.0).floor() as i64);
     let signature =
         omni_crypto::qoder::sign_auth(&auth_base64, &envelope.key, &date, "", MODEL_LIST_PATH);
-    let listing = exchange
-        .exchange(
-            get_request(
-                &format!("{origin}/algo{MODEL_LIST_PATH}?Encode=1"),
-                None,
-                &[
-                    (
-                        "Authorization",
-                        &format!("Bearer COSY.{auth_base64}.{signature}"),
-                    ),
-                    ("Cosy-Key", &envelope.key),
-                    ("Cosy-Date", &date),
-                    ("Cosy-User", &uid),
-                    ("Cosy-MachineId", machine_id),
-                    ("Cosy-MachineToken", machine_id),
-                    ("Cosy-Version", super::profile::version()),
-                    ("Cosy-ClientType", "5"),
-                    ("Cosy-Scene", "assistant"),
-                    ("Login-Version", "v2"),
-                ],
-            ),
-            15,
-        )
-        .await;
+    // The WASM signer's headers in its sorted order (the pipeline's region
+    // header sorts in with them), then the pipeline's `Cosy-MachineOS`. No
+    // query: 1.1.101 dropped 1.1.82's `?Encode=1` from the listing.
+    let cosy = format!("Bearer COSY.{auth_base64}.{signature}");
+    let mut own = vec![
+        ("Accept", "application/json"),
+        ("Accept-Encoding", "identity"),
+        ("Authorization", cosy.as_str()),
+        ("Content-Type", "application/json"),
+        ("Cosy-Business-Product", "cli"),
+        ("Cosy-Business-Type", "agent"),
+        ("Cosy-ClientIp", machine_id),
+        ("Cosy-ClientType", "5"),
+        ("Cosy-Data-Policy", "disagree"),
+        ("Cosy-Date", date.as_str()),
+        ("Cosy-Key", envelope.key.as_str()),
+        ("Cosy-MachineId", machine_id),
+        ("Cosy-MachineToken", machine_id),
+        ("Cosy-MachineType", "5"),
+        ("Cosy-Scene", "assistant"),
+        ("Cosy-User", uid.as_str()),
+        ("Cosy-Version", super::profile::version()),
+        ("Login-Version", "v2"),
+    ];
+    if let Some(region) = region.as_deref() {
+        own.push((REGION_HEADER, region));
+    }
+    own.push(("Cosy-MachineOS", super::profile::machine_os()));
+    let listing_request = AuthRequest {
+        url: format!("{origin}/algo{MODEL_LIST_PATH}"),
+        method: "GET".into(),
+        headers: super::profile::headers(&origin, pairs(&own)),
+        body: String::new(),
+    };
+    let listing = exchange.exchange(listing_request, 15).await;
     let (status, body) = match listing {
         Ok(response) => response,
         // A transport failure is a bad minute, not a dead credential: read it
@@ -611,6 +683,9 @@ pub async fn finish(
     );
     omni_ir::deep::insert(&mut bundle, "key".into(), json!(envelope.key));
     omni_ir::deep::insert(&mut bundle, "origin".into(), json!(origin));
+    if let Some(region) = &region {
+        omni_ir::deep::insert(&mut bundle, "region".into(), json!(region));
+    }
     omni_ir::deep::insert(&mut bundle, "models".into(), bundle_rows(&models));
     omni_ir::deep::insert(
         &mut bundle,
@@ -623,6 +698,14 @@ pub async fn finish(
     omni_ir::deep::insert(&mut provider_data, "machineId".into(), json!(machine_id));
     omni_ir::deep::insert(&mut provider_data, "uid".into(), json!(uid));
     omni_ir::deep::insert(&mut provider_data, "inferenceOrigin".into(), json!(origin));
+    match &region {
+        Some(region) => {
+            omni_ir::deep::insert(&mut provider_data, "inferenceRegion".into(), json!(region));
+        }
+        None => {
+            provider_data.shift_remove("inferenceRegion");
+        }
+    }
     if unavailable {
         omni_ir::deep::insert(
             &mut provider_data,
@@ -708,17 +791,19 @@ mod tests {
         serde_json::from_str(&String::from_utf16_lossy(&result.access_token)).unwrap()
     }
 
+    const NODES: &str =
+        r#"{"inferNodes":[{"url":"https://api.qoder.sh","type":"public","region":"2"}]}"#;
+
     #[tokio::test]
     async fn finish_reads_the_clock_freshly_at_each_dated_step() {
-        // One minute per read: TS reads input.now() at the anonymous v3 Date,
-        // the listing's Cosy-Date, issuedAt and the expiry — never once for
-        // the whole chain.
+        // One minute per read: TS reads input.now() at the listing's
+        // Cosy-Date, issuedAt and the expiry — never once for the chain.
         let ticks = AtomicI64::new(0);
         let clock = || (1_000_000 + ticks.fetch_add(1, Ordering::SeqCst) * 60_000) as f64;
         let mut exchange = Scripted::new(vec![
             ok(USER),
             Ok((403, "{}".into())),
-            ok(r#"{"inferNodes":["https://api1.qoder.sh"]}"#),
+            ok(NODES),
             ok(MODELS),
         ]);
         let result = finish(
@@ -731,16 +816,9 @@ mod tests {
         )
         .await
         .expect("finish");
-        // The anonymous v3 leg signs the FIRST read's date.
-        let date = http_date(1_000_000.0);
-        assert_eq!(header(&exchange.seen[2], "Date"), Some(date.as_str()));
-        assert_eq!(
-            header(&exchange.seen[2], "Signature"),
-            Some(omni_crypto::qoder::sign_anonymous(&date).as_str())
-        );
-        // The listing's Cosy-Date is the SECOND read, a minute later, and the
-        // COSY signature is computed over that fresh date.
-        assert_eq!(header(&exchange.seen[3], "Cosy-Date"), Some("1060"));
+        // The listing's Cosy-Date is the FIRST read, and the COSY signature is
+        // computed over that date.
+        assert_eq!(header(&exchange.seen[3], "Cosy-Date"), Some("1000"));
         let bundle = bundle_of(&result);
         let auth = header(&exchange.seen[3], "Authorization").unwrap();
         let parts: Vec<_> = auth.trim_start_matches("Bearer COSY.").split('.').collect();
@@ -749,21 +827,21 @@ mod tests {
             omni_crypto::qoder::sign_auth(
                 parts[0],
                 bundle["key"].as_str().unwrap(),
-                "1060",
+                "1000",
                 "",
                 MODEL_LIST_PATH
             )
         );
-        // issuedAt is the THIRD read; the relative expiry rides the FOURTH.
-        assert_eq!(bundle["issuedAt"].as_f64(), Some(1_120_000.0));
-        assert_eq!(result.expires_at, Some(1_190_000.0));
+        // issuedAt is the SECOND read; the relative expiry rides the THIRD.
+        assert_eq!(bundle["issuedAt"].as_f64(), Some(1_060_000.0));
+        assert_eq!(result.expires_at, Some(1_130_000.0));
     }
 
     #[tokio::test]
     async fn gateway_authored_discovery_refusal_never_falls_back_to_last_good() {
-        // TS throws its runner's cap/origin refusals past the flow, so the
-        // last-good fallback never sees them; a transport failure IS raised
-        // into the step and stays transient.
+        // TS throws its runner's cap/origin refusals past the flow, so neither
+        // the public election nor the last-good fallback sees them; a
+        // transport failure IS raised into the step and stays transient.
         for authored in [false, true] {
             let mut refusal = GatewayError::new(
                 ErrorCode::Upstream,
@@ -774,10 +852,14 @@ mod tests {
             }
             let mut replies = vec![ok(USER), Err(refusal)];
             if !authored {
+                replies.push(Err(GatewayError::new(
+                    ErrorCode::Upstream,
+                    "qoder oauth refresh threw",
+                )));
                 replies.push(ok(MODELS));
             }
             let mut exchange = Scripted::new(replies);
-            let previous = json!({"inferenceOrigin":"https://api2.qoder.sh"})
+            let previous = json!({"inferenceOrigin":"https://api2.qoder.sh","inferenceRegion":"3"})
                 .as_object()
                 .cloned()
                 .unwrap();
@@ -796,9 +878,14 @@ mod tests {
                     outcome.err().expect("authored refusal propagates").message,
                     "qoder oauth refresh asked for more than 5 requests"
                 );
+                assert_eq!(exchange.seen.len(), 2, "no public election after a refusal");
             } else {
                 let result = outcome.expect("transport failure falls back");
-                assert_eq!(bundle_of(&result)["origin"], "https://api2.qoder.sh");
+                let bundle = bundle_of(&result);
+                assert_eq!(bundle["origin"], "https://api2.qoder.sh");
+                // The last-good region travels with its origin.
+                assert_eq!(bundle["region"], "3");
+                assert_eq!(header(&exchange.seen[3], "X-Qoder-Region"), Some("3"));
             }
         }
     }
@@ -813,11 +900,7 @@ mod tests {
             if authored {
                 refusal = refusal.gateway_authored();
             }
-            let mut exchange = Scripted::new(vec![
-                ok(USER),
-                ok(r#"{"inferNodes":[{"url":"https://api1.qoder.sh"}]}"#),
-                Err(refusal),
-            ]);
+            let mut exchange = Scripted::new(vec![ok(USER), ok(NODES), Err(refusal)]);
             let previous = json!({
                 "inferenceOrigin":"https://api1.qoder.sh",
                 "inferenceModels":[{"key":"synthetic","display_name":"Synthetic","is_vl":true,"is_reasoning":false,"max_input_tokens":1234}]
@@ -847,6 +930,46 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn the_enterprise_election_is_final_and_the_public_one_skips_enterprise_nodes() {
+        // An enterprise answer is used as-is, enterprise-typed nodes included.
+        let mut exchange = Scripted::new(vec![
+            ok(USER),
+            ok(
+                r#"{"inferNodes":[{"url":"https://api3.qoder.sh","type":"enterprise","region":1}]}"#,
+            ),
+            ok(MODELS),
+        ]);
+        let clock = || 1_000_000.0;
+        let result = finish(&mut exchange, &token(), "m", &clock, "s", &Map::new())
+            .await
+            .expect("finish");
+        let bundle = bundle_of(&result);
+        assert_eq!(bundle["origin"], "https://api3.qoder.sh");
+        assert_eq!(bundle["region"], "1");
+        assert_eq!(result.provider_data["inferenceRegion"], json!("1"));
+        assert_eq!(exchange.seen.len(), 3);
+        // The public fallback never elects an enterprise node, and a node with
+        // no usable region elects no region header at all.
+        let mut exchange = Scripted::new(vec![
+            ok(USER),
+            Ok((500, String::new())),
+            ok(
+                r#"{"inferNodes":[{"url":"https://api3.qoder.sh","type":"enterprise","region":"1"},{"url":"https://api1.qoder.sh","type":"public","region":"bad region"}]}"#,
+            ),
+            ok(MODELS),
+        ]);
+        let previous = json!({"inferenceRegion":"9"}).as_object().cloned().unwrap();
+        let result = finish(&mut exchange, &token(), "m", &clock, "s", &previous)
+            .await
+            .expect("finish");
+        let bundle = bundle_of(&result);
+        assert_eq!(bundle["origin"], "https://api1.qoder.sh");
+        assert!(bundle.get("region").is_none(), "{bundle}");
+        assert!(result.provider_data.get("inferenceRegion").is_none());
+        assert_eq!(header(&exchange.seen[3], "X-Qoder-Region"), None);
+    }
+
     /// Independent MD5 hex, so the signature assertions below are not the
     /// signing function checking itself.
     fn md5_hex(input: &str) -> String {
@@ -857,12 +980,113 @@ mod tests {
             .collect()
     }
 
+    fn os() -> String {
+        super::super::profile::machine_os().to_owned()
+    }
+
+    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+        list.iter()
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    /// The 1.1.101 capture's undici tail for a request whose own headers set
+    /// no `Accept`.
+    const UNDICI_TAIL: [(&str, &str); 5] = [
+        ("accept", "*/*"),
+        ("accept-language", "*"),
+        ("sec-fetch-mode", "cors"),
+        ("user-agent", "undici"),
+        ("accept-encoding", "br, gzip, deflate"),
+    ];
+
+    #[test]
+    fn begin_leads_the_authorize_url_with_the_cli_source_type() {
+        let start = begin(None, 1_000_000.0);
+        let query = start
+            .authorize_url
+            .strip_prefix("https://qoder.com/device/selectAccounts?")
+            .expect("authorize url");
+        let keys: Vec<&str> = query
+            .split('&')
+            .map(|kv| kv.split('=').next().unwrap())
+            .collect();
+        assert_eq!(
+            keys,
+            [
+                "sourceType",
+                "challenge",
+                "challenge_method",
+                "nonce",
+                "machine_id",
+                "client_id"
+            ]
+        );
+        assert!(query.starts_with("sourceType=CLI&"));
+    }
+
+    #[test]
+    fn poll_and_refresh_wear_the_captured_openapi_head() {
+        let (start, _) = (begin(None, 1_000_000.0), ());
+        let (poll, _) = exchange_request(&start.pending, 1_000_000.0).expect("poll");
+        assert!(
+            poll.url
+                .starts_with("https://api.qoder.sh/api/v1/deviceToken/poll?nonce=")
+        );
+        let id = header(&poll, "X-Request-ID")
+            .expect("request id")
+            .to_owned();
+        assert_eq!(id, id.to_uppercase());
+        assert_eq!(id.len(), 36);
+        let mut want = pairs(&[
+            ("host", "api.qoder.sh"),
+            ("connection", "keep-alive"),
+            ("X-Qoder-Region", "2"),
+            ("Cosy-Version", "1.1.101"),
+            ("Cosy-ClientType", "5"),
+            ("Cosy-MachineOS", &os()),
+            ("X-Request-ID", &id),
+        ]);
+        want.extend(pairs(&UNDICI_TAIL));
+        assert_eq!(poll.headers, want);
+
+        let data = json!({"machineId":"machine-1"})
+            .as_object()
+            .cloned()
+            .unwrap();
+        let (refresh, machine) = refresh_request("refresh-1", Some(&data)).expect("refresh");
+        assert_eq!(machine, "machine-1");
+        assert_eq!(
+            refresh.url,
+            "https://api.qoder.sh/api/v1/deviceToken/refresh"
+        );
+        assert_eq!(
+            refresh.body,
+            r#"{"refresh_token":"refresh-1","machine_id":"machine-1"}"#
+        );
+        let id = header(&refresh, "X-Request-ID")
+            .expect("request id")
+            .to_owned();
+        let mut want = pairs(&[
+            ("host", "api.qoder.sh"),
+            ("connection", "keep-alive"),
+            ("Content-Type", "application/json"),
+            ("X-Qoder-Region", "2"),
+            ("Cosy-Version", "1.1.101"),
+            ("Cosy-ClientType", "5"),
+            ("Cosy-MachineOS", &os()),
+            ("X-Request-ID", &id),
+        ]);
+        want.extend(pairs(&UNDICI_TAIL));
+        assert_eq!(refresh.headers, want);
+    }
+
     #[tokio::test]
     async fn finish_pins_the_golden_request_headers_and_cosy_signature() {
         let mut exchange = Scripted::new(vec![
             ok(USER),
             Ok((401, "{}".into())),
-            ok(r#"{"inferNodes":["https://api2.qoder.sh"]}"#),
+            ok(NODES),
             ok(MODELS),
         ]);
         let clock = || 1_000_000.0;
@@ -876,64 +1100,63 @@ mod tests {
         )
         .await
         .expect("finish");
-        // userinfo: bearer first, then Accept, then the profile's User-Agent.
-        assert_eq!(
-            exchange.seen[0].url,
-            "https://openapi.qoder.sh/api/v1/userinfo"
-        );
+        // userinfo: the region, the bearer, the pipeline identity and the
+        // openapi request id, then undici's defaults.
+        assert_eq!(exchange.seen[0].url, "https://api.qoder.sh/api/v1/userinfo");
         assert_eq!(exchange.seen[0].method, "GET");
-        assert_eq!(
-            exchange.seen[0].headers,
-            vec![
-                ("Authorization".into(), "Bearer device-tok".into()),
-                ("Accept".into(), "application/json".into()),
-                ("User-Agent".into(), "qoder/1.1.82".into()),
-            ]
-        );
-        // v5 election: the account identity rides x-gw-user-id, and the machine
-        // identity is both Cosy-MachineId and Cosy-MachineToken.
+        let id = synthetic_uuid("state-seed:userinfo").to_uppercase();
+        let mut want = pairs(&[
+            ("host", "api.qoder.sh"),
+            ("connection", "keep-alive"),
+            ("X-Qoder-Region", "2"),
+            ("Authorization", "Bearer device-tok"),
+            ("Cosy-Version", "1.1.101"),
+            ("Cosy-ClientType", "5"),
+            ("Cosy-MachineOS", &os()),
+            ("X-Request-ID", &id),
+        ]);
+        want.extend(pairs(&UNDICI_TAIL));
+        assert_eq!(exchange.seen[0].headers, want);
+        // The enterprise election: the account rides x-gw-user-id ahead of
+        // the region and the bearer.
         assert_eq!(
             exchange.seen[1].url,
-            "https://center.qoder.sh/algo/api/v5/service/region/endpoints"
+            "https://center.qoder.sh/jarv/api/v1/endpoints/enterprise/encoded"
         );
-        assert_eq!(
-            exchange.seen[1].headers,
-            vec![
-                ("Authorization".into(), "Bearer device-tok".into()),
-                ("Accept".into(), "application/json".into()),
-                ("User-Agent".into(), "qoder/1.1.82".into()),
-                ("x-gw-user-id".into(), "u1".into()),
-                ("Cosy-MachineId".into(), "machine-1".into()),
-                ("Cosy-MachineToken".into(), "machine-1".into()),
-            ]
-        );
-        // The anonymous v3 leg: Appcode/Date/Signature, no bearer, and the
-        // signature is the independent MD5 of the TS constant and the date.
+        let mut want = pairs(&[
+            ("host", "center.qoder.sh"),
+            ("connection", "keep-alive"),
+            ("x-gw-user-id", "u1"),
+            ("X-Qoder-Region", "2"),
+            ("Authorization", "Bearer device-tok"),
+            ("Cosy-Version", "1.1.101"),
+            ("Cosy-ClientType", "5"),
+            ("Cosy-MachineOS", &os()),
+        ]);
+        want.extend(pairs(&UNDICI_TAIL));
+        assert_eq!(exchange.seen[1].headers, want);
+        // Refused, so the anonymous public election: no bearer, no signature.
         assert_eq!(
             exchange.seen[2].url,
-            "https://center.qoder.sh/algo/api/v3/service/region/endpoints"
+            "https://center.qoder.sh/jarv/api/v1/endpoints/public/encoded"
         );
-        let date = "Thu, 01 Jan 1970 00:16:40 GMT";
-        let anonymous = md5_hex(&format!("cosy&d2FyLCB3YXIgbmV2ZXIgY2hhbmdlcw==&{date}"));
-        assert_eq!(anonymous, "d351fa13ded178b3ae0c742a73a80901");
-        assert_eq!(
-            exchange.seen[2].headers,
-            vec![
-                ("Accept".into(), "application/json".into()),
-                ("User-Agent".into(), "qoder/1.1.82".into()),
-                ("Appcode".into(), "cosy".into()),
-                ("Date".into(), date.into()),
-                ("Signature".into(), anonymous),
-                ("Cosy-MachineId".into(), "machine-1".into()),
-            ]
-        );
-        // The signed listing, in the profile's exact order.
+        let mut want = pairs(&[
+            ("host", "center.qoder.sh"),
+            ("connection", "keep-alive"),
+            ("X-Qoder-Region", "2"),
+            ("Cosy-Version", "1.1.101"),
+            ("Cosy-ClientType", "5"),
+            ("Cosy-MachineOS", &os()),
+        ]);
+        want.extend(pairs(&UNDICI_TAIL));
+        assert_eq!(exchange.seen[2].headers, want);
+        // The signed listing, in the capture's exact order and without 1.1.82's
+        // `?Encode=1`.
         let listing = &exchange.seen[3];
-        assert_eq!(
-            listing.url,
-            "https://api2.qoder.sh/algo/api/v2/model/list?Encode=1"
-        );
+        assert_eq!(listing.url, "https://api.qoder.sh/algo/api/v2/model/list");
         let bundle = bundle_of(&result);
+        assert_eq!(bundle["origin"], "https://api.qoder.sh");
+        assert_eq!(bundle["region"], "2");
         let auth = header(listing, "Authorization").expect("authorization");
         let parts: Vec<_> = auth.trim_start_matches("Bearer COSY.").split('.').collect();
         assert_eq!(parts.len(), 2);
@@ -944,7 +1167,7 @@ mod tests {
         assert_eq!(
             String::from_utf8(B64.decode(parts[0]).expect("auth base64")).expect("utf8"),
             format!(
-                r#"{{"version":"v1","requestId":"{request_id}","info":"{info}","cosyVersion":"1.1.82","ideVersion":""}}"#
+                r#"{{"version":"v1","requestId":"{request_id}","info":"{info}","cosyVersion":"1.1.101","ideVersion":""}}"#
             )
         );
         let key = header(listing, "Cosy-Key").expect("key");
@@ -957,44 +1180,112 @@ mod tests {
             parts[0], key
         ));
         assert_eq!(parts[1], signature);
+        let want = pairs(&[
+            ("host", "api.qoder.sh"),
+            ("connection", "keep-alive"),
+            ("Accept", "application/json"),
+            ("Accept-Encoding", "identity"),
+            ("Authorization", auth),
+            ("Content-Type", "application/json"),
+            ("Cosy-Business-Product", "cli"),
+            ("Cosy-Business-Type", "agent"),
+            ("Cosy-ClientIp", "machine-1"),
+            ("Cosy-ClientType", "5"),
+            ("Cosy-Data-Policy", "disagree"),
+            ("Cosy-Date", "1000"),
+            ("Cosy-Key", key),
+            ("Cosy-MachineId", "machine-1"),
+            ("Cosy-MachineToken", "machine-1"),
+            ("Cosy-MachineType", "5"),
+            ("Cosy-Scene", "assistant"),
+            ("Cosy-User", "u1"),
+            ("Cosy-Version", "1.1.101"),
+            ("Login-Version", "v2"),
+            ("X-Qoder-Region", "2"),
+            ("Cosy-MachineOS", &os()),
+            ("accept-language", "*"),
+            ("sec-fetch-mode", "cors"),
+            ("user-agent", "undici"),
+        ]);
+        assert_eq!(listing.headers, want);
+    }
+
+    /// The captured 1.1.101 head for one request, minus `notSent`.
+    fn captured(request: &str) -> (String, Vec<String>) {
+        let fixture: Value =
+            serde_json::from_str(include_str!("../../tests/fixtures/qoder-cli-1.1.101.json"))
+                .unwrap();
+        let not_sent = fixture["notSent"].as_object().unwrap();
+        let entry = &fixture["requests"][request];
+        let names = entry["headers"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .map(|n| n.as_str().unwrap().to_owned())
+            .filter(|n| !not_sent.contains_key(n))
+            .collect();
+        (entry["url"].as_str().unwrap().to_owned(), names)
+    }
+
+    fn names(request: &AuthRequest) -> Vec<String> {
+        request.headers.iter().map(|(k, _)| k.clone()).collect()
+    }
+
+    #[tokio::test]
+    async fn every_auth_request_wears_the_captured_cli_head() {
+        let start = begin(None, 1_000_000.0);
+        let (poll, _) = exchange_request(&start.pending, 1_000_000.0).unwrap();
+        let (url, head) = captured("poll");
+        assert!(poll.url.starts_with(&format!("{url}?")), "{}", poll.url);
+        assert_eq!(names(&poll), head);
+        let data = json!({"machineId":"m"}).as_object().cloned().unwrap();
+        let (refresh, _) = refresh_request("r", Some(&data)).unwrap();
+        let (url, head) = captured("refresh");
         assert_eq!(
-            listing.headers,
-            vec![
-                ("Authorization".into(), auth.into()),
-                ("Accept".into(), "application/json".into()),
-                ("User-Agent".into(), "qoder/1.1.82".into()),
-                ("Cosy-Key".into(), key.into()),
-                ("Cosy-Date".into(), "1000".into()),
-                ("Cosy-User".into(), "u1".into()),
-                ("Cosy-MachineId".into(), "machine-1".into()),
-                ("Cosy-MachineToken".into(), "machine-1".into()),
-                ("Cosy-Version".into(), "1.1.82".into()),
-                ("Cosy-ClientType".into(), "5".into()),
-                ("Cosy-Scene".into(), "assistant".into()),
-                ("Login-Version".into(), "v2".into()),
-            ]
+            (refresh.url.as_str(), names(&refresh)),
+            (url.as_str(), head)
         );
+
+        let mut exchange = Scripted::new(vec![
+            ok(USER),
+            Ok((403, "{}".into())),
+            ok(NODES),
+            ok(MODELS),
+        ]);
+        let clock = || 1_000_000.0;
+        finish(&mut exchange, &token(), "m", &clock, "s", &Map::new())
+            .await
+            .unwrap();
+        for (seen, request) in exchange.seen.iter().zip([
+            "userinfo",
+            "enterpriseEndpoints",
+            "publicEndpoints",
+            "modelList",
+        ]) {
+            let (url, head) = captured(request);
+            assert_eq!(
+                (seen.url.as_str(), names(seen)),
+                (url.as_str(), head),
+                "{request}"
+            );
+        }
     }
 
     #[tokio::test]
     async fn an_untrusted_stored_origin_never_seeds_the_discovery_fallback() {
-        // The last-good fallback only honours the three shipped inference
-        // origins; a stored value outside them is not a fallback, even when
-        // the discovery failure is transient (TS trustedInferenceOrigin).
+        // The last-good fallback only honours the shipped inference origins;
+        // a stored value outside them is not a fallback, even when the
+        // discovery failure is transient (TS trustedInferenceOrigin).
         for origin in [
             "https://evil.example",
             "https://api4.qoder.sh",
             "http://api1.qoder.sh",
             "https://api1.qoder.sh.evil.test",
             "https://api1.qoder.sh/path",
+            "https://openapi.qoder.sh",
         ] {
-            let mut exchange = Scripted::new(vec![
-                ok(USER),
-                Err(GatewayError::new(
-                    ErrorCode::Upstream,
-                    "qoder oauth refresh threw",
-                )),
-            ]);
+            let threw = || GatewayError::new(ErrorCode::Upstream, "qoder oauth refresh threw");
+            let mut exchange = Scripted::new(vec![ok(USER), Err(threw()), Err(threw())]);
             let previous = json!({"inferenceOrigin": origin})
                 .as_object()
                 .cloned()
@@ -1013,8 +1304,8 @@ mod tests {
             .expect(origin);
             assert_eq!(error.code, ErrorCode::Upstream, "{origin}");
             assert_eq!(error.message, "qoder oauth refresh threw", "{origin}");
-            // userinfo and the v5 attempt only: no listing was ever signed.
-            assert_eq!(exchange.seen.len(), 2, "{origin}");
+            // userinfo and both elections only: no listing was ever signed.
+            assert_eq!(exchange.seen.len(), 3, "{origin}");
         }
     }
 }

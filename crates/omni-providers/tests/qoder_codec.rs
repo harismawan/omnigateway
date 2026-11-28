@@ -46,6 +46,7 @@ fn bundle() -> String {
         "key": "wrapped",
         "issuedAt": 1700000000000.0,
         "origin": "https://api3.qoder.sh",
+        "region": "3",
         "models": [{
             "key": "synthetic",
             "displayName": "Synthetic",
@@ -163,13 +164,13 @@ fn signs_encoded_chat_using_fresh_secret_origin_and_preserves_history_tool_corre
     assert_eq!(
         body["messages"],
         json!([
-            {"role": "user", "content": "hi"},
+            {"role": "user", "content": [{"type": "text", "text": "hi"}]},
             {"role": "assistant", "content": "", "tool_calls": [{
                 "id": "portable-1", "type": "function",
                 "function": {"name": "weather", "arguments": "{\"city\":\"雪\"}"}
             }]},
             {"role": "tool", "tool_call_id": "portable-1", "content": "sunny"},
-            {"role": "system", "content": "mid system"}
+            {"role": "system", "content": [{"type": "text", "text": "mid system"}]}
         ])
     );
     assert_ne!(body["session_id"], json!("private-client-conversation"));
@@ -182,8 +183,9 @@ fn signs_encoded_chat_using_fresh_secret_origin_and_preserves_history_tool_corre
         parts[2],
         md5_hex(&[parts[1], "wrapped", "1700000001", &built.request.body, PATH].join("\n"))
     );
-    // The protocol headers keep their positions; only the version-carrying
-    // values are installation-overridable.
+    // The 1.1.101 capture's head: undici's framing, the elected node's region,
+    // the WASM signer's sorted Cosy headers, the pipeline's `Cosy-MachineOS`,
+    // then undici's defaults (no hostname).
     let names: Vec<&str> = built
         .request
         .headers
@@ -193,44 +195,75 @@ fn signs_encoded_chat_using_fresh_secret_origin_and_preserves_history_tool_corre
     assert_eq!(
         names,
         [
-            "Content-Type",
-            "Authorization",
+            "host",
+            "connection",
+            "X-Qoder-Region",
             "Accept",
-            "User-Agent",
-            "Cosy-Key",
-            "Cosy-Date",
-            "Cosy-User",
-            "Cosy-Version",
-            "Cosy-MachineId",
-            "Cosy-MachineToken",
-            "Cosy-ClientIp",
-            "Cosy-ClientType",
-            "Cosy-MachineType",
+            "Authorization",
+            "Cache-Control",
+            "Content-Type",
             "Cosy-Business-Product",
             "Cosy-Business-Type",
-            "Cosy-Scene",
+            "Cosy-ClientType",
             "Cosy-Data-Policy",
-            "Login-Version"
+            "Cosy-Date",
+            "Cosy-Key",
+            "Cosy-MachineId",
+            "Cosy-MachineToken",
+            "Cosy-MachineType",
+            "Cosy-Scene",
+            "Cosy-User",
+            "Cosy-Version",
+            "Login-Version",
+            "X-Model-Key",
+            "X-Model-Source",
+            "Cosy-MachineOS",
+            "accept-language",
+            "sec-fetch-mode",
+            "user-agent",
+            "accept-encoding"
         ]
     );
     for (name, value) in [
-        ("Content-Type", "application/json"),
+        ("host", "api3.qoder.sh"),
+        ("connection", "keep-alive"),
+        ("X-Qoder-Region", "3"),
         ("Accept", "text/event-stream"),
-        ("Cosy-Key", "wrapped"),
-        ("Cosy-User", "u1"),
-        ("Cosy-MachineId", "synthetic-device"),
-        ("Cosy-MachineToken", "synthetic-device"),
-        ("Cosy-ClientIp", "synthetic-device"),
-        ("Cosy-ClientType", "5"),
-        ("Cosy-MachineType", "5"),
+        ("Cache-Control", "no-cache"),
+        ("Content-Type", "application/json"),
         ("Cosy-Business-Product", "cli"),
         ("Cosy-Business-Type", "agent"),
-        ("Cosy-Scene", "assistant"),
+        ("Cosy-ClientType", "5"),
         ("Cosy-Data-Policy", "disagree"),
+        ("Cosy-Key", "wrapped"),
+        ("Cosy-MachineId", "synthetic-device"),
+        ("Cosy-MachineToken", "synthetic-device"),
+        ("Cosy-MachineType", "5"),
+        ("Cosy-Scene", "assistant"),
+        ("Cosy-User", "u1"),
+        ("Cosy-Version", "1.1.101"),
         ("Login-Version", "v2"),
+        ("X-Model-Key", "synthetic"),
+        ("X-Model-Source", "system"),
+        ("accept-language", "*"),
+        ("sec-fetch-mode", "cors"),
+        ("user-agent", "undici"),
+        ("accept-encoding", "br, gzip, deflate"),
     ] {
         assert_eq!(header(&built, name), value, "{name}");
     }
+    let os = header(&built, "Cosy-MachineOS");
+    assert!(os.contains('_') && !os.contains("macos"), "{os}");
+    // The bundle-level auth JSON claims the same version as the headers.
+    let auth_json = String::from_utf8(
+        base64::Engine::decode(&base64::engine::general_purpose::STANDARD, parts[1])
+            .expect("auth base64"),
+    )
+    .expect("utf8");
+    assert!(
+        auth_json.ends_with(r#""cosyVersion":"1.1.101","ideVersion":""}"#),
+        "{auth_json}"
+    );
     assert!(built.degradations.is_empty());
 
     // The session id derives from the conversation, not the request id.
@@ -372,5 +405,75 @@ fn thinking_signature_degradation_follows_js_truthiness() {
         built
             .degradations
             .contains(&"qoder:thinking-signature-dropped".to_owned())
+    );
+}
+
+#[test]
+fn a_bundle_minted_before_regions_sends_no_region_header() {
+    let mut legacy: Value = serde_json::from_str(&bundle()).expect("bundle");
+    legacy
+        .as_object_mut()
+        .expect("object")
+        .remove("region")
+        .expect("region");
+    let creds = credentials(serde_json::to_string(&legacy).expect("legacy"));
+    let built = build(&request(), &creds, Some("req-1"), Some(1_700_000_001_000.0));
+    assert!(
+        built
+            .request
+            .headers
+            .iter()
+            .all(|(n, _)| !n.eq_ignore_ascii_case("X-Qoder-Region"))
+    );
+    assert_eq!(built.request.headers[2].0, "Accept");
+    // A region that is not a short token makes the whole bundle invalid.
+    legacy["region"] = json!("2\r\nX-Injected: 1");
+    let creds = credentials(serde_json::to_string(&legacy).expect("hostile"));
+    let err = QoderCodec
+        .build_request(&CodecInput {
+            request: &request(),
+            model: "synthetic",
+            credentials: &creds,
+            request_id: Some("req-1"),
+            auto_cache_enabled: None,
+            max_output_tokens: None,
+            request_started_at: None,
+        })
+        .expect_err("hostile region");
+    assert_eq!(err.code, ErrorCode::Auth);
+}
+
+/// The captured 1.1.101 head, minus the names the gateway deliberately never
+/// sends (`notSent`).
+fn captured_head(request: &str) -> Vec<String> {
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/qoder-cli-1.1.101.json")).expect("fixture");
+    let not_sent = fixture["notSent"].as_object().expect("notSent");
+    fixture["requests"][request]["headers"]
+        .as_array()
+        .expect("headers")
+        .iter()
+        .map(|n| n.as_str().expect("name").to_owned())
+        .filter(|n| !not_sent.contains_key(n))
+        .collect()
+}
+
+#[test]
+fn the_chat_head_is_the_captured_cli_head() {
+    let built = build(&request(), &credentials(bundle()), Some("req-1"), None);
+    let names: Vec<String> = built
+        .request
+        .headers
+        .iter()
+        .map(|(n, _)| n.clone())
+        .collect();
+    assert_eq!(names, captured_head("chat"));
+    let fixture: Value =
+        serde_json::from_str(include_str!("fixtures/qoder-cli-1.1.101.json")).expect("fixture");
+    let captured = fixture["requests"]["chat"]["url"].as_str().expect("url");
+    // Same path and query; the fixture's host is the 1.1.101 default origin.
+    assert_eq!(
+        built.request.url.strip_prefix("https://api3.qoder.sh"),
+        captured.strip_prefix("https://api.qoder.sh")
     );
 }

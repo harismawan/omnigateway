@@ -41,6 +41,16 @@ pub(super) fn originator() -> String {
     env("OMNI_OPENAI_ORIGINATOR", "codex-tui")
 }
 
+/// The OAuth leg's headers in the order Codex 0.172.0's interactive TUI sent
+/// them in a local synthetic-login capture on 2026-11-28
+/// (`tests/fixtures/codex-0.172.0.json`). The UA platform, arch and terminal
+/// are the gateway's Windows profile, not the Linux capture's.
+///
+/// `accept-encoding: zstd,gzip`, new in 0.172.0 between `user-agent` and
+/// `host`, is reqwest's own, added when `codex-rs/http-client/Cargo.toml`
+/// enabled reqwest's `gzip` and `zstd` features. Codex decompresses the answer
+/// transparently, and so does the shared transport (`http::decode`). Whether
+/// the backend compresses SSE for Codex is unmeasured.
 pub(crate) fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
     initialize();
     let version = env(
@@ -61,6 +71,7 @@ pub(crate) fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
         ("version", version),
         ("x-codex-beta-features", "remote_compaction_v2".into()),
         ("accept", "text/event-stream".into()),
+        ("accept-encoding", "zstd,gzip".into()),
     ]
     .into_iter()
     .map(|(k, v)| (k.into(), v))
@@ -81,7 +92,7 @@ pub(crate) fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
         .map(omni_ir::js::trim)
         .filter(|s| safe(s))
         .collect();
-    let default = "version,x-codex-beta-features,x-codex-window-id,x-codex-turn-metadata,x-openai-internal-codex-responses-lite,x-codex-routing-hint,x-client-request-id,session-id,thread-id,accept,content-encoding,content-type,authorization,chatgpt-account-id,originator,user-agent,host,content-length";
+    let default = "version,x-codex-beta-features,x-codex-window-id,x-codex-turn-metadata,x-openai-internal-codex-responses-lite,x-codex-routing-hint,x-client-request-id,session-id,thread-id,accept,content-encoding,content-type,authorization,chatgpt-account-id,originator,user-agent,accept-encoding,host,content-length";
     let order = if parts.is_empty() {
         default.split(',').collect()
     } else {

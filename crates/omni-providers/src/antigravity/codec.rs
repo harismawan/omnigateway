@@ -144,11 +144,13 @@ fn encode(
             )
             .into()
         })
-        // Keep our ID after the captured prefix; the App's extra segments are not understood.
+        // Keep our ID after the captured prefix. The App's extra segments are its
+        // conversation (cascade) id, Unix ms, trajectory id and step index; the
+        // gateway has no such state to fill them with.
         .surrounded("agent/", "");
     let (body, degradations) =
         super::wire::to_wire_source(request, source, model, project, &request_id, &cloak)?;
-    let serialized = omni_ir::jsjson::to_string(&body);
+    let serialized = super::profile::go_json_spacing(&omni_ir::jsjson::to_string(&body));
     let cloaked_tools = (!cloak.to_wire.is_empty()).then_some(cloak.to_wire.len() as u32);
     Ok(CodecRequest {
         request: CodecHttpRequest {
@@ -157,7 +159,7 @@ fn encode(
                 super::profile::INFERENCE_HOST
             ),
             method: "POST".into(),
-            headers: super::profile::inference_headers(token),
+            headers: super::profile::cloud_code_headers(token, &serialized),
             body: serialized,
             body_encoding: None,
         },

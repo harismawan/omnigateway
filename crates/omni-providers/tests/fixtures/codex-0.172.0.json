@@ -1,5 +1,5 @@
 {
-  "source": "Codex 0.170.0, local synthetic-login HTTPS capture on 2026-11-18 using gpt-6.2-sol. Headers, metadata and body from interactive TUI main turn; followUpInput from exec tool loop. Model normalized to gpt-6-astra (same fingerprint defaults); tools reduced to a synthetic function, prompts removed, ids/timestamps replaced, no paths or installation identity. Gateway keeps deterministic UUIDv5 prefix ids rather than captured UUIDv7. Reasoning content:null omitted under the existing native replay exception; tool output timing removed.",
+  "source": "Codex 0.172.0, local synthetic-login HTTPS capture on 2026-11-28 using gpt-6.2-sol. Headers, metadata and body from interactive TUI main turn; followUpInput from exec tool loop. Model normalized to gpt-6-astra (same fingerprint defaults); tools reduced to a synthetic function, prompts removed, ids/timestamps replaced, no paths or installation identity. Gateway keeps deterministic UUIDv5 prefix ids rather than captured UUIDv7. Reasoning content:null omitted under the existing native replay exception; tool output timing removed. notSent would hold captured headers the gateway deliberately omits; there are none (accept-encoding is reqwest's, and the shared transport decodes the answer).",
   "headerNames": [
     "version",
     "x-codex-beta-features",
@@ -17,18 +17,21 @@
     "chatgpt-account-id",
     "originator",
     "user-agent",
+    "accept-encoding",
     "host",
     "content-length"
   ],
   "headerValues": {
-    "version": "0.170.0",
+    "version": "0.172.0",
     "x-codex-beta-features": "remote_compaction_v2",
     "x-openai-internal-codex-responses-lite": "true",
     "accept": "text/event-stream",
     "content-encoding": "zstd",
     "content-type": "application/json",
-    "originator": "codex-tui"
+    "originator": "codex-tui",
+    "accept-encoding": "zstd,gzip"
   },
+  "notSent": {},
   "turnMetadata": {
     "installation_id": "<installation>",
     "session_id": "<thread>",

@@ -9,7 +9,7 @@ const START: f64 = 1_792_140_063_816.0;
 const META: &str = "internal_chat_message_metadata_passthrough";
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("fixtures/codex-0.170.0.json")).unwrap()
+    serde_json::from_str(include_str!("fixtures/codex-0.172.0.json")).unwrap()
 }
 fn request() -> Value {
     serde_json::from_str(r#"{"model":"pool","system":[{"type":"text","text":"be brief"}],"tools":[{"kind":"portable","name":"wait","description":"Waits.","inputSchema":{"type":"object","properties":{"cell_id":{"type":"string"}},"required":["cell_id"],"additionalProperties":false}}],"messages":[{"role":"user","content":[{"type":"text","text":"wait a moment then say hi"}]},{"role":"assistant","content":[{"type":"providerNative","provider":"openai","blockType":"reasoning","data":{"id":"rs_1","summary":[],"encrypted_content":"opaque"}},{"type":"text","text":"Waiting briefly."},{"type":"toolUse","id":"call_1","name":"sleep","input":{"duration_ms":1}}]},{"role":"user","content":[{"type":"toolResult","toolUseId":"call_1","content":"Sleep completed."}]}],"stream":true,"vendor":{"openai":{"prompt_cache_key":"0199a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"}}}"#).unwrap()
@@ -99,11 +99,17 @@ fn captured_headers_and_metadata() {
     let f = fixture();
     let m = metadata(&b);
     let body = body(&b);
+    // `notSent` is captured but deliberately omitted (empty today: the
+    // transport decodes the `accept-encoding: zstd,gzip` answer).
+    let not_sent = f["notSent"].as_object().unwrap();
+    for n in not_sent.keys() {
+        assert!(header(&b, n).is_none(), "{n}");
+    }
     let expected: Vec<_> = f["headerNames"]
         .as_array()
         .unwrap()
         .iter()
-        .filter(|n| *n != "content-length")
+        .filter(|n| *n != "content-length" && !not_sent.contains_key(n.as_str().unwrap()))
         .cloned()
         .collect();
     assert_eq!(
@@ -118,10 +124,10 @@ fn captured_headers_and_metadata() {
         ("authorization", "Bearer oa-tok"),
         ("chatgpt-account-id", "acct-9"),
         ("x-codex-routing-hint", "model=gpt-6-astra"),
-        ("version", "0.170.0"),
+        ("version", "0.172.0"),
         (
             "user-agent",
-            "codex-tui/0.170.0 (Windows 10.0.26200; x86_64) WindowsTerminal (codex-tui; 0.170.0)",
+            "codex-tui/0.172.0 (Windows 10.0.26200; x86_64) WindowsTerminal (codex-tui; 0.172.0)",
         ),
     ] {
         assert_eq!(header(&b, n), Some(v));

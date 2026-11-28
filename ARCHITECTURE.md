@@ -369,12 +369,24 @@ Assist envelope (`v1internal:streamGenerateContent`, a Gemini request carrying t
 Cloud Code project id). The project id is minted during OAuth and lives on
 `credential.providerData`; the codec refuses a request that would send it blank. Inference uses
 `daily-cloudcode-pa.googleapis.com` — the plain host answers `429 RESOURCE_EXHAUSTED` for an
-account with quota left, which reads as an account problem rather than a URL one. The bootstrap
-shape follows the App 2.34 capture (`tests/fixtures/antigravity-2.34.0.json`).
+account with quota left, which reads as an account problem rather than a URL one. Inference,
+bootstrap and quota share the App 2.36.0 capture's header list and Go JSON spacing
+(`tests/fixtures/antigravity-2.36.0.json`); Google token grants and userinfo wear Go's default
+client, as the App and CLI sent them.
 
-The OpenAI OAuth leg is the Codex surface and wears Codex 0.170.0's captured fingerprint
-(`tests/fixtures/codex-0.170.0.json`, `openai_fingerprint_literals.rs`); it moves only with a new
-capture (`scripts/codex-capture/README.md`). `custom` is the operator-supplied OpenAI-compatible
+The OpenAI OAuth leg is the Codex surface and wears Codex 0.172.0's captured fingerprint
+(`tests/fixtures/codex-0.172.0.json`, `openai_fingerprint_literals.rs`); it moves only with a new
+capture (`scripts/codex-capture/README.md`). The Anthropic leg wears Claude Code 2.1.332's
+interactive-TUI fingerprint (`tests/fixtures/claude-code-2.1.332.json`,
+`anthropic_fingerprint_literals.rs`): request line, headers, the billing line with its prompt
+fields, and a per-conversation session family constructed in `anthropic/identity.rs` and keyed by
+the credential's stored `providerData.idSalt` (so it survives a token refresh). The codec
+serializes the body last and `omni_crypto::cch::sign_anthropic_body` writes the `cch` token over it
+as the client's runtime would (pinned against the 2.1.332 binary by
+`omni-crypto/tests/data/cch.json`); the one later rewrite, the guardrail judge's surrogate restore,
+re-signs through `omni_providers::adapter::rewrite_sealed_body`. It moves only with a new capture
+(`scripts/claude-capture/README.md`). `custom` is the
+operator-supplied OpenAI-compatible
 provider: the credential names the origin and protocol (chat or responses), which travels in
 decode state because the response cannot reveal it.
 
@@ -398,6 +410,21 @@ the given order and casing — providers recognise first-party clients by them �
 host, path, status, duration. `CONNECT_ATTEMPT_TIMEOUT` is 3 s per address, above Linux's one
 second initial SYN retransmit: a shorter budget turns a dropped SYN on a lossy path into a
 connect failure that reads as a provider outage. Pin: `crates/omni-providers/tests/http_client.rs`.
+
+The same client decodes response bodies, so a profile can send the `Accept-Encoding` its real
+client sends. `http/decode.rs` undoes `Content-Encoding` — `gzip`, `deflate` (zlib, or raw
+deflate when the header is not zlib), `br`, `zstd`, stacked lists last-applied first — between the
+framing and the body reader, and strips `content-encoding`/`content-length` from the headers codecs
+see. It is incremental: each wire chunk is decoded as it arrives, so an SSE stream the upstream
+flushes per event reaches the parser per event. One pull yields at most 32 KiB, and a layer holds
+at most 64 KiB it cannot consume plus one piece from below, so a bomb — stacked ones included — is
+never held whole. Buffered reads (`ResponseBody::text`) cap both decoded and wire bytes at 1 MiB.
+An unknown coding anywhere in the list turns decoding off, as in undici: body and headers pass
+through as received, so an error status keeps its classification and a mislabelled body still
+reads. A truncated or corrupt body, or trailing data, fails the read (`HttpError::ContentDecoding`,
+filed `INTERNAL`); bytes after a finished `deflate`/`br` stream fail at once, not at the end of
+the body. The connection is pooled only after a clean end.
+Pin: `crates/omni-providers/tests/http_decompress.rs`.
 
 The catalog supplies defaults — pricing and context limits — when a target is created. The
 router prices from the saved target, so editing the catalog affects new targets only. Catalog

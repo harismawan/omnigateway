@@ -60,7 +60,19 @@ fn encode_tool_choice(c: &ToolChoice) -> Value {
 /// of a conversation. The instructions plus the opening turn are what a
 /// conversation keeps, so that is what is hashed. An empty input omits
 /// `firstInput` entirely, exactly as `JSON.stringify` drops `undefined`.
+///
+/// Shaped as a UUIDv7 because 1.0.92 sends its session id here — the same
+/// value as `x-grok-conv-id`, which the codec reads back from this field. The
+/// instant is drawn from the digest into a past window, so a conversation
+/// keeps one key without a clock.
 fn prompt_cache_key(instructions: &str, first_input: Option<&Value>) -> String {
+    omni_crypto::codex::thread_id_from(&format!(
+        "omni-grok-cache:{}",
+        prefix_digest(instructions, first_input)
+    ))
+}
+
+fn prefix_digest(instructions: &str, first_input: Option<&Value>) -> String {
     let mut stable = Map::new();
     omni_ir::deep::insert(&mut stable, "instructions".into(), json!(instructions));
     if let Some(first) = first_input {
@@ -99,11 +111,13 @@ pub fn to_grok_wire(req: &ChatRequest, model: &str) -> Encoded {
     for message in &req.messages {
         let mut parts: Vec<Value> = Vec::new();
 
-        // The backend refuses a `system` turn inside `input` — it supplies
-        // its own — so a mid-conversation operator turn goes as `developer`,
-        // which keeps both its position and its operator standing, inside the
-        // cacheable prefix. Recorded still: the role is not the one the client
-        // wrote.
+        // A mid-conversation operator turn goes as `developer`, which keeps
+        // both its position and its operator standing, inside the cacheable
+        // prefix. Recorded still: the role is not the one the client wrote.
+        // The original reason — that the backend refuses a `system` turn in
+        // `input` — is contradicted by xAI's own 1.0.92 client, which sends
+        // its system prompt as `input[0]` with `role: "system"`; switching is
+        // a translation change, left open in the design's follow-ups.
         let as_developer = message.role == Role::System;
         if as_developer {
             notes.note("grok:system-turn-as-developer");
@@ -139,11 +153,12 @@ pub fn to_grok_wire(req: &ChatRequest, model: &str) -> Encoded {
                 }
                 ContentBlock::ToolUse(u) => {
                     flush(&mut parts, &mut input);
+                    // 1.0.92's key order: `arguments` before `call_id`.
                     input.push(json!({
                         "type": "function_call",
+                        "arguments": jsjson::to_string(&u.input),
                         "call_id": u.id,
                         "name": u.name,
-                        "arguments": jsjson::to_string(&u.input),
                     }));
                 }
                 ContentBlock::ToolResult(r) => {

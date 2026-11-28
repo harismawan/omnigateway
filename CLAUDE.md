@@ -132,7 +132,8 @@ check in `.github/workflows/ci.yml` (`rust` and `verify` jobs).
    `routing` topic (`omni-gateway/src/routing.rs`); a 500 ms version poll repairs misses.
 7. All outbound provider HTTP goes through `omni_providers::http::HttpClient`; OTLP export too. The
    client writes headers in the given order and casing. Pin:
-   `crates/omni-providers/tests/http_client.rs`.
+   `crates/omni-providers/tests/http_client.rs`. Responses are decoded per `Content-Encoding`,
+   incrementally, before any codec reads them (`http/decode.rs`). Pin: `tests/http_decompress.rs`.
 8. Catalog pricing gives defaults. Router prices from saved targets; catalog edits hit new targets
    only. Catalog JSON pinned by `crates/omni-router/tests/*_catalog.rs`.
 9. CLI administers local SQLite installs through `omni-control`, never `/api/*`. Postgres fleets are
@@ -234,6 +235,12 @@ id rule: `rustMirrors.test.ts` checks every catalog key.
 - Return raw gateway API keys once; store only hashes (`omni-crypto/src/apikey.rs`).
 - Encrypt provider credentials with required `OMNI_ENCRYPTION_KEY` (`omni-crypto/src/field.rs`);
   never add default secrets or commit `.env` files/databases.
+- `providerData` keys held **only** to key upstream ids, never sent themselves
+  (`SECRET_PROVIDER_DATA_KEYS` = `idSalt`, `omni-control/src/credentials.rs`; Grok `agentId` and
+  Kimi `deviceId` go upstream verbatim, so stay visible) never leave the server: every rendered
+  credential row (API, admin and viewer alike; CLI `--json`) passes `redact_provider_data`;
+  internal reads never do.
+  Pins: `server.rs` `credential_listings_omit_the_id_salt_for_admin_and_viewer`, that file's tests.
 - Client errors omit provider tokens, credential IDs, internal stacks.
 - Preserve admin sessions on every `/api/*` route except setup/status/login flows and the two
   password routes, which end sessions **by design**.
@@ -356,7 +363,7 @@ Translation invariants:
   Responses cache key (`openai/wire.rs`) is client `prompt_cache_key` → `session_id` → hashed
   `conversation_id` → hash of instructions + first input item (not tools); a supplied UUID passes
   through, else a keyed UUIDv7 thread id. Unpinned beyond the fingerprint literals. The OpenAI OAuth
-  leg wears Codex 0.170.0's fingerprint (`openai/profile.rs`, `wire.rs`, `identity.rs`), moved only
+  leg wears Codex 0.172.0's fingerprint (`openai/profile.rs`, `wire.rs`, `identity.rs`), moved only
   with a capture (`scripts/codex-capture/README.md`); sends one id as `session-id`, `thread-id`,
   `x-client-request-id` — only `session-id` routes the Codex cache (measured), keep all three in
   `profile.rs`'s order; the body is built with `store: false`. Native reasoning reads the
@@ -364,6 +371,22 @@ Translation invariants:
   `providerData.idSalt` (`openai/oauth.rs`). Pin:
   `crates/omni-providers/tests/openai_fingerprint_literals.rs`. Design: [Codex
   fingerprint](docs/superpowers/specs/2026-10-16-codex-0163-fingerprint-design.md).
+- The Anthropic leg is Claude Code 2.1.332's interactive TUI: `cc_entrypoint=cli` with the TUI
+  identity as `system[1]`, never an Agent SDK line (`anthropic/body.rs`); session-family ids are
+  keyed by the credential's `providerData.idSalt` (minted/kept by `anthropic/oauth.rs`
+  `token_result`), else its secret's hash, never a client's own (`anthropic/identity.rs`). `cch` is
+  the runtime's xxHash64 over the body as sent, minus `model` values and `fallbacks`/
+  `fallback_credit_token`/`max_tokens` (`omni-crypto/src/cch.rs`): `sign_anthropic_body` runs on
+  the final bytes; a later rewrite goes through `adapter::rewrite_sealed_body` (guardrail judge,
+  `screening.rs` `restore_escapes`). Pins: `omni-crypto/tests/vectors.rs`
+  `cch_matches_the_claude_code_runtime`,
+  `crates/omni-providers/tests/anthropic_fingerprint_literals.rs`, `anthropic_codec.rs`
+  `a_stored_id_salt_keys_the_ids_across_access_tokens`.
+- Captured client fingerprints (Codex, Claude Code, Antigravity, Grok, Kimi, Kilo, Qoder) move
+  version and shape together, only with a new capture (harnesses: `scripts/*-capture/`). Pins:
+  `crates/omni-providers/tests/fixtures/<client>-<version>.json` (Kilo: `kilo_codec.rs`). Claude's
+  version is single-copy `DEFAULT_CLI_VERSION` (`omni-crypto/src/cch.rs`). Muse is constructed
+  and knowingly stale (`muse/profile.rs` module doc); never bump its number alone (**unpinned**).
 - OpenAI chat ingress reads images from `messages[].images` (Ollama; non-image there refused) and
   `attachments`/`experimental_attachments` (non-image dropped); the payload's own magic bytes beat
   a declared type; remote URLs never fetched (`omni-dialects/src/ingress/openai.rs`).
@@ -440,7 +463,10 @@ Detailed compatibility rules + measured client behaviour belong in `docs/superpo
   Seed reads count `state = 'done'` rows only (`omni-store/src/usage.rs`, `pg/usage.rs`). A failed
   seed serves the request and retries, degrading long windows only (pin:
   `a_failing_seed_read_serves_the_request_and_is_asked_again`). Seeding does not block (deliberate,
-  documented in `ratelimit.rs`).
+  documented in `ratelimit.rs`). Kilo usage upstream never reported is estimated from
+  `omni_ir::tokens` (rounded up) and noted `kilo:usage-estimated`, never zero; decoder notes reach
+  the row through `StreamDecoder::degradations`, filed by dispatch at `End`. Pin: `dispatch.rs`
+  `kilo_usage_the_stream_never_reports_is_estimated_and_noted`.
 - Cluster gauge slots are named per admission (random uuid, never `requestId`) and renewed under a
   one-day cap (`GAUGE_TTL_MS`, `MAX_RENEWED_MS`, `omni-cluster-limit/src/lib.rs`). Probe slots
   expire at 180 s and are not renewed (`Probes::claim`, `omni-gateway/src/load.rs`). Pins:

@@ -147,6 +147,7 @@ fn credential_parsing_rejects_raw_bearer_tokens_hostile_origins_and_malformed_me
             key: "wrapped-key".into(),
             issued_at: 1_700_000_000_000.0,
             origin: "https://api2.qoder.sh".into(),
+            region: None,
             models: vec![QoderModel {
                 key: "synthetic".into(),
                 display_name: "Synthetic".into(),
@@ -163,6 +164,9 @@ fn credential_parsing_rejects_raw_bearer_tokens_hostile_origins_and_malformed_me
         json!({"deviceToken": ""}),
         json!({"models": [{}]}),
         json!({"issuedAt": null}),
+        json!({"region": 2}),
+        json!({"region": ""}),
+        json!({"region": "2 3"}),
     ] {
         let mut v = bundle_json();
         let patch = bad.as_object().expect("patch");
@@ -175,4 +179,9 @@ fn credential_parsing_rejects_raw_bearer_tokens_hostile_origins_and_malformed_me
         assert_eq!(parse(&bad), Err(InvalidCredential), "accepted {bad:?}");
     }
     assert_eq!(InvalidCredential.to_string(), "Invalid Qoder credential");
+    // 1.1.101 bundles name the elected node's region; the token is kept.
+    let mut v = bundle_json();
+    v["region"] = json!("2");
+    let regional = parse(&serde_json::to_string(&v).expect("regional")).expect("bundle");
+    assert_eq!(regional.region.as_deref(), Some("2"));
 }

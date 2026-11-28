@@ -239,6 +239,13 @@ pub trait StreamDecoder: Send {
 
     /// The body ended without the decoder stopping.
     fn finish(&mut self, out: &mut VecDeque<StreamEvent>);
+
+    /// What only reading the stream could reveal the request lost, in
+    /// `request_logs` vocabulary (an estimated usage, say). Asked once the
+    /// stream has ended; the build-time notes are `CodecRequest::degradations`.
+    fn degradations(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// `ProviderCodec`.

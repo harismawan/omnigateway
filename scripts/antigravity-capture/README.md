@@ -1,9 +1,10 @@
 # Antigravity capture harness
 
-The inference profile is based on a Linux x86_64 **Antigravity App** 2.34.0
-Hub agent turn, recorded 2026-11-21. See the [sanitized fixture][fixture] and
-the [provider design][design]. Record the App and CLI separately: the CLI is
-not evidence for the App's identity.
+The inference profile is based on a Linux x86_64 **Antigravity App** 2.36.0
+Hub agent turn, recorded 2026-11-28, with the quota RPC and token exchange from
+the CLI 1.5.19. See the [sanitized fixture][fixture] and the [provider
+design][design]. Record the App and CLI separately: the CLI is not evidence for
+the App's identity.
 
 1. Use a fresh private scratch directory (`W`, absolute). Fetch the App from
    the official [download page](https://antigravity.google/download/). For the
@@ -50,11 +51,19 @@ not evidence for the App's identity.
 
    Wait for `cap/ready`, then run the real client (set its absolute path):
 
-   - **App:** launch `xvfb-run -a "$APP" --no-sandbox --disable-gpu`. Use the
-     virtual display or add `--remote-debugging-port=9222` and drive it from
-     inside the namespace. Continue past the welcome card, leave **Gemini Pro**
-     selected, and send `Say hi`. The App also sends a `checkpoint` request;
-     take the subsequent `agent` turn as the inference fingerprint.
+   - **App:** launch `xvfb-run -a "$APP" --no-sandbox --disable-gpu`. Where
+     there is no Xvfb (RHEL 10), run `weston --backend=headless
+     --socket=wl-cap &` with `XDG_RUNTIME_DIR` set to a private directory, then
+     `WAYLAND_DISPLAY=wl-cap "$APP" --no-sandbox --disable-gpu
+     --ozone-platform=wayland`; `--ozone-platform=headless` crashed App 2.36.0.
+     Use the virtual display or add `--remote-debugging-port=9222` and drive it
+     from inside the namespace (CDP `Input.insertText` into the focused
+     `Message input`, then an `Enter` key event). Continue past the welcome
+     card, leave **Gemini Pro** selected, and send `Say hi`; a second message
+     shows how the `requestId` segments move. The App also sends a
+     `checkpoint` request; take the subsequent `agent` turn as the inference
+     fingerprint. To record the refresh grant, seed the login with an expiry
+     in the past.
    - **CLI:** run `"$CLI" --print-timeout 20s -p 'Say hi'`. To record token exchange,
      use an empty scratch home instead of seeding it, run in a PTY, and paste
      `synthetic-auth-code` at the authorization prompt. Do not visit the Google URL.
@@ -73,6 +82,6 @@ not evidence for the App's identity.
 The recorder never forwards requests. The capture does not establish HTTP/2
 behavior or live backend acceptance.
 
-[fixture]: ../../crates/omni-providers/tests/fixtures/antigravity-2.34.0.json
+[fixture]: ../../crates/omni-providers/tests/fixtures/antigravity-2.36.0.json
 [design]: ../../docs/superpowers/specs/2026-09-05-antigravity-provider-design.md#current-inference-fingerprint
 [codex]: ../codex-capture/README.md

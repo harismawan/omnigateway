@@ -1,5 +1,7 @@
-//! The wire grok puts on the socket, pinned against literals carried over
-//! from the TS adapter's captured bytes (`grokCodec.test.ts`, `grok.test.ts`).
+//! The wire grok puts on the socket. Header names, values and order are
+//! pinned against a 2026-11-28 capture of `@xai-official/grok` 1.0.92
+//! (`profile.rs`); the remaining literals were carried over from the TS
+//! adapter (`grokCodec.test.ts`, `grok.test.ts`).
 //!
 //! Two things here exist nowhere else. Grok is the only provider whose
 //! request reads `CodecInput.request_id`, so these are the only assertions
@@ -28,12 +30,30 @@ use serde_json::{Map, Value, json};
 const PROXY: &str = "https://cli-chat-proxy.grok.com/v1/responses";
 const API: &str = "https://api.x.ai/v1/responses";
 
-const BODY: &str = concat!(
-    r#"{"model":"grok-4","stream":true,"input":[{"type":"message","role":"user","#,
-    r#""content":[{"type":"input_text","text":"hi"}]}],"store":false,"#,
-    r#""prompt_cache_key":"af75e45150ba5505736d80ccdd119119","#,
-    r#""include":["reasoning.encrypted_content"]}"#
-);
+/// The cache key `base()` derives: a UUIDv7, the shape 1.0.92 sends.
+/// Computed independently (Python `hashlib`) from the old 32-hex prefix
+/// digest `af75e45150ba5505736d80ccdd119119` through `thread_id_from`'s
+/// published steps, so the pin is not the function checking itself.
+const CACHE_KEY: &str = "019afa71-e022-7941-b057-aa0b7ff01f82";
+
+/// What the codec sends for `base()`: [`CACHE_KEY`] keyed per credential
+/// (HMAC under `agentId`, else the API key), so two tenants with the same
+/// opening never share a session id. See
+/// `the_session_id_is_keyed_per_credential`.
+const OAUTH_KEY: &str = "019a01e6-2af8-78f7-b125-059af87d44bb";
+const API_KEY_KEY: &str = "019e0878-79fb-78b1-bafd-bd4d12a3a534";
+
+fn body(key: &str) -> String {
+    format!(
+        concat!(
+            r#"{{"include":["reasoning.encrypted_content"],"#,
+            r#""input":[{{"type":"message","role":"user","#,
+            r#""content":[{{"type":"input_text","text":"hi"}}]}}],"model":"grok-4","#,
+            r#""prompt_cache_key":"{}","store":false,"stream":true}}"#
+        ),
+        key
+    )
+}
 
 fn request(shape: Value) -> ChatRequest {
     serde_json::from_value(shape).expect("request")
@@ -112,7 +132,7 @@ fn header_of<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str>
 fn pinned(headers: &[(String, String)]) -> Vec<(String, String)> {
     headers
         .iter()
-        .filter(|(name, _)| name != "x-grok-client-version" && name != "User-Agent")
+        .filter(|(name, _)| name != "x-grok-client-version" && name != "user-agent")
         .cloned()
         .collect()
 }
@@ -157,143 +177,224 @@ impl HttpClient for Fake {
 }
 
 #[test]
-fn an_oauth_credential_goes_to_the_proxy_with_the_two_proxy_only_headers() {
+fn an_oauth_credential_goes_to_the_proxy_in_the_captured_session_order() {
     // `deviceId` is kimi's field, not grok's: it must not produce an agent
     // header here.
     let built = build(
         &base(),
         "grok-4",
-        &oauth(json!({"deviceId": "gdev-1"})),
+        &oauth(json!({"deviceId": "gdev-1", "agentId": "agent-1"})),
         Some("req_7"),
     );
     let sent = &built.request;
     assert_eq!(sent.method, "POST");
     assert_eq!(sent.url, PROXY);
-    assert_eq!(sent.body, BODY);
+    assert_eq!(sent.body, body(OAUTH_KEY));
+    // 1.0.92's session leg: the bearer lands after the group id and the user
+    // agent moves up. `traceparent` is captured but not sent;
+    // `host`/`content-length` are given so they land in captured order.
     assert_eq!(
         names(&sent.headers),
         [
-            "Content-Type",
-            "Authorization",
-            "X-XAI-Token-Auth",
-            "x-authenticateresponse",
-            "x-grok-client-identifier",
-            "x-grok-client-version",
+            "content-type",
+            "user-agent",
             "x-grok-client-mode",
-            "x-grok-req-id",
+            "x-xai-token-auth",
+            "x-authenticateresponse",
+            "x-grok-client-version",
+            "x-grok-client-identifier",
+            "x-grok-conv-group-id",
+            "authorization",
             "x-grok-conv-id",
-            "x-grok-session-id",
+            "x-grok-req-id",
             "x-grok-model-override",
-            "User-Agent",
-            "Accept",
+            "x-grok-session-id",
+            "x-grok-agent-id",
+            "x-grok-turn-idx",
+            "accept",
+            "x-grok-doom-loop-check",
+            "x-grok-exact-repetition-check",
+            "accept-encoding",
+            "host",
+            "content-length",
         ]
     );
     assert_eq!(
         pinned(&sent.headers),
         [
-            ("Content-Type".into(), "application/json".into()),
-            ("Authorization".into(), "Bearer gr-tok".into()),
-            // Proxy-only. The API host has no idea what they mean.
-            ("X-XAI-Token-Auth".into(), "xai-grok-cli".into()),
+            ("content-type".into(), "application/json".into()),
+            ("x-grok-client-mode".into(), "headless".into()),
+            ("x-xai-token-auth".into(), "xai-grok-cli".into()),
             (
                 "x-authenticateresponse".into(),
                 "authenticate-response".into()
             ),
             ("x-grok-client-identifier".into(), "grok-shell".into()),
-            ("x-grok-client-mode".into(), "headless".into()),
-            ("x-grok-req-id".into(), "req_7".into()),
             (
-                "x-grok-conv-id".into(),
-                "a9db53bc-87e0-5336-a808-245f0e8d847b".into()
+                "x-grok-conv-group-id".into(),
+                "19e2aae7-4953-5e5d-915f-a5874c15e73a".into()
             ),
-            (
-                "x-grok-session-id".into(),
-                "a9db53bc-87e0-5336-a808-245f0e8d847b".into()
-            ),
+            ("authorization".into(), "Bearer gr-tok".into()),
+            ("x-grok-conv-id".into(), OAUTH_KEY.into()),
+            // The gateway's request id, without its `req_` prefix.
+            ("x-grok-req-id".into(), "7".into()),
             ("x-grok-model-override".into(), "grok-4".into()),
-            ("Accept".into(), "text/event-stream".into()),
+            ("x-grok-session-id".into(), OAUTH_KEY.into()),
+            ("x-grok-agent-id".into(), "agent-1".into()),
+            ("x-grok-turn-idx".into(), "1".into()),
+            ("accept".into(), "text/event-stream".into()),
+            ("x-grok-doom-loop-check".into(), "1024".into()),
+            ("x-grok-exact-repetition-check".into(), "64".into()),
+            ("accept-encoding".into(), "gzip, br, zstd, deflate".into()),
+            ("host".into(), "cli-chat-proxy.grok.com".into()),
+            ("content-length".into(), body(OAUTH_KEY).len().to_string()),
         ]
     );
     assert!(built.degradations.is_empty());
 }
 
 #[test]
-fn an_api_key_goes_to_the_api_host_and_carries_neither_proxy_header() {
+fn an_api_key_goes_to_the_api_host_in_the_captured_api_key_order() {
     let built = build(&base(), "grok-4", &api_key(), None);
     let sent = &built.request;
     assert_eq!(sent.url, API);
-    assert_eq!(sent.body, BODY);
+    assert_eq!(sent.body, body(API_KEY_KEY));
     assert_eq!(
         header_of(&sent.headers, "Authorization"),
         Some("Bearer xai-key")
     );
-    assert_eq!(header_of(&sent.headers, "X-XAI-Token-Auth"), None);
-    assert_eq!(header_of(&sent.headers, "x-authenticateresponse"), None);
+    // 1.0.92 sends both to the API host with an API key too.
+    assert_eq!(
+        header_of(&sent.headers, "x-xai-token-auth"),
+        Some("xai-grok-cli")
+    );
+    assert_eq!(
+        header_of(&sent.headers, "x-authenticateresponse"),
+        Some("authenticate-response")
+    );
+    assert_eq!(header_of(&sent.headers, "host"), Some("api.x.ai"));
+    // Without a request id there is no `x-grok-req-id`, and an API-key
+    // credential carries no agent id.
+    assert_eq!(
+        names(&sent.headers),
+        [
+            "content-type",
+            "authorization",
+            "x-grok-client-mode",
+            "x-xai-token-auth",
+            "x-authenticateresponse",
+            "x-grok-client-version",
+            "x-grok-client-identifier",
+            "x-grok-conv-group-id",
+            "user-agent",
+            "x-grok-conv-id",
+            "x-grok-model-override",
+            "x-grok-session-id",
+            "x-grok-turn-idx",
+            "accept",
+            "x-grok-doom-loop-check",
+            "x-grok-exact-repetition-check",
+            "accept-encoding",
+            "host",
+            "content-length",
+        ]
+    );
 }
 
 #[test]
-fn the_gateway_request_id_is_reused_and_the_conversation_derived_from_it() {
+fn the_conversation_id_is_the_cache_key_and_the_request_id_is_the_gateways() {
     let creds = oauth(json!({}));
-    let built = build(&base(), "grok-4.6", &creds, Some("req-abc"));
+    let built = build(&base(), "grok-4.6", &creds, Some("req_abc"));
     let headers = &built.request.headers;
     // One value joins stdout, `request_logs` and the upstream rather than three.
-    assert_eq!(header_of(headers, "x-grok-req-id"), Some("req-abc"));
+    assert_eq!(header_of(headers, "x-grok-req-id"), Some("abc"));
     let conv = header_of(headers, "x-grok-conv-id").expect("conv id");
-    // Conversation and session are equal, which is what xAI's client sends
-    // for a main turn.
+    // 1.0.92 sends one session id as conversation, session and cache key.
     assert_eq!(header_of(headers, "x-grok-session-id"), Some(conv));
-    // The v5 shape: version nibble 5 and the RFC 4122 variant bits.
-    let hex = |c: char| c.is_ascii_hexdigit();
-    assert_eq!(conv.len(), 36);
-    assert!(
-        conv.chars()
-            .all(|c| c == '-' || (hex(c) && !c.is_ascii_uppercase()))
-    );
-    assert_eq!(conv.as_bytes()[14], b'5');
-    assert!(matches!(conv.as_bytes()[19], b'8' | b'9' | b'a' | b'b'));
+    let body: Value = serde_json::from_str(&built.request.body).expect("body");
+    assert_eq!(body["prompt_cache_key"], json!(conv));
+    // The v7 shape: version nibble 7 and the RFC 4122 variant bits.
+    let v7 = |id: &str| {
+        id.len() == 36
+            && id.as_bytes()[14] == b'7'
+            && matches!(id.as_bytes()[19], b'8' | b'9' | b'a' | b'b')
+            && id
+                .chars()
+                .all(|c| c == '-' || (c.is_ascii_hexdigit() && !c.is_ascii_uppercase()))
+    };
+    assert!(v7(conv), "{conv}");
+    // The group id is v5-shaped, as the client's is.
+    let group = header_of(headers, "x-grok-conv-group-id").expect("group id");
+    assert_eq!(group.as_bytes()[14], b'5');
+    assert_ne!(group, conv);
     assert_eq!(
         header_of(headers, "x-grok-model-override"),
         Some("grok-4.6")
     );
 
-    // Derived, never minted: the host may build once per attempt, so the same
-    // request id has to produce the same ids, and a different one must not.
-    let again = build(&base(), "grok-4.6", &creds, Some("req-abc"));
+    // Derived, never minted: the host may build once per attempt. And a
+    // conversation keeps its id across requests, as the client's session does.
+    let again = build(&base(), "grok-4.6", &creds, Some("req_xyz"));
     assert_eq!(
         header_of(&again.request.headers, "x-grok-conv-id"),
         Some(conv)
     );
-    let other = build(&base(), "grok-4.6", &creds, Some("req-xyz"));
+    assert_eq!(
+        header_of(&again.request.headers, "x-grok-conv-group-id"),
+        Some(group)
+    );
+    let other = build(
+        &request(base_with(
+            json!({"system": [{"type": "text", "text": "s"}]}),
+        )),
+        "grok-4.6",
+        &creds,
+        Some("req_abc"),
+    );
     assert_ne!(
         header_of(&other.request.headers, "x-grok-conv-id"),
         Some(conv)
     );
+}
 
-    // The exact vector grokCodec.test.ts pins, so the derivation is checked
-    // against an independently computed hash rather than only its shape.
-    let pinned = build(&base(), "grok-4.6", &creds, Some("req_7"));
+#[test]
+fn without_a_request_id_only_the_request_id_is_omitted() {
+    // Every path outside dispatch has no request id. Minting one here would
+    // make the codec non-deterministic, which is the property retries depend on.
+    let built = build(&base(), "grok-4", &oauth(json!({})), None);
+    assert_eq!(header_of(&built.request.headers, "x-grok-req-id"), None);
+    // The conversation comes from the body, not the request id.
+    for name in [
+        "x-grok-conv-id",
+        "x-grok-session-id",
+        "x-grok-conv-group-id",
+    ] {
+        assert!(header_of(&built.request.headers, name).is_some(), "{name}");
+    }
     assert_eq!(
-        header_of(&pinned.request.headers, "x-grok-conv-id"),
-        Some("a9db53bc-87e0-5336-a808-245f0e8d847b")
-    );
-    assert_eq!(
-        header_of(&pinned.request.headers, "x-grok-session-id"),
-        Some("a9db53bc-87e0-5336-a808-245f0e8d847b")
+        header_of(&built.request.headers, "x-grok-model-override"),
+        Some("grok-4")
     );
 }
 
 #[test]
-fn without_a_request_id_the_three_identifiers_are_omitted_never_invented() {
-    // Every path outside dispatch has no request id. Minting one here would
-    // make the codec non-deterministic, which is the property retries depend on.
-    let built = build(&base(), "grok-4", &oauth(json!({})), None);
-    for name in ["x-grok-req-id", "x-grok-conv-id", "x-grok-session-id"] {
-        assert_eq!(header_of(&built.request.headers, name), None, "{name}");
-    }
-    // The model override is not part of that set and is always sent.
+fn the_turn_index_counts_user_prompts_not_tool_results() {
+    let req = request(base_with(json!({
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "one"}]},
+            {"role": "assistant", "content": [{"type": "text", "text": "ok"}]},
+            {"role": "user", "content": [{"type": "text", "text": "two"}]},
+            {"role": "assistant", "content": [
+                {"type": "toolUse", "id": "call_1", "name": "search", "input": {}}
+            ]},
+            {"role": "user", "content": [{"type": "toolResult", "toolUseId": "call_1", "content": "x"}]}
+        ]
+    })));
+    let built = build(&req, "grok-4.6", &api_key(), None);
+    // 1.0.92 keeps the prompt's index across the tool loop answering it.
     assert_eq!(
-        header_of(&built.request.headers, "x-grok-model-override"),
-        Some("grok-4")
+        header_of(&built.request.headers, "x-grok-turn-idx"),
+        Some("2")
     );
 }
 
@@ -306,10 +407,36 @@ fn a_non_streaming_client_request_still_asks_the_upstream_to_stream() {
     // it survives every other assertion here.
     let req = request(base_with(json!({"stream": false})));
     let built = build(&req, "grok-4", &api_key(), None);
-    assert_eq!(built.request.body, BODY);
+    assert_eq!(built.request.body, body(API_KEY_KEY));
     assert_eq!(
         header_of(&built.request.headers, "Accept"),
         Some("text/event-stream")
+    );
+}
+
+#[test]
+fn the_session_id_is_keyed_per_credential() {
+    // Same opening, three credentials: the prefix digest alone would hand
+    // xAI one session id across tenants, since it is also `x-grok-conv-id`.
+    let key = |creds: &Credentials| {
+        let built = build(&base(), "grok-4", creds, None);
+        header_of(&built.request.headers, "x-grok-session-id")
+            .expect("session id")
+            .to_owned()
+    };
+    let a = key(&oauth(json!({"agentId": "agent-1"})));
+    let b = key(&oauth(json!({"agentId": "agent-2"})));
+    assert_eq!(a, OAUTH_KEY);
+    assert_ne!(a, b);
+    assert_eq!(key(&api_key()), API_KEY_KEY);
+    // A refreshed access token keeps the session: the key is the agent id.
+    let mut rotated = oauth(json!({"agentId": "agent-1"}));
+    rotated.access_token = Some("gr-tok-rotated".into());
+    assert_eq!(key(&rotated), a);
+    // The relation, so the pins are not just whatever the code printed.
+    assert_eq!(
+        a,
+        omni_crypto::codex::thread_id_from(&omni_crypto::codex::keyed(Some("agent-1"), CACHE_KEY))
     );
 }
 
@@ -363,8 +490,8 @@ fn sets_the_three_fields_xais_own_client_sets_on_every_request() {
     );
     let key = encoded.body["prompt_cache_key"].as_str().expect("key");
     assert!(!key.is_empty());
-    // Pinned: the key is a hash of the stable prefix, not a random token.
-    assert_eq!(key, "af75e45150ba5505736d80ccdd119119");
+    // Pinned: the key is derived from the stable prefix, not a random token.
+    assert_eq!(key, CACHE_KEY);
 }
 
 #[test]
@@ -558,9 +685,15 @@ fn round_trips_a_tool_call_and_its_result_as_top_level_input_items() {
         encoded.body["input"],
         json!([
             {"type": "message", "role": "assistant", "content": [{"type": "output_text", "text": "looking"}]},
-            {"type": "function_call", "call_id": "call_1", "name": "search", "arguments": "{\"q\":\"x\"}"},
+            {"type": "function_call", "arguments": "{\"q\":\"x\"}", "call_id": "call_1", "name": "search"},
             {"type": "function_call_output", "call_id": "call_1", "output": "found"}
         ])
+    );
+    // Map equality ignores key order; 1.0.92 writes `arguments` second.
+    let call = omni_ir::jsjson::to_string(&encoded.body["input"][1]);
+    assert_eq!(
+        call,
+        r#"{"type":"function_call","arguments":"{\"q\":\"x\"}","call_id":"call_1","name":"search"}"#
     );
     assert!(encoded.degradations.is_empty());
 }
@@ -732,6 +865,8 @@ fn sends_the_device_identity_frozen_onto_the_credential() {
 fn mints_a_synthetic_but_stable_agent_id() {
     let a = mint();
     assert_eq!(a.agent_id.len(), 36);
+    // v5-shaped, as 1.0.92's machine-hash id is.
+    assert_eq!(a.agent_id.as_bytes()[14], b'5');
     assert!(
         a.agent_id
             .chars()
@@ -754,45 +889,44 @@ fn serializes_the_body_in_the_profiles_field_order() {
     ));
     let built = build(&req, "grok-4.6", &oauth(json!({})), None);
     let body: Map<String, Value> = serde_json::from_str(&built.request.body).expect("body");
-    // `reasoning` sits between `store` and `prompt_cache_key` when present;
-    // this request asks for none, and an absent field is skipped.
+    // 1.0.92 sorts its keys; `reasoning` would sit after `prompt_cache_key`,
+    // but this request asks for none, and an absent field is skipped.
     assert_eq!(
         body.keys().map(String::as_str).collect::<Vec<_>>(),
         [
-            "model",
-            "stream",
+            "include",
             "input",
             "instructions",
-            "store",
+            "model",
             "prompt_cache_key",
-            "include"
+            "store",
+            "stream"
         ]
     );
-}
-
-#[test]
-fn orders_the_grok_headers_ahead_of_the_appended_ones() {
-    let built = build(
-        &base(),
-        "grok-4.6",
-        &oauth(json!({"agentId": "agent-1"})),
-        Some("req-abc"),
+    // `temperature` follows `tools`, as on the client's title helper.
+    let req = request(base_with(json!({
+        "temperature": 1,
+        "maxTokens": 9,
+        "tools": [{"kind": "portable", "name": "t", "inputSchema": {"type": "object"}}],
+        "toolChoice": {"type": "auto"}
+    })));
+    let built = build(&req, "grok-4.6", &api_key(), None);
+    let body: Map<String, Value> = serde_json::from_str(&built.request.body).expect("body");
+    assert_eq!(
+        body.keys().map(String::as_str).collect::<Vec<_>>(),
+        [
+            "include",
+            "input",
+            "max_output_tokens",
+            "model",
+            "prompt_cache_key",
+            "store",
+            "stream",
+            "tool_choice",
+            "tools",
+            "temperature"
+        ]
     );
-    let names: Vec<String> = names(&built.request.headers)
-        .iter()
-        .map(|n| n.to_lowercase())
-        .collect();
-    let at = |name: &str| names.iter().position(|n| n == name).expect(name);
-    assert!(at("authorization") < at("x-xai-token-auth"));
-    assert!(at("x-grok-client-identifier") < at("user-agent"));
-    for name in [
-        "x-grok-agent-id",
-        "x-grok-req-id",
-        "x-grok-conv-id",
-        "x-grok-session-id",
-    ] {
-        assert!(at(name) < at("user-agent"), "{name}");
-    }
 }
 
 #[tokio::test]

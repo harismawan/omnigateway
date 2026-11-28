@@ -86,33 +86,40 @@ not retained as a fallback.
 ### Profile values
 
 Originally captured from OmniRoute, which derives them from mitmproxy traces of the real
-binaries; OpenAI now follows a local capture of Codex itself as noted below. `${...}` marks an environment-substitutable value.
+binaries; OpenAI, Anthropic and Kimi now follow local captures of the real clients as noted below. `${...}` marks an environment-substitutable value.
 
-**Anthropic** — `open-sse/services/claudeCodeCompatible.ts`,
-`src/shared/constants/claudeCodeClient.ts`:
+**Anthropic** — Claude Code 2.1.332 interactive TUI, local capture 2026-11-28:
+[Claude Code fingerprint](2026-11-28-claude-code-2.1.332-fingerprint-design.md).
 
 | Header | Value |
 | --- | --- |
-| `User-Agent` | `claude-cli/${2.1.280} (external, cli)` |
+| `User-Agent` | `claude-cli/${2.1.332} (external, cli)` |
 | `x-app` | `cli` |
 | `anthropic-dangerous-direct-browser-access` | `true` |
 | `X-Stainless-Lang` | `js` |
-| `X-Stainless-Package-Version` | `${0.112.1}` |
+| `X-Stainless-Package-Version` | `${0.128.0}` |
 | `X-Stainless-OS` | from `stainlessHost` |
 | `X-Stainless-Arch` | from `stainlessHost` |
 | `X-Stainless-Runtime` | `node` |
-| `X-Stainless-Runtime-Version` | `${v26.3.0}` |
+| `X-Stainless-Runtime-Version` | `${v26.12.1}` |
 | `X-Stainless-Retry-Count` | `0` |
-| `X-Stainless-Timeout` | request timeout in whole seconds |
+| `X-Stainless-Timeout` | `600` (the client's default `API_TIMEOUT_MS`) |
+| `Accept` | `application/json`, also while streaming |
+| `X-Claude-Code-Session-Id`, `x-claude-code-prompt-id`, `x-client-request-id` | constructed UUIDv4s, keyed by the credential |
+| `x-claude-1p-request-class`, `x-claude-code-request-class` | `main` |
+| `x-claude-code-sandy-plover` | the conversation's used tools, `[]` on a first turn |
+| `Connection`, `Host`, `Accept-Encoding` | `keep-alive`, `api.anthropic.com`, `gzip, deflate, br, zstd` |
 
-**OpenAI** — Codex `rust-v0.170.0` interactive TUI, HTTP Responses path, default
+Request line `POST /v1/messages?beta=true` on both legs.
+
+**OpenAI** — Codex `rust-v0.172.0` interactive TUI, HTTP Responses path, default
 root thread, in wire order. Captured from the real client, not read off source:
-[current Codex fingerprint](2026-10-16-codex-0163-fingerprint-design.md#current-fingerprint--2026-11-18), which also
+[current Codex fingerprint](2026-10-16-codex-0163-fingerprint-design.md#current-fingerprint--2026-11-28), which also
 covers the body (responses-lite shape, per-turn metadata) and the bump procedure.
 
 | Header | Value |
 | --- | --- |
-| `version` | `${0.170.0}` |
+| `version` | `${0.172.0}` |
 | `x-codex-beta-features` | `remote_compaction_v2` |
 | `x-codex-window-id` | OAuth only: `<thread>:0` |
 | `x-codex-turn-metadata` | OAuth only: per-turn JSON, repeated in body `client_metadata` |
@@ -127,7 +134,8 @@ covers the body (responses-lite shape, per-turn metadata) and the bump procedure
 | `authorization` | credential bearer token |
 | `chatgpt-account-id` | OAuth account only |
 | `originator` | `${codex-tui}` |
-| `user-agent` | `${codex-tui}/${0.170.0} (${Windows 10.0.26200}; ${x86_64}) ${WindowsTerminal} (${codex-tui}; ${0.170.0})` |
+| `user-agent` | `${codex-tui}/${0.172.0} (${Windows 10.0.26200}; ${x86_64}) ${WindowsTerminal} (${codex-tui}; ${0.172.0})` |
+| `accept-encoding` | `zstd,gzip` (the transport decodes the answer) |
 | `host` | OAuth only: `chatgpt.com` |
 
 The originator override also supplies the User-Agent prefix and client suffix, and
@@ -135,43 +143,59 @@ the OAuth authorize URL's `originator` query, unless `OMNI_UA_OPENAI` replaces t
 whole UA. Session headers are sent on both credential legs; the OAuth-only rows
 are the Codex backend's and never reach `api.openai.com`.
 
-**Kimi** — `open-sse/config/providers/registry/kimi/coding/runtime.ts`:
+**Kimi** — `@moonshot-ai/kimi-code` 2.8.1, local capture 2026-11-28, chat leg:
+[Kimi Code fingerprint](2026-11-28-kimi-code-2.8.1-fingerprint-design.md), which also
+covers the auth and usage legs.
 
 | Header | Value |
 | --- | --- |
-| `User-Agent` | `kimi-code-cli/${0.26.0}` |
+| `Accept` | `application/json` |
+| `X-Stainless-Retry-Count` | `0` |
+| `X-Stainless-Lang` | `js` |
+| `X-Stainless-Package-Version` | `6.34.0` |
+| `X-Stainless-OS` | `MacOS` |
+| `X-Stainless-Arch` | `arm64` |
+| `X-Stainless-Runtime` | `node` |
+| `X-Stainless-Runtime-Version` | `v26.13.1` |
+| `User-Agent` | `kimi-code-cli/${2.8.1}` |
 | `X-Msh-Platform` | `kimi_code_cli` |
-| `X-Msh-Version` | `${0.26.0}` |
+| `X-Msh-Version` | `${2.8.1}` |
+| `accept-language` | `*` |
+| `sec-fetch-mode` | `cors` |
+
+The Stainless values are constructed to match the synthetic Mac device.
 
 Kimi's four `X-Msh-Device-*` headers are per-credential, not part of the static
 profile; see § Kimi device identity.
 
 `X-Stainless-Timeout` is derived from the configured upstream timeout rather
 than pinned, matching OmniRoute's `getStainlessTimeoutSeconds`. A profile that
-claims a timeout the client does not honour is itself a mismatch.
+claims a timeout the client does not honour is itself a mismatch. Anthropic is
+the exception: Claude Code's value is its own `API_TIMEOUT_MS` (default 600 s,
+measured), not the gateway's deadline, so the codec sends `600`.
 
 ### Header order
 
-Anthropic's order array is taken from OmniRoute's `CLI_FINGERPRINTS`, which
-documents it as a mitmproxy capture of the real binary. Anthropic's order is Title-Case Stainless keys alphabetically, then
-lowercase Anthropic keys alphabetically, then transport headers.
+Anthropic's order is the one captured from Claude Code 2.1.332: Bun's
+`fetch` sorts the SDK's headers (Title-Case first, then lowercase), then writes
+`Connection`, `Host`, `Accept-Encoding`, `Content-Length`. The codec sends the
+first three itself so the shared transport's `Content-Length` lands last.
 
-OpenAI follows the order captured from Codex 0.170.0 and shown above: `host` and
+OpenAI follows the order captured from Codex 0.172.0 and shown above: `host` and
 `content-length` last, as hyper writes them on HTTP/1.1 (an earlier version put
 `host` first, standing in for HTTP/2 `:authority`). The OAuth leg sets `host`
 itself to pin that position; `content-length` is the transport's and lands last.
 Names are lowercase, as hyper emits them — except `Content-Length`, whose casing
 the shared transport writes for every provider.
 
-OmniRoute has **no captured fingerprint for Kimi**. Its order array is our own
-construction — protocol headers, then identity headers, then transport — and is
-marked as such in a comment. It should be replaced if a capture becomes
-available.
+Kimi's order is captured from Kimi Code CLI 2.8.1 per leg (chat, auth, usage);
+see the Kimi fingerprint spec.
 
-Two headers in Anthropic's captured order have no counterpart here:
-`X-Claude-Code-Session-Id` and `x-client-request-id`. The gateway has no session
-concept to populate them with. They are omitted rather than fabricated, and
-their absence is a residual signal.
+Anthropic's session family (`X-Claude-Code-Session-Id`,
+`x-claude-code-prompt-id`, `x-client-request-id`, `x-claude-code-sandy-plover`)
+is constructed per conversation and keyed by the credential
+(`anthropic/identity.rs`); see the Claude Code fingerprint spec for the
+derivation and for `x-claude-code-prev-tool-durations`, which is not sent.
 
 ### Transport
 
@@ -244,9 +268,12 @@ values are minted once at connect time and persisted in the credential's
 ```
 
 Values are synthetic but stable. They are not read from the real host:
-`os.hostname()` would ship the operator's machine name to Moonshot. The adapter
-emits `X-Msh-Device-Id`, `-Device-Name`, `-Device-Model`, `-Os-Version` from
-them, and token refresh sends the same block.
+`os.hostname()` would ship the operator's machine name to Moonshot. They follow
+the client's `node:os` formats (`MacBook-Pro` / `macOS 15.3.1 arm64` / `24.3.0`),
+and the adapter emits them in the client's order: `X-Msh-Device-Name`, `-Device-Model`,
+`-Os-Version`, `-Device-Id`. Token requests send the same block; their forms carry no
+`device_id`, and the usage probe carries no device headers. A stored legacy
+`MacBookPro18,3` / `15.3.1` pair reads back in the new format.
 
 Existing credentials hold only `deviceId`. Missing values fall back to the same
 defaults a fresh credential would generate, so a credential connected before
@@ -272,9 +299,10 @@ Field orders, from `CLI_FINGERPRINTS`:
   `metadata`. Codex no longer has `instructions`; it stays after `input` for the
   API-key leg, which still sends one. The OAuth leg sends neither `instructions`
   nor `tools` (both ride inside `input`).
-- **Kimi** — no captured fingerprint. Ours: `model`, `messages`, `tools`,
-  `tool_choice`, `max_tokens`, `temperature`, `stream`. Marked as
-  non-capture-derived in a comment, same as its header order.
+- **Kimi** — captured from Kimi Code CLI 2.8.1: `model`, `messages`, `tools`,
+  `prompt_cache_key`, `thinking`, `response_format`, `max_completion_tokens`,
+  `temperature`, `top_p`, `top_k`, `stop`, `seed`, `presence_penalty`,
+  `frequency_penalty`, `tool_choice`, `stream`, `stream_options`.
 
 One V8 detail constrains this: integer-like string keys are always emitted
 first regardless of insertion order (`{b, "2", a}` serializes as `{"2", b, a}`).
@@ -292,14 +320,20 @@ Real Claude Code prepends a system block carrying a billing header and an
 integrity token over the request body:
 
 ```
-system[0] = "x-anthropic-billing-header: cc_version=2.1.280.<3 hex>; cc_entrypoint=cli; cch=<5 hex>;"
+system[0] = "x-anthropic-billing-header: cc_version=2.1.332.<3 hex>; cc_entrypoint=cli; cch=<5 hex>;"
 ```
 
-The token is `xxHash64(serialized_body, 0x6e52736ac806831e) & 0xFFFFF`, rendered
-as 5 zero-padded lowercase hex characters, computed over the body that already
-contains a `cch=00000` placeholder, then substituted back in. Substitution is
-length-preserving — 5 hex characters replacing 5 — so the hash stays valid over
-the bytes actually sent. Verified: a 204-byte body signs to 204 bytes.
+The token is what Claude Code's runtime (its Bun fork's native `fetch`)
+writes over a `cch=00000` placeholder found within 300 bytes of the body's
+first `"system":[`: xxHash64 with seed `0x4d659218e32a3268` over the body with
+the placeholder, skipping `model` string values and the `fallbacks`,
+`fallback_credit_token` and `max_tokens` members, masked to 20 bits and
+rendered as 5 lowercase hex characters (`omni-crypto/src/cch.rs`; derivation
+and evidence in the [Claude Code fingerprint](2026-11-28-claude-code-2.1.332-fingerprint-design.md#cch)).
+Substitution is length-preserving, so the hash covers the bytes sent. The
+billing line continues after `cch` with `cc_prompt_id`, `cc_turn_origin`,
+`cc_prompt_index` and `cc_turn_index`. An earlier version of this section gave
+seed `0x6e52736ac806831e` over the whole body; no capture reproduced it.
 
 `Bun.hash.xxHash64(bytes, seed)` is native and returns a `bigint`. Verified
 against canonical XXH64 vectors: `""` → `ef46db3751d8e999`, `"a"` →
@@ -307,7 +341,7 @@ against canonical XXH64 vectors: `""` → `ef46db3751d8e999`, `"a"` →
 OmniRoute's `xxhash-wasm` import exists because Node has no built-in.
 
 `cc_version` is the CLI version plus a three-hex-digit suffix that is **not** a
-build revision. Verified again from the 2.1.280 bundle: the CLI takes the characters at
+build revision. Verified again from the 2.1.332 binary (2026-11-28; `say hi` → `0b8`): the CLI takes the characters at
 indices 4, 7 and 20 of the first non-meta user text (`"0"` where the text is shorter),
 prepends the unchanged salt `59cf53e54c78`, appends the version string, SHA-256s that and
 keeps the first three hex digits. So the suffix is one value per conversation.
@@ -341,7 +375,10 @@ identity does not travel inside a request claiming to be Claude Code. In order:
 3. Replace `if OpenCode honestly` → `if the assistant honestly`, and
    `Here is some useful information about the environment you are running in:` →
    `Environment context you are running in:`. All occurrences.
-4. Prepend `You are a Claude agent, built on Anthropic's Claude Agent SDK.`
+4. Drop the caller's own copy of any of the three Claude Code identity lines,
+   then prepend `You are Claude Code, Anthropic's official CLI for Claude.`
+   — the interactive TUI's `system[1]`, the identity that goes with
+   `cc_entrypoint=cli` (the Agent SDK lines are what `claude -p` sends).
 5. Prepend the billing header block, which lands at index 0.
 
 Steps 1–3 rewrite the operator's own prompt text. This is a real cost and is
@@ -365,15 +402,15 @@ a header no real client would emit.
 
 ```
 OMNI_UA_ANTHROPIC=                          # replaces the whole User-Agent string
-OMNI_ANTHROPIC_CLI_VERSION=2.1.280
-OMNI_ANTHROPIC_STAINLESS_PACKAGE_VERSION=0.112.1
-OMNI_ANTHROPIC_STAINLESS_RUNTIME_VERSION=v26.3.0
+OMNI_ANTHROPIC_CLI_VERSION=2.1.332
+OMNI_ANTHROPIC_STAINLESS_PACKAGE_VERSION=0.128.0
+OMNI_ANTHROPIC_STAINLESS_RUNTIME_VERSION=v26.12.1
 OMNI_ANTHROPIC_STAINLESS_OS=                # blank = derive from host
 OMNI_ANTHROPIC_STAINLESS_ARCH=              # blank = derive from host
 OMNI_ORDER_ANTHROPIC=                       # comma-separated; blank = built-in order
 
 OMNI_UA_OPENAI=
-OMNI_OPENAI_CLI_VERSION=0.170.0
+OMNI_OPENAI_CLI_VERSION=0.172.0
 OMNI_OPENAI_ORIGINATOR=codex-tui
 OMNI_OPENAI_UA_PLATFORM=Windows 10.0.26200
 OMNI_OPENAI_UA_ARCH=x86_64
@@ -381,7 +418,7 @@ OMNI_OPENAI_UA_TERMINAL=WindowsTerminal
 OMNI_ORDER_OPENAI=
 
 OMNI_UA_KIMI=
-OMNI_KIMI_CLI_VERSION=0.26.0
+OMNI_KIMI_CLI_VERSION=2.8.1
 OMNI_ORDER_KIMI=
 
 # cc_version suffix is derived per conversation (see `ccVersionSuffix`), not configurable
@@ -449,14 +486,18 @@ Stated rather than solved.
   from OmniRoute's reading of the Claude Code binary. If the algorithm is wrong
   or changes, every Anthropic request carries a token that fails verification —
   which is a stronger signal than sending no token at all. There is no kill
-  switch, by decision; disabling it means a release.
+  switch, by decision; disabling it means a release. 2026-11-28 captures of
+  2.1.296 and 2.1.332 do not reproduce it, and the seed is in neither binary;
+  see the Claude Code fingerprint spec.
 - **Prompt rewriting.** The system pipeline modifies the operator's own prompt
   text (§ Anthropic body integrity). Requests are not byte-faithful to what the
   client sent.
-- **Missing Anthropic session headers.** `X-Claude-Code-Session-Id` and
-  `x-client-request-id` are absent, as described above.
-- **Kimi has no capture.** Its header order, body field order, and device header
-  block are constructed rather than observed.
+- **Missing Anthropic session headers.** `X-Claude-Code-Session-Id`,
+  `x-client-request-id`, `x-claude-code-prompt-id`, `x-claude-code-request-class`,
+  `x-claude-1p-request-class` and `x-claude-code-sandy-plover` are absent.
+- **Kimi residuals.** Captured 2.8.1 sends a per-turn `X-Msh-Client-Metadata`
+  and `thinking`; the gateway sends neither. Its Stainless values are
+  constructed. (`accept-encoding` is sent, with undici's `https:` value.)
 - **Version drift.** Pinned versions age. The environment overrides exist so an
   operator can bump them without a release, but the defaults will go stale. The
   `cc_version` build revision is pinned to a single captured build.

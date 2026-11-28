@@ -12,6 +12,7 @@ use omni_ir::{
 };
 use serde_json::{Map, Value};
 pub struct AnthropicCodec;
+const HOST: &str = "api.anthropic.com";
 impl ProviderCodec for AnthropicCodec {
     type State = ToolCloak;
     fn classify_error(
@@ -69,7 +70,9 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         review,
         input.auto_cache_enabled == Some(true),
     )?;
-    if !review {
+    let turn =
+        (!review).then(|| super::identity::turn(req, input.credentials, input.request_id, &cloak));
+    if let Some(turn) = &turn {
         let first = req
             .messages
             .iter()
@@ -84,12 +87,18 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
                 })
             })
             .unwrap_or("");
+        let fields = format!(
+            " cc_prompt_id={}; cc_turn_origin=human; cc_prompt_index={n}; cc_turn_index={n};",
+            turn.prompt_id,
+            n = turn.prompt_index
+        );
         let system = Value::Array(apply_system(
             body["system"]
                 .as_array()
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
             first,
+            &fields,
         ));
         omni_ir::deep::replace(&mut body["system"], system);
     }
@@ -106,8 +115,30 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
             "anthropic-version".into(),
             header("anthropic-version").unwrap_or("2023-06-01").into(),
         ),
-        ("Accept".into(), "text/event-stream".into()),
+        // The client asks for JSON even while streaming; `stream: true` alone
+        // makes the answer SSE, and the decoder reads it whatever the header.
+        ("Accept".into(), "application/json".into()),
+        // The client's `API_TIMEOUT_MS` in whole seconds: 600 unless the user
+        // sets it (300000 gives 300), so the default install's value.
+        ("X-Stainless-Timeout".into(), "600".into()),
     ];
+    if let Some(turn) = &turn {
+        protocol.extend([
+            ("X-Claude-Code-Session-Id".into(), turn.session_id.clone()),
+            ("x-claude-1p-request-class".into(), "main".into()),
+            ("x-claude-code-prompt-id".into(), turn.prompt_id.clone()),
+            ("x-claude-code-request-class".into(), "main".into()),
+            ("x-claude-code-sandy-plover".into(), turn.tools_used.clone()),
+            ("x-client-request-id".into(), turn.client_request_id.clone()),
+        ]);
+    }
+    // Bun's transport headers, in its order; the writer appends
+    // `Content-Length` after them. `http::decode` undoes every coding named.
+    protocol.extend([
+        ("Connection".into(), "keep-alive".into()),
+        ("Host".into(), HOST.into()),
+        ("Accept-Encoding".into(), "gzip, deflate, br, zstd".into()),
+    ]);
     for (k, v) in client.into_iter().flatten() {
         if k.starts_with("anthropic-")
             && k != "anthropic-version"
@@ -196,7 +227,7 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
     let count = (!cloak.to_wire.is_empty()).then_some(cloak.to_wire.len() as u32);
     Ok(CodecRequest {
         request: CodecHttpRequest {
-            url: "https://api.anthropic.com/v1/messages".into(),
+            url: format!("https://{HOST}/v1/messages?beta=true"),
             method: "POST".into(),
             headers: super::profile::headers(protocol),
             body: json,
