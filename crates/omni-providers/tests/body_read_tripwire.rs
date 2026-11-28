@@ -8,10 +8,13 @@
 //! Assumes ordinary signatures: braces in const-generic expressions before
 //! the body and Unicode identifiers are not parsed. Name-only local-call
 //! matching can conservatively flag an unrelated method with the same name.
+//! `read_decoded` is scanned; the decoder it calls (`decode.rs`) allocates one
+//! output buffer per decoded piece, which only a `Content-Encoding` body pays.
 
 const SOURCE: &str = include_str!("../src/http/body.rs");
 const SCANNED: &[&str] = &[
     "next_chunk",
+    "read_decoded",
     "read_next",
     "fill",
     "fill_or_abort",

@@ -6,6 +6,7 @@ use std::sync::Arc;
 use bytes::{Buf, Bytes, BytesMut};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
+use super::decode::{self, ContentDecoder};
 use super::pool::{Conn, Key, Pool};
 use super::wire::RequestFacts;
 use super::{HttpError, HttpResponse};
@@ -90,6 +91,11 @@ impl Headers {
     pub fn iter(&self) -> impl Iterator<Item = (&str, &str)> {
         self.entries.iter().map(|(n, v)| (n.as_str(), v.as_str()))
     }
+
+    /// Drops every value of `name` (lowercase).
+    fn remove(&mut self, name: &str) {
+        self.entries.retain(|(n, _)| n != name);
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -114,8 +120,12 @@ enum Framing {
 ///
 /// Holds the connection. Read to its clean end, the connection returns to the
 /// pool; dropped earlier, or after an error, it is closed.
+///
+/// Chunks are the body after its `Content-Encoding` is undone (`decode`);
+/// framing, draining and pooling work on the wire bytes beneath.
 pub struct ResponseBody {
     observer: Option<Arc<dyn BodyObserver>>,
+    decoder: Option<ContentDecoder>,
     tee: Option<tokio::sync::mpsc::UnboundedReceiver<Result<Bytes, HttpError>>>,
     conn: Option<Conn>,
     given: std::collections::VecDeque<Bytes>,
@@ -155,6 +165,7 @@ impl ResponseBody {
     ) -> Self {
         Self {
             observer: None,
+            decoder: None,
             tee: None,
             conn: Some(Conn::Plain(socket)),
             given: Default::default(),
@@ -174,6 +185,7 @@ impl ResponseBody {
     pub fn from_chunks(chunks: Vec<Bytes>) -> Self {
         ResponseBody {
             observer: None,
+            decoder: None,
             tee: None,
             conn: None,
             given: chunks.into_iter().filter(|c| !c.is_empty()).collect(),
@@ -198,6 +210,8 @@ impl ResponseBody {
         let Some(remaining) = DRAIN_LIMIT.checked_sub(self.buf.len()) else {
             return;
         };
+        // What is left is drained, never read: skip decoding it.
+        self.decoder = None;
         self.conn = self.conn.take().map(|conn| conn.finishing(remaining));
         let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
         let mut drained = 0;
@@ -272,7 +286,7 @@ impl ResponseBody {
                             tx.send(Err(HttpError::BodyAborted)).ok();
                             break;
                         }
-                        next = source.read_next() => next,
+                        next = source.read_decoded() => next,
                     };
                     match next {
                         Ok(Some(bytes)) => {
@@ -303,7 +317,7 @@ impl ResponseBody {
         if let Some(rx) = &mut self.tee {
             return rx.recv().await;
         }
-        match self.read_next().await {
+        match self.read_decoded().await {
             Ok(Some(bytes)) => Some(Ok(bytes)),
             Ok(None) => {
                 self.release();
@@ -311,9 +325,31 @@ impl ResponseBody {
             }
             Err(e) => {
                 self.conn = None;
+                self.decoder = None;
                 self.framing = Framing::Done;
                 Some(Err(e))
             }
+        }
+    }
+
+    /// The next decoded piece of the body; `None` once the framing ended and
+    /// every coding ended cleanly. Without a decoder, the wire bytes.
+    async fn read_decoded(&mut self) -> Result<Option<Bytes>, HttpError> {
+        loop {
+            let Some(decoder) = self.decoder.as_mut() else {
+                return self.read_next().await;
+            };
+            if let Some(out) = decoder.pull()? {
+                return Ok(Some(out));
+            }
+            if decoder.finished() {
+                return Ok(None);
+            }
+            let wire = self.read_next().await?;
+            let Some(decoder) = self.decoder.as_mut() else {
+                return Ok(wire);
+            };
+            decoder.push(wire.as_deref())?;
         }
     }
 
@@ -327,6 +363,11 @@ impl ResponseBody {
             return Err(overflow());
         }
         let mut all = Vec::new();
+        // The cap holds for decoded bytes and, under a `Content-Encoding`,
+        // for the wire bytes beneath them.
+        if let Some(decoder) = self.decoder.as_mut() {
+            decoder.cap_wire(LIMIT);
+        }
         while let Some(chunk) = self.next_chunk().await {
             let chunk = chunk?;
             if chunk.len() > LIMIT - all.len() {
@@ -526,7 +567,7 @@ pub(crate) async fn roundtrip(
                 continue;
             }
             buf.advance(head.len);
-            return Ok(finish_head(head, conn, buf, facts, pool, key));
+            return finish_head(head, conn, buf, facts, pool, key).map_err(Failure::Fatal);
         }
         buf.reserve(READ_CHUNK);
         match conn.read_buf(&mut buf).await {
@@ -655,7 +696,7 @@ fn finish_head(
     facts: RequestFacts,
     pool: &Arc<Pool>,
     key: Key,
-) -> HttpResponse {
+) -> Result<HttpResponse, HttpError> {
     let no_body = facts.head || head.status == 204 || head.status == 304;
     let framing = if no_body {
         Framing::Done
@@ -676,8 +717,23 @@ fn finish_head(
         .is_some_and(|c| c.split(',').any(|t| t.trim() == "keep-alive"));
     let reusable =
         !facts.close && !server_close && (!head.http10 || server_keep) && framing != Framing::Close;
+    let mut headers = head.headers;
+    // A body is decoded once, here; the headers stop claiming the encoding
+    // (and the encoded length) so nothing downstream decodes it again. A
+    // coding the decoder does not know leaves body and headers as received,
+    // so the status (a 429's `retry-after`, say) still reaches the caller.
+    let decoder = if framing == Framing::Done {
+        None
+    } else {
+        decode::for_header(headers.get("content-encoding").as_deref())?
+    };
+    if decoder.is_some() {
+        headers.remove("content-encoding");
+        headers.remove("content-length");
+    }
     let mut body = ResponseBody {
         observer: None,
+        decoder,
         tee: None,
         conn: Some(conn),
         given: std::collections::VecDeque::new(),
@@ -689,9 +745,9 @@ fn finish_head(
     if framing == Framing::Done {
         body.release();
     }
-    HttpResponse {
+    Ok(HttpResponse {
         status: head.status,
-        headers: head.headers,
+        headers,
         body,
-    }
+    })
 }
