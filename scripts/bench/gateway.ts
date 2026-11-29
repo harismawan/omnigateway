@@ -102,7 +102,6 @@ import {
   type Verdict,
 } from "./matrix";
 import { seedOAuth } from "./oauth";
-import { readOhaReport } from "./oha-report";
 import {
   setupViaApi as apiSetup,
   RECOVERY_LATENESS_MS,
@@ -111,8 +110,7 @@ import {
   sampleRecovery,
   smoke as smokeRequests,
 } from "./probe";
-import { showPerformance } from "./report";
-import { collectVerifierReport } from "./verifier-report";
+import { collectVerifierReport, readOhaReport, showPerformance } from "./report";
 
 const { values: flags } = parseArgs({
   options: {
