@@ -805,3 +805,17 @@ fn a_base_url_meta_really_could_have_published_is_honoured() {
         assert_eq!(built.request.url, url, "{base_url}");
     }
 }
+
+/// With no input item the cache seed still carries `firstInput: null`.
+#[test]
+fn an_empty_input_hashes_a_null_first_input() {
+    let req: ChatRequest = serde_json::from_value(json!({
+        "model": "m",
+        "stream": true,
+        "system": [{"type": "text", "text": "only \"system\""}],
+        "messages": []
+    }))
+    .expect("request");
+    let encoded = omni_providers::muse::wire::to_muse_wire(&req, "muse-spark-1.3");
+    assert_eq!(encoded.cache_key, "cbbc413092fe0e742364b60922ad81ee");
+}

@@ -194,10 +194,7 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         };
         protocol.push(("anthropic-beta".into(), value));
     }
-    let mut body = body
-        .as_object()
-        .map(omni_ir::deep::clone_map)
-        .expect("body");
+    let mut body = body.as_object_mut().map(std::mem::take).expect("body");
     let mut ordered = Map::new();
     for key in [
         "model",

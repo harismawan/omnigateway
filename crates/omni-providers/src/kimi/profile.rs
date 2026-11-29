@@ -41,6 +41,8 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::{Map, Value};
 
+use crate::header_order;
+
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 /// The Kimi Code CLI release the profile claims.
@@ -98,8 +100,7 @@ pub(crate) enum Leg {
 /// replaced header keeps the base position but takes the override's value and
 /// casing; unlisted names append.
 pub(crate) fn headers(leg: Leg, host: &str, extra: Vec<(String, String)>) -> Vec<(String, String)> {
-    let version = env("OMNI_KIMI_CLI_VERSION", CLI_VERSION);
-    let user_agent = || env("OMNI_UA_KIMI", &format!("kimi-code-cli/{version}"));
+    let (version, user_agent) = (version(), user_agent());
     let pair = |n: &str, v: &str| (n.to_owned(), v.to_owned());
     let mut base = vec![pair("host", host), pair("connection", "keep-alive")];
     let order: &[&str] = match leg {
@@ -113,9 +114,9 @@ pub(crate) fn headers(leg: Leg, host: &str, extra: Vec<(String, String)>) -> Vec
                 pair("X-Stainless-Arch", "arm64"),
                 pair("X-Stainless-Runtime", "node"),
                 pair("X-Stainless-Runtime-Version", "v26.13.1"),
-                ("User-Agent".into(), user_agent()),
+                pair("User-Agent", user_agent),
                 pair("X-Msh-Platform", "kimi_code_cli"),
-                ("X-Msh-Version".into(), version.clone()),
+                pair("X-Msh-Version", version),
                 pair("accept-language", "*"),
                 pair("sec-fetch-mode", "cors"),
                 pair("accept-encoding", ACCEPT_ENCODING),
@@ -148,9 +149,9 @@ pub(crate) fn headers(leg: Leg, host: &str, extra: Vec<(String, String)>) -> Vec
         }
         Leg::Auth => {
             base.extend([
-                ("User-Agent".into(), user_agent()),
+                pair("User-Agent", user_agent),
                 pair("X-Msh-Platform", "kimi_code_cli"),
-                ("X-Msh-Version".into(), version.clone()),
+                pair("X-Msh-Version", version),
                 pair("Accept", "application/json"),
                 pair("accept-language", "*"),
                 pair("sec-fetch-mode", "cors"),
@@ -197,50 +198,34 @@ pub(crate) fn headers(leg: Leg, host: &str, extra: Vec<(String, String)>) -> Vec
     ordered(base, extra, order)
 }
 
+/// `User-Agent` and `X-Msh-Version`'s version.
+fn version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(|| env("OMNI_KIMI_CLI_VERSION", CLI_VERSION))
+}
+
+/// The CLI's `User-Agent` on the chat and auth legs.
+fn user_agent() -> &'static str {
+    static AGENT: OnceLock<String> = OnceLock::new();
+    AGENT.get_or_init(|| env("OMNI_UA_KIMI", &format!("kimi-code-cli/{}", version())))
+}
+
 fn ordered(
     mut base: Vec<(String, String)>,
     extra: Vec<(String, String)>,
     default: &[&str],
 ) -> Vec<(String, String)> {
-    for pair in extra {
-        if let Some(i) = base
-            .iter()
-            .position(|(k, _): &(String, String)| k.eq_ignore_ascii_case(&pair.0))
-        {
-            if let Some(slot) = base.get_mut(i) {
-                *slot = pair;
-            }
-        } else {
-            base.push(pair);
-        }
-    }
+    header_order::merge(&mut base, extra);
     // The captured order first, then any `OMNI_ORDER_KIMI` names moved to the
     // front: a partial override leaves the rest in captured order.
-    let base = by(base, default);
-    let parts: Vec<_> = raw("OMNI_ORDER_KIMI")
-        .unwrap_or("")
-        .split(',')
-        .map(omni_ir::js::trim)
-        .filter(|s| safe(s))
-        .collect();
+    let base = header_order::by(base, default);
+    static ORDER: OnceLock<Vec<String>> = OnceLock::new();
+    let parts = ORDER.get_or_init(|| header_order::names(raw("OMNI_ORDER_KIMI"), safe));
     if parts.is_empty() {
         base
     } else {
-        by(base, &parts)
+        header_order::by(base, parts)
     }
-}
-
-/// Listed names first (present only, case-insensitively), the rest after in
-/// their current order.
-fn by(mut base: Vec<(String, String)>, order: &[&str]) -> Vec<(String, String)> {
-    let mut out = Vec::new();
-    for name in order {
-        if let Some(i) = base.iter().position(|(k, _)| k.eq_ignore_ascii_case(name)) {
-            out.push(base.remove(i));
-        }
-    }
-    out.extend(base);
-    out
 }
 
 /// The 2.8.1 chat body order: `flatten` writes `model, messages, tools`, then

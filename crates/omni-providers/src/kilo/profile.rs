@@ -30,6 +30,8 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::{Map, Value};
 
+use crate::header_order;
+
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 /// The Kilo release this profile was captured from.
@@ -76,8 +78,23 @@ fn safe(s: &str) -> bool {
 fn env(name: &str, fallback: &str) -> String {
     raw(name).filter(|s| safe(s)).unwrap_or(fallback).into()
 }
-fn version() -> String {
-    env("OMNI_KILO_CLI_VERSION", DEFAULT_VERSION)
+fn version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(|| env("OMNI_KILO_CLI_VERSION", DEFAULT_VERSION))
+}
+
+/// The inference identity values, each read once: `User-Agent`,
+/// `X-KILOCODE-EDITORNAME`, `X-KILOCODE-FEATURE`.
+fn inference_identity() -> &'static [String; 3] {
+    static IDENTITY: OnceLock<[String; 3]> = OnceLock::new();
+    IDENTITY.get_or_init(|| {
+        let version = version();
+        [
+            env("OMNI_UA_KILO", &format!("Kilo-Code/{version} {UA_SUFFIX}")),
+            env("OMNI_KILO_EDITOR_NAME", &format!("Kilo CLI {version}")),
+            env("OMNI_KILO_FEATURE", "cli"),
+        ]
+    })
 }
 
 /// The inference request's headers: the profile's merged with the codec's
@@ -85,17 +102,11 @@ fn version() -> String {
 /// `OMNI_ORDER_KILO`). A replaced header keeps the base position but takes the
 /// override's value and casing; unlisted names append.
 pub(crate) fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
-    let version = version();
+    let [agent, editor, feature] = inference_identity();
     let base = vec![
-        (
-            "User-Agent".into(),
-            env("OMNI_UA_KILO", &format!("Kilo-Code/{version} {UA_SUFFIX}")),
-        ),
-        (
-            "X-KILOCODE-EDITORNAME".into(),
-            env("OMNI_KILO_EDITOR_NAME", &format!("Kilo CLI {version}")),
-        ),
-        ("X-KILOCODE-FEATURE".into(), env("OMNI_KILO_FEATURE", "cli")),
+        ("User-Agent".into(), agent.clone()),
+        ("X-KILOCODE-EDITORNAME".into(), editor.clone()),
+        ("X-KILOCODE-FEATURE".into(), feature.clone()),
         ("http-referer".into(), REFERER.into()),
         ("x-title".into(), TITLE.into()),
         ("Connection".into(), "keep-alive".into()),
@@ -147,39 +158,16 @@ fn ordered(
     extra: Vec<(String, String)>,
     default: &[&str],
 ) -> Vec<(String, String)> {
-    for pair in extra {
-        if let Some(i) = base
-            .iter()
-            .position(|(k, _): &(String, String)| k.eq_ignore_ascii_case(&pair.0))
-        {
-            if let Some(slot) = base.get_mut(i) {
-                *slot = pair;
-            }
-        } else {
-            base.push(pair);
-        }
-    }
+    header_order::merge(&mut base, extra);
     // The operator override is applied here rather than where the table is
     // assembled, so a direct read and the ordered table never disagree.
-    let parts: Vec<_> = raw("OMNI_ORDER_KILO")
-        .unwrap_or("")
-        .split(',')
-        .map(omni_ir::js::trim)
-        .filter(|s| safe(s))
-        .collect();
-    let order = if parts.is_empty() {
-        default
+    static ORDER: OnceLock<Vec<String>> = OnceLock::new();
+    let parts = ORDER.get_or_init(|| header_order::names(raw("OMNI_ORDER_KILO"), safe));
+    if parts.is_empty() {
+        header_order::by(base, default)
     } else {
-        parts.as_slice()
-    };
-    let mut out = Vec::new();
-    for name in order {
-        if let Some(i) = base.iter().position(|(k, _)| k.eq_ignore_ascii_case(name)) {
-            out.push(base.remove(i));
-        }
+        header_order::by(base, parts)
     }
-    out.extend(base);
-    out
 }
 
 /// The body's top-level key order: `getArgs` of the OpenRouter AI SDK provider

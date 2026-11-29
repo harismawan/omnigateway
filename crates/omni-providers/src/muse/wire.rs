@@ -76,16 +76,22 @@ fn supplied_key(req: &ChatRequest) -> Option<String> {
 /// `metadata.user_id`, a client identifier the operator never chose to
 /// disclose, so forwarding it raw is the habit not to form.
 fn cache_key(req: &ChatRequest, instructions: &str, first_input: Option<&Value>) -> String {
-    let stable = match req.conversation_id.as_deref() {
-        Some(id) if !id.is_empty() => json!({"conversation": id}),
-        _ => json!({
-            "instructions": instructions,
-            "firstInput": first_input.map(omni_ir::deep::clone).unwrap_or(Value::Null),
-        }),
+    let preimage = match req.conversation_id.as_deref() {
+        Some(id) if !id.is_empty() => jsjson::to_string(&json!({"conversation": id})),
+        _ => {
+            // `{"instructions":…,"firstInput":…}` written from the borrowed
+            // values, `null` for an absent input.
+            let mut out = String::with_capacity(128);
+            out.push_str("{\"instructions\":");
+            jsjson::write_str(instructions, &mut out);
+            out.push_str(",\"firstInput\":");
+            jsjson::write_value(first_input.unwrap_or(&Value::Null), &mut out);
+            out.push('}');
+            out
+        }
     };
-    let preimage = jsjson::to_string(&stable);
     let hash = Sha256::digest(preimage.as_bytes());
-    hash.iter().map(|b| format!("{b:02x}")).collect::<String>()[..32].to_owned()
+    omni_crypto::hex_lower(&hash[..16])
 }
 
 /// Answers any tool call the history left unanswered.

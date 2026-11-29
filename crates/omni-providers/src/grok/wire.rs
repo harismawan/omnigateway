@@ -73,18 +73,17 @@ fn prompt_cache_key(instructions: &str, first_input: Option<&Value>) -> String {
 }
 
 fn prefix_digest(instructions: &str, first_input: Option<&Value>) -> String {
-    let mut stable = Map::new();
-    omni_ir::deep::insert(&mut stable, "instructions".into(), json!(instructions));
+    // `{"instructions":…[,"firstInput":…]}` written from the borrowed values.
+    let mut preimage = String::with_capacity(128);
+    preimage.push_str("{\"instructions\":");
+    jsjson::write_str(instructions, &mut preimage);
     if let Some(first) = first_input {
-        omni_ir::deep::insert(
-            &mut stable,
-            "firstInput".into(),
-            omni_ir::deep::clone(first),
-        );
+        preimage.push_str(",\"firstInput\":");
+        jsjson::write_value(first, &mut preimage);
     }
-    let preimage = jsjson::to_string(&Value::Object(stable));
+    preimage.push('}');
     let hash = Sha256::digest(preimage.as_bytes());
-    hash.iter().map(|b| format!("{b:02x}")).collect::<String>()[..32].to_owned()
+    omni_crypto::hex_lower(&hash[..16])
 }
 
 fn image_part(media_type: &str, data: &str) -> Value {

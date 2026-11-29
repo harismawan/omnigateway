@@ -86,7 +86,7 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<()>, GatewayErro
 /// the client's, the value is not.
 fn cache_key(body: &Map<String, Value>, input: &CodecInput<'_>) -> String {
     let seed = match input.request.conversation_id.as_deref() {
-        Some(id) if !id.is_empty() => json!({"conversation": id}),
+        Some(id) if !id.is_empty() => omni_ir::jsjson::to_string(&json!({"conversation": id})),
         _ => {
             let messages = body
                 .get("messages")
@@ -96,10 +96,15 @@ fn cache_key(body: &Map<String, Value>, input: &CodecInput<'_>) -> String {
             let is_system = |m: &&Value| m.get("role").and_then(Value::as_str) == Some("system");
             let system = messages.first().filter(is_system);
             let first = messages.iter().find(|m| !is_system(m));
-            json!({
-                "system": system.map(omni_ir::deep::clone).unwrap_or(Value::Null),
-                "first": first.map(omni_ir::deep::clone).unwrap_or(Value::Null),
-            })
+            // `{"system":…,"first":…}` written from the borrowed messages,
+            // `null` for an absent one.
+            let mut seed = String::with_capacity(128);
+            seed.push_str("{\"system\":");
+            omni_ir::jsjson::write_value(system.unwrap_or(&Value::Null), &mut seed);
+            seed.push_str(",\"first\":");
+            omni_ir::jsjson::write_value(first.unwrap_or(&Value::Null), &mut seed);
+            seed.push('}');
+            seed
         }
     };
     let salt = input
@@ -110,6 +115,6 @@ fn cache_key(body: &Map<String, Value>, input: &CodecInput<'_>) -> String {
         .filter(|s| !s.is_empty())
         .or(input.credentials.api_key.as_deref())
         .or(input.credentials.access_token.as_deref());
-    let seed = omni_crypto::codex::keyed(salt, &omni_ir::jsjson::to_string(&seed));
+    let seed = omni_crypto::codex::keyed(salt, &seed);
     format!("session_{}", omni_crypto::codex::uuid_v4_from(&seed))
 }

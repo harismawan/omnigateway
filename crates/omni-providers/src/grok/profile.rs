@@ -24,6 +24,8 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::{Map, Value};
 
+use crate::header_order;
+
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 /// The client release the headers below were captured from.
@@ -57,8 +59,15 @@ fn env(name: &str, fallback: &str) -> String {
     raw(name).filter(|s| safe(s)).unwrap_or(fallback).into()
 }
 
-fn version() -> String {
-    env("OMNI_GROK_CLI_VERSION", CLI_VERSION)
+fn version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(|| env("OMNI_GROK_CLI_VERSION", CLI_VERSION))
+}
+
+/// [`user_agent`] for the claimed version, read once.
+fn agent() -> &'static str {
+    static AGENT: OnceLock<String> = OnceLock::new();
+    AGENT.get_or_init(|| user_agent(version()))
 }
 
 /// `grok-shell/<version> (<os>; <arch>)` with Rust's own spellings, which is
@@ -141,16 +150,15 @@ const OAUTH_ORDER: &[&str] = &[
 /// measured. `accept-encoding: gzip, br, zstd, deflate` is reqwest's, on every
 /// leg; the transport decodes the answer (`http::decode`).
 pub(crate) fn headers(extra: Vec<(String, String)>, oauth: bool) -> Vec<(String, String)> {
-    let version = version();
     let base = vec![
-        ("user-agent".into(), user_agent(&version)),
+        ("user-agent".into(), agent().into()),
         ("x-grok-client-mode".into(), "headless".into()),
         ("x-xai-token-auth".into(), "xai-grok-cli".into()),
         (
             "x-authenticateresponse".into(),
             "authenticate-response".into(),
         ),
-        ("x-grok-client-version".into(), version),
+        ("x-grok-client-version".into(), version().into()),
         // `grok-shell`, not `grok-cli`: no `grok-cli/<version>` identity
         // exists in xAI's client.
         ("x-grok-client-identifier".into(), "grok-shell".into()),
@@ -169,7 +177,7 @@ pub(crate) fn headers(extra: Vec<(String, String)>, oauth: bool) -> Vec<(String,
 /// not operator-overridable.
 pub(crate) fn auth_headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
     let base = vec![
-        ("user-agent".into(), user_agent(&version())),
+        ("user-agent".into(), agent().into()),
         ("accept-encoding".into(), ACCEPT_ENCODING.into()),
     ];
     ordered(
@@ -193,53 +201,30 @@ const ACCEPT_ENCODING: &str = "gzip, br, zstd, deflate";
 
 /// The `x-grok-client-version` pair the code exchange carries.
 pub(crate) fn version_header() -> (String, String) {
-    ("x-grok-client-version".into(), version())
+    ("x-grok-client-version".into(), version().into())
 }
 
 fn merge(mut base: Vec<(String, String)>, extra: Vec<(String, String)>) -> Vec<(String, String)> {
-    for pair in extra {
-        if let Some(i) = base
-            .iter()
-            .position(|(k, _): &(String, String)| k.eq_ignore_ascii_case(&pair.0))
-        {
-            if let Some(slot) = base.get_mut(i) {
-                *slot = pair;
-            }
-        } else {
-            base.push(pair);
-        }
-    }
+    header_order::merge(&mut base, extra);
     base
 }
 
 fn ordered(
-    mut base: Vec<(String, String)>,
+    base: Vec<(String, String)>,
     default: &[&str],
     overridable: bool,
 ) -> Vec<(String, String)> {
-    let parts: Vec<_> = if overridable {
-        raw("OMNI_ORDER_GROK")
-            .unwrap_or("")
-            .split(',')
-            .map(omni_ir::js::trim)
-            .filter(|s| safe(s))
-            .collect()
+    static ORDER: OnceLock<Vec<String>> = OnceLock::new();
+    let parts: &[String] = if overridable {
+        ORDER.get_or_init(|| header_order::names(raw("OMNI_ORDER_GROK"), safe))
     } else {
-        Vec::new()
+        &[]
     };
-    let order = if parts.is_empty() {
-        default
+    if parts.is_empty() {
+        header_order::by(base, default)
     } else {
-        parts.as_slice()
-    };
-    let mut out = Vec::new();
-    for name in order {
-        if let Some(i) = base.iter().position(|(k, _)| k.eq_ignore_ascii_case(name)) {
-            out.push(base.remove(i));
-        }
+        header_order::by(base, parts)
     }
-    out.extend(base);
-    out
 }
 
 /// `host` as the transport would write it, so the codec can place it where

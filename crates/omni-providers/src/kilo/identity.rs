@@ -39,19 +39,27 @@ pub(crate) fn conversation_seed(req: &ChatRequest, messages: &[Value]) -> String
         return jsjson::to_string(&json!({"conversation": id}));
     }
     let role = |m: &&Value| m.get("role").and_then(Value::as_str) == Some("system");
-    let system = messages.iter().find(role).cloned().unwrap_or(Value::Null);
-    let first = messages
-        .iter()
-        .find(|m| !role(m))
-        .cloned()
-        .unwrap_or(Value::Null);
-    jsjson::to_string(&json!({"system": system, "first": first}))
+    let system = messages.iter().find(role).unwrap_or(&Value::Null);
+    let first = messages.iter().find(|m| !role(m)).unwrap_or(&Value::Null);
+    // `{"system":…,"first":…}` written from the borrowed messages.
+    let mut out = String::with_capacity(128);
+    out.push_str("{\"system\":");
+    jsjson::write_value(system, &mut out);
+    out.push_str(",\"first\":");
+    jsjson::write_value(first, &mut out);
+    out.push('}');
+    out
 }
 
 /// `ses_<12 hex><14 base62>` for `seed`, keyed by `machine_id`. `now_ms` places
 /// the time part; without it the hex comes from the digest too.
 pub(crate) fn session_id(machine_id: &str, seed: &str, now_ms: Option<f64>) -> String {
-    let digest = Sha256::digest(format!("kilo-session\0{machine_id}\0{seed}").as_bytes());
+    let digest = Sha256::new()
+        .chain_update(b"kilo-session\0")
+        .chain_update(machine_id)
+        .chain_update(b"\0")
+        .chain_update(seed)
+        .finalize();
     let bytes: &[u8] = &digest;
     let prefix: Vec<u8> = match now_ms.filter(|n| n.is_finite() && *n >= DAY_MS as f64) {
         Some(now) => {
@@ -71,9 +79,12 @@ pub(crate) fn session_id(machine_id: &str, seed: &str, now_ms: Option<f64>) -> S
         }
         None => bytes.iter().take(6).copied().collect(),
     };
-    let mut out = String::from("ses_");
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut out = String::with_capacity(4 + 12 + 14);
+    out.push_str("ses_");
     for b in prefix {
-        out.push_str(&format!("{b:02x}"));
+        out.push(char::from(HEX[usize::from(b >> 4)]));
+        out.push(char::from(HEX[usize::from(b & 0xf)]));
     }
     for b in bytes.iter().skip(6).take(14) {
         out.push(char::from(BASE62[usize::from(*b) % BASE62.len()]));
@@ -108,6 +119,37 @@ mod tests {
         assert_ne!(id, session_id("m", "seed", Some(morning + 86_400_000.0)));
         assert_ne!(id, session_id("other", "seed", Some(morning + 1.0)));
         assert_ne!(id, session_id("m", "other", Some(morning + 1.0)));
+    }
+
+    #[test]
+    fn the_seed_and_session_id_bytes_are_pinned() {
+        let req: ChatRequest = serde_json::from_value(json!({
+            "model": "m",
+            "stream": true,
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+        }))
+        .expect("request");
+        // The first system message wherever it sits, the first other one.
+        let messages = [
+            json!({"role": "user", "content": "q \"1\"\n"}),
+            json!({"role": "system", "content": "sys"}),
+        ];
+        assert_eq!(
+            conversation_seed(&req, &messages),
+            r#"{"system":{"role":"system","content":"sys"},"first":{"role":"user","content":"q \"1\"\n"}}"#
+        );
+        assert_eq!(
+            conversation_seed(&req, &[]),
+            r#"{"system":null,"first":null}"#
+        );
+        assert_eq!(
+            session_id("m", "seed", Some(1_795_824_000_001.0)),
+            "ses_de41b7f4cffeLz1irvp0oQ2X8Y"
+        );
+        assert_eq!(
+            session_id("machine", r#"{"system":null}"#, None),
+            "ses_630029a1c9b55SopnxTltGdHF6"
+        );
     }
 
     #[test]

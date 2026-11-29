@@ -28,7 +28,7 @@ const GROUP_NAMESPACE: &str = "omni-grok-conv-group";
 /// attempt. SHA-256 based, not RFC 4122's SHA-1 v5: only the shape is borrowed.
 fn derived_uuid(value: &str) -> String {
     let hash = Sha256::digest(format!("{GROUP_NAMESPACE}:{value}").as_bytes());
-    let h: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    let h = omni_crypto::hex_lower(&hash);
     // Version nibble 5 and the RFC 4122 variant bits, so the id reads as the
     // kind of name-based UUID it actually is rather than as a random one.
     let variant = u8::from_str_radix(&h[16..17], 16).unwrap_or(0);

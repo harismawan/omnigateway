@@ -15,6 +15,8 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::{Map, Value};
 
+use crate::header_order;
+
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 /// Capture before serving; library consumers capture on first use.
@@ -113,25 +115,10 @@ pub(crate) fn headers(origin: &str, cli: Vec<(String, String)>) -> Vec<(String, 
     ordered(out)
 }
 
-fn ordered(mut base: Vec<(String, String)>) -> Vec<(String, String)> {
+fn ordered(base: Vec<(String, String)>) -> Vec<(String, String)> {
     static ORDER_PARTS: OnceLock<Vec<String>> = OnceLock::new();
-    let parts = ORDER_PARTS.get_or_init(|| {
-        raw("OMNI_ORDER_QODER")
-            .unwrap_or("")
-            .split(',')
-            .map(omni_ir::js::trim)
-            .filter(|s| safe(s))
-            .map(str::to_owned)
-            .collect()
-    });
-    let mut out = Vec::new();
-    for name in parts {
-        if let Some(i) = base.iter().position(|(k, _)| k.eq_ignore_ascii_case(name)) {
-            out.push(base.remove(i));
-        }
-    }
-    out.extend(base);
-    out
+    let parts = ORDER_PARTS.get_or_init(|| header_order::names(raw("OMNI_ORDER_QODER"), safe));
+    header_order::by(base, parts)
 }
 
 /// `qoderBodyOrder`: the chat envelope's field vocabulary in the order the

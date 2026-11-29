@@ -29,6 +29,8 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::{Map, Value};
 
+use crate::header_order;
+
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 /// The client release the headers below were captured from.
@@ -75,13 +77,16 @@ fn env(name: &str, fallback: &str) -> String {
 
 /// `muse-build/<version> (interactive; <os>-<arch>; build <commit>)`, with
 /// Rust's own spellings: the Linux x64 binary reports `linux-x86_64`.
-fn user_agent() -> String {
-    let version = env("OMNI_MUSE_CLI_VERSION", CLI_VERSION);
-    let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
-    env(
-        "OMNI_UA_MUSE",
-        &format!("muse-build/{version} (interactive; {os}-{arch}; build {BUILD})"),
-    )
+fn user_agent() -> &'static str {
+    static AGENT: OnceLock<String> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        let version = env("OMNI_MUSE_CLI_VERSION", CLI_VERSION);
+        let (os, arch) = (std::env::consts::OS, std::env::consts::ARCH);
+        env(
+            "OMNI_UA_MUSE",
+            &format!("muse-build/{version} (interactive; {os}-{arch}; build {BUILD})"),
+        )
+    })
 }
 
 /// Captured order of a main-turn `POST /v1/responses`. Both legs share it;
@@ -118,21 +123,16 @@ pub(crate) fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
     let base = vec![
         ("x-client-id".into(), "tbh:tui".into()),
         ("accept".into(), "text/event-stream".into()),
-        ("user-agent".into(), user_agent()),
+        ("user-agent".into(), user_agent().into()),
         ("accept-encoding".into(), ACCEPT_ENCODING.into()),
     ];
-    let parts: Vec<_> = raw("OMNI_ORDER_MUSE")
-        .unwrap_or("")
-        .split(',')
-        .map(omni_ir::js::trim)
-        .filter(|s| safe(s))
-        .collect();
-    let order = if parts.is_empty() {
-        INFERENCE_ORDER
+    static ORDER: OnceLock<Vec<String>> = OnceLock::new();
+    let parts = ORDER.get_or_init(|| header_order::names(raw("OMNI_ORDER_MUSE"), safe));
+    if parts.is_empty() {
+        ordered(base, extra, INFERENCE_ORDER)
     } else {
-        parts.as_slice()
-    };
-    ordered(base, extra, order)
+        ordered(base, extra, parts)
+    }
 }
 
 /// Captured order of the device authorization, device token and key mint
@@ -176,31 +176,13 @@ pub(crate) fn host_of(url: &str) -> Option<String> {
     })
 }
 
-fn ordered(
+fn ordered<S: AsRef<str>>(
     mut base: Vec<(String, String)>,
     extra: Vec<(String, String)>,
-    order: &[&str],
+    order: &[S],
 ) -> Vec<(String, String)> {
-    for pair in extra {
-        if let Some(i) = base
-            .iter()
-            .position(|(k, _): &(String, String)| k.eq_ignore_ascii_case(&pair.0))
-        {
-            if let Some(slot) = base.get_mut(i) {
-                *slot = pair;
-            }
-        } else {
-            base.push(pair);
-        }
-    }
-    let mut out = Vec::new();
-    for name in order {
-        if let Some(i) = base.iter().position(|(k, _)| k.eq_ignore_ascii_case(name)) {
-            out.push(base.remove(i));
-        }
-    }
-    out.extend(base);
-    out
+    header_order::merge(&mut base, extra);
+    header_order::by(base, order)
 }
 
 /// `museBodyOrder`: the captured top-level order of a main turn — `model`,

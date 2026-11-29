@@ -994,3 +994,21 @@ async fn surfaces_an_upstream_rejection_as_a_typed_error() {
     // on a healthy subscription — the symptom the host pairing prevents.
     assert_eq!(err.code(), ErrorCode::QuotaExhausted);
 }
+
+/// With no input item the cache seed is the instructions alone: `firstInput`
+/// is omitted, not `null`.
+#[test]
+fn an_empty_input_keys_the_cache_on_the_instructions_alone() {
+    let req: ChatRequest = serde_json::from_value(json!({
+        "model": "m",
+        "stream": true,
+        "system": [{"type": "text", "text": "only \"system\""}],
+        "messages": []
+    }))
+    .expect("request");
+    let encoded = to_grok_wire(&req, "grok-4.6");
+    assert_eq!(
+        encoded.body["prompt_cache_key"],
+        json!("019d7da6-690b-7e4e-8d62-f412f926d160")
+    );
+}

@@ -19,13 +19,10 @@ const IDENTITY_LINES: [&str; 3] = [
 /// (` cc_prompt_id=…; cc_turn_origin=…; cc_prompt_index=…; cc_turn_index=…;`,
 /// or empty).
 pub fn apply_system(system: &[Value], first_user_text: &str, prompt_fields: &str) -> Vec<Value> {
-    let version = super::profile::env(
-        "OMNI_ANTHROPIC_CLI_VERSION",
-        omni_crypto::cch::DEFAULT_CLI_VERSION,
-    );
+    let version = super::profile::cli_version();
     let suffix = omni_crypto::cch::cc_version_suffix(
         &first_user_text.encode_utf16().collect::<Vec<_>>(),
-        &version,
+        version,
     );
     let billing = format!(
         "{} cc_version={version}.{suffix}; cc_entrypoint=cli; cch={};{prompt_fields}",
