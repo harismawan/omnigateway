@@ -77,7 +77,7 @@ export type QuotaVerdict = "stale" | "unknown" | "ok" | "empty";
  * inferable rate are two ways to have none. A ceiling of zero or below is one
  * nobody stated.
  *
- * Mirrors the verdict branch in `crates/omni-cli/src/quota.rs` (`omni quota`).
+ * Mirrors the verdict branch in `crates/omni-cli/src/commands/quota.rs` (`omni quota`).
  */
 export function quotaVerdict(
   window: Pick<QuotaWindow, "observedAt" | "limit">,
@@ -153,7 +153,7 @@ export function servesTarget(target: TargetAddress, account: ServingAccount): bo
 /**
  * The log levels in rank order, as the gateway's own output names them.
  *
- * Mirrors `rank` in `crates/omni-cli/src/console.rs` (and the level list in
+ * Mirrors `rank` in `crates/omni-cli/src/service/console.rs` (and the level list in
  * `crates/omni-gateway/src/console.rs`).
  */
 export const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;

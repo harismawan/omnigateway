@@ -15,7 +15,7 @@ fn text(v: &J) -> String {
 }
 fn provider(v: &J, color: bool) -> Result<String, String> {
     if matches!(v, J::String(_)) {
-        crate::models::provider(v, color)
+        crate::commands::models::provider(v, color)
     } else {
         Ok(text(v))
     }
@@ -119,7 +119,8 @@ fn mutate(
     if command == "credentials-add-key" {
         if std::io::stdin().is_terminal() {
             secret = String::from_utf16_lossy(
-                &crate::password::secret(&format!("{id} API key: ")).map_err(|e| (1, e))?,
+                &crate::commands::password::secret(&format!("{id} API key: "))
+                    .map_err(|e| (1, e))?,
             );
         } else {
             let mut bytes = Vec::new();
@@ -247,7 +248,7 @@ fn mutate(
                     v => {
                         return Err((
                             1,
-                            crate::models::method_error(
+                            crate::commands::models::method_error(
                                 "model.targets.some",
                                 "(target) => target.credentialId === id",
                                 prop(v, "some"),
@@ -344,7 +345,7 @@ pub fn run(
     positional: &[String],
 ) -> Result<String, (u8, String)> {
     if command == "credentials-refresh" {
-        return crate::oauth::refresh(flags, positional);
+        return crate::commands::oauth::refresh(flags, positional);
     }
     if matches!(
         command,
@@ -405,7 +406,7 @@ pub fn run(
                 })
                 .collect::<Result<Vec<_>, String>>()
                 .map_err(|e| (1, e))?;
-            return Ok(crate::models::table(
+            return Ok(crate::commands::models::table(
                 &[
                     "ID", "PROVIDER", "LABEL", "AUTH", "TIER", "WEIGHT", "STATE", "EXPIRES",
                 ],
@@ -528,7 +529,7 @@ pub fn run(
                 return Ok(if rendered.is_empty() {
                     "every credential is healthy".into()
                 } else {
-                    crate::models::table(
+                    crate::commands::models::table(
                         &["CREDENTIAL", "MODEL", "BREAKER", "FAILS", "LAST USED"],
                         &[3],
                         rendered,

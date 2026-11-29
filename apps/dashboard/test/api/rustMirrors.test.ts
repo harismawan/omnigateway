@@ -141,7 +141,10 @@ test("the nominal window lengths are the store crate's", () => {
 
 test("the log levels rank as the CLI's console reader ranks them", () => {
   // No named Rust constant: `rank` is a match on the level name.
-  const body = owned("crates/omni-cli/src/console.rs", /fn rank\(s: &str\) -> usize \{([^}]*)\}/);
+  const body = owned(
+    "crates/omni-cli/src/service/console.rs",
+    /fn rank\(s: &str\) -> usize \{([^}]*)\}/,
+  );
   const ranks = Object.fromEntries(
     [...body.matchAll(/"(\w+)" => (\d+),/g)].map((m) => [m[1] ?? "", Number(m[2])]),
   );

@@ -158,7 +158,8 @@ pub fn connect(flags: &HashMap<String, String>, args: &[String]) -> Result<Strin
             );
             let code = if std::io::stdin().is_terminal() {
                 String::from_utf16_lossy(
-                    &crate::password::secret("Paste the code or callback URL: ").map_err(error)?,
+                    &crate::commands::password::secret("Paste the code or callback URL: ")
+                        .map_err(error)?,
                 )
             } else {
                 let mut bytes = Vec::new();

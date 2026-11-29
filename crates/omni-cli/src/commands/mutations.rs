@@ -48,7 +48,7 @@ pub fn run(
             .filter(|v| v.contains('\0'))
             .map(|v| v.replacen("limit\0", "set\0", usize::from(v.starts_with("limit\0"))))
             .collect();
-        let limits = crate::limits::edit(&serde_json::json!({}), &entries)
+        let limits = crate::commands::limits::edit(&serde_json::json!({}), &entries)
             .map_err(|(code, e)| (code, e.replace("--set", "--limit")))?;
         let store = crate::context::open(flags).map_err(fail)?;
         let expiry = flags
@@ -144,7 +144,7 @@ pub fn run(
             } else {
                 listing.limits_js[index].clone()
             };
-            let limits = crate::limits::edit_lossless(&existing, allow)?;
+            let limits = crate::commands::limits::edit_lossless(&existing, allow)?;
             let normalized = omni_control::api::lossy(&limits);
             listing
                 .capture_mutation(&store, id, now, "limits", normalized, || {
@@ -290,7 +290,7 @@ pub fn run(
     );
     Ok(match command {
         "limits" => {
-            let text = crate::limits::human(key, &head);
+            let text = crate::commands::limits::human(key, &head);
             if key["limits"].is_null() {
                 text.replacen("limits unreadable", &paint(31, "limits unreadable"), 1)
             } else {

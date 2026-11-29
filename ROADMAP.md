@@ -81,7 +81,7 @@ probe failure never disables a credential.
 **Estimated scope:** 2–4 days
 
 Evidence: `crates/omni-control/src/quota/runtime.rs`, `crates/omni-gateway/src/quota.rs`,
-`crates/omni-cli/src/quota_operations.rs`.
+`crates/omni-cli/src/commands/quota_operations.rs`.
 
 ### 6. Bounded scheduled OAuth refresh
 

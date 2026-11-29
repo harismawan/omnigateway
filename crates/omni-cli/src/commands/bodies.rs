@@ -1,4 +1,4 @@
-use crate::observability::{Error, Flags, color, emit, fail, table, text, usage};
+use crate::commands::observability::{Error, Flags, color, emit, fail, table, text, usage};
 use serde_json::Value;
 fn bytes(n: usize) -> String {
     if n < 1024 {
@@ -99,7 +99,7 @@ pub fn run(flags: &Flags, positional: &[String]) -> Result<(), Error> {
         for a in attempts {
             let mut row = vec![
                 label(format!("ATTEMPT {}", text(&a["attempt"])), a),
-                crate::quota::provider(flags, &text(&a["provider"])),
+                crate::commands::quota::provider(flags, &text(&a["provider"])),
                 payload(&a["request"]),
                 payload(&a["response"]),
             ];
@@ -143,7 +143,7 @@ pub fn run(flags: &Flags, positional: &[String]) -> Result<(), Error> {
                 let name = format!(
                     "ATTEMPT {} {}",
                     text(&a["attempt"]),
-                    crate::quota::provider(flags, &text(&a["provider"]))
+                    crate::commands::quota::provider(flags, &text(&a["provider"]))
                 );
                 sections.push(block(
                     flags,

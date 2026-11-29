@@ -1,4 +1,4 @@
-use crate::observability::{Error, Flags, emit, fail, table, text};
+use crate::commands::observability::{Error, Flags, emit, fail, table, text};
 use serde_json::{Value, json};
 use std::io::{IsTerminal, Write};
 struct CliHost {
@@ -154,7 +154,7 @@ fn prepare(
     {
         let mut quiet = flags.clone();
         quiet.insert("json".into(), "true".into());
-        crate::oauth::refresh(&quiet, &[id.into()])?;
+        crate::commands::oauth::refresh(&quiet, &[id.into()])?;
     }
     let a = account(&store, id)?;
     let token = token(&store, &key, id)?;

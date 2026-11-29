@@ -1,28 +1,15 @@
 #![forbid(unsafe_code)]
 mod args;
-mod bodies;
-mod console;
+mod commands;
 mod context;
-mod credentials;
-mod database;
 mod date;
-mod doctor;
-mod health;
-mod limits;
-mod models;
-mod mutations;
-mod oauth;
-mod observability;
 mod output;
-mod password;
-mod process;
-mod quota;
-mod quota_operations;
 mod registry;
 mod service;
-mod settings;
-mod setup;
-mod status;
+use commands::{
+    credentials, database, health, models, mutations, oauth, observability, password, settings,
+    setup, status,
+};
 use std::{io::IsTerminal, process::ExitCode};
 
 pub fn run(argv: Vec<String>) -> ExitCode {

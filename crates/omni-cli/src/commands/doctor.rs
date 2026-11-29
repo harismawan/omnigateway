@@ -1,6 +1,6 @@
 use crate::{
-    console::{Source, hint, source},
     context::Context,
+    service::console::{Source, hint, source},
 };
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -22,7 +22,7 @@ pub(crate) fn report(
     ctx: Context,
     flags: &HashMap<String, String>,
 ) -> Result<(Value, String), String> {
-    let process = crate::status::service_status(&ctx, flags)?;
+    let process = crate::commands::status::service_status(&ctx, flags)?;
     let source = source(&ctx, flags);
     let console_hint = hint(&source);
     let console = match source {

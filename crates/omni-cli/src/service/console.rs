@@ -1,5 +1,5 @@
 //! Bounded reverse-tail reader, independent of gateway/lifecycle ownership.
-use crate::observability::{Error, Flags, color, emit, fail, number, usage, write};
+use crate::commands::observability::{Error, Flags, color, emit, fail, number, usage, write};
 use serde_json::{Value, json};
 use std::{
     io::{Read, Seek, SeekFrom},

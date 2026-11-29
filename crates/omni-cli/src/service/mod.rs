@@ -1,4 +1,6 @@
 //! Local process supervision. Gateway business/lifecycle logic stays in the server.
+pub(crate) mod console;
+pub(crate) mod process;
 use crate::context::Context;
 use serde_json::{Value, json};
 use std::{
@@ -137,7 +139,7 @@ fn healthy(base: &str) -> bool {
     })
 }
 fn start(ctx: &Context, flags: &Flags, base: &str) -> Result<Value, String> {
-    let status = crate::status::service_status(ctx, flags)?;
+    let status = crate::commands::status::service_status(ctx, flags)?;
     let (supervisor, pid) = if unit(flags).exists() {
         action(flags, "start")?;
         ("systemd", Value::Null)
@@ -209,7 +211,7 @@ fn terminate(
     Ok(())
 }
 fn stop(ctx: &Context, flags: &Flags) -> Result<Value, String> {
-    let status = crate::status::service_status(ctx, flags)?;
+    let status = crate::commands::status::service_status(ctx, flags)?;
     if unit(flags).exists() {
         action(flags, "stop")?;
         return Ok(json!({"supervisor":"systemd","stopped":true}));
@@ -217,7 +219,12 @@ fn stop(ctx: &Context, flags: &Flags) -> Result<Value, String> {
     let Some(pid) = status["pid"].as_f64() else {
         return Ok(json!({"supervisor":"none","stopped":false}));
     };
-    terminate(pid, crate::process::alive, signal, std::thread::sleep)?;
+    terminate(
+        pid,
+        crate::service::process::alive,
+        signal,
+        std::thread::sleep,
+    )?;
     fs::remove_file(state(ctx).join("gateway.pid")).map_err(|e| e.to_string())?;
     Ok(json!({"supervisor":"pidfile","stopped":true}))
 }
@@ -229,7 +236,7 @@ fn run_inner(command: &str, flags: &Flags) -> Result<Result<String, (u8, String)
     let json_output = flags.contains_key("json");
     let (value, human) = match command {
         "doctor" => {
-            let (value, human) = crate::doctor::report(ctx, flags)?;
+            let (value, human) = crate::commands::doctor::report(ctx, flags)?;
             (value, human)
         }
         "start" | "restart" => {
@@ -280,7 +287,7 @@ fn run_inner(command: &str, flags: &Flags) -> Result<Result<String, (u8, String)
                     if value["supervisor"] == "systemd" {
                         "journalctl -u omnigateway.service".into()
                     } else {
-                        crate::status::service_status(&ctx, flags)?["logFile"]
+                        crate::commands::status::service_status(&ctx, flags)?["logFile"]
                             .as_str()
                             .unwrap_or_default()
                             .to_owned()
@@ -350,7 +357,7 @@ fn run_inner(command: &str, flags: &Flags) -> Result<Result<String, (u8, String)
         }
         "service-uninstall" => {
             if !flags.contains_key("yes") {
-                crate::database::confirm(&format!(
+                crate::commands::database::confirm(&format!(
                     "remove the {} systemd unit for {}?",
                     if flags.contains_key("system") {
                         "system"

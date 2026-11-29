@@ -1,5 +1,5 @@
 //! CLI snapshot projection; provider operations use the shared control quota host.
-use crate::observability::{Error, Flags, color, emit, fail, table, text, usage};
+use crate::commands::observability::{Error, Flags, color, emit, fail, table, text, usage};
 use serde_json::{Value, json};
 pub fn provider(flags: &Flags, id: &str) -> String {
     let tone = omni_control::catalog::descriptor(id)
@@ -168,7 +168,7 @@ pub fn run(command: &str, flags: &Flags, positional: &[String]) -> Result<(), Er
     let raw = omni_control::credentials::cli_rows(&store).map_err(fail)?;
     let accounts = raw.iter().map(omni_control::api::lossy).collect::<Vec<_>>();
     if command != "quota" {
-        return crate::quota_operations::run(command, flags, positional);
+        return crate::commands::quota_operations::run(command, flags, positional);
     }
     let now = chrono::Utc::now().timestamp_millis() as f64;
     let poll = store.get_settings().map_err(fail)?.quota_poll_interval_ms;

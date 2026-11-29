@@ -56,7 +56,7 @@ pub(crate) fn service_status(
             }
         };
         if let Some(id) = p
-            && !crate::process::alive(id)
+            && !crate::service::process::alive(id)
         {
             std::fs::remove_file(&file).map_err(|e| e.to_string())?;
             p = None;

@@ -228,10 +228,10 @@ fn log_table(flags: &Flags, rows: &[Value]) -> String {
 }
 pub fn run(command: &str, flags: &Flags, positional: &[String]) -> Result<String, Error> {
     match command {
-        "console" => crate::console::run(flags, false)?,
-        "logs" if flags.contains_key("service") => crate::console::run(flags, true)?,
-        "bodies" => crate::bodies::run(flags, positional)?,
-        c if c.starts_with("quota") => crate::quota::run(command, flags, positional)?,
+        "console" => crate::service::console::run(flags, false)?,
+        "logs" if flags.contains_key("service") => crate::service::console::run(flags, true)?,
+        "bodies" => crate::commands::bodies::run(flags, positional)?,
+        c if c.starts_with("quota") => crate::commands::quota::run(command, flags, positional)?,
         _ => {
             let store = crate::context::open(flags).map_err(fail)?;
             let raw = query(flags)?;

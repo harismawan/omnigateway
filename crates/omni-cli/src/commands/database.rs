@@ -14,7 +14,7 @@ pub fn run(
             if !to.starts_with("postgres") {
                 return Err("--to must be a postgres:// URL".into());
             }
-            if crate::status::service_status(&ctx, flags)?["running"] == true {
+            if crate::commands::status::service_status(&ctx, flags)?["running"] == true {
                 return Err("a gateway is running against this installation; run omni stop first, so the copy misses nothing it is writing".into());
             }
             if !flags.contains_key("yes") {
@@ -44,7 +44,7 @@ pub fn run(
         });
     }
     if command == "db-restore" {
-        let running = crate::status::service_status(&ctx, flags)?;
+        let running = crate::commands::status::service_status(&ctx, flags)?;
         if running["running"] == true {
             let supervisor = running["supervisor"].as_str().unwrap_or("none");
             let who = match running["pid"].as_f64() {
