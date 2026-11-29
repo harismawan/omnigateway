@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 //! Claude Code literals held against a sanitized capture of the real client
-//! (`fixtures/claude-code-2.1.332.json`, procedure in `scripts/claude-capture/`).
+//! (`fixtures/claude-code-2.1.332.json`, procedure in `scripts/capture/claude/`).
 //! Only what the gateway claims to reproduce is pinned; the fixture's `notSent`
 //! and `notReproduced` list what it deliberately leaves out.
 use omni_providers::anthropic::codec::AnthropicCodec;

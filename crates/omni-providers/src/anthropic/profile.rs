@@ -70,7 +70,7 @@ mod tests {
 /// The Claude Code 2.1.332 interactive TUI's own headers, in its wire order.
 ///
 /// Captured 2026-11-28 from the real client against a local recorder
-/// (`scripts/claude-capture/`, fixture
+/// (`scripts/capture/claude/`, fixture
 /// `tests/fixtures/claude-code-2.1.332.json`), API-key and OAuth legs, in the
 /// shape it sends to api.anthropic.com. These are the values every request
 /// shares; the codec adds the per-request ones in their captured positions:

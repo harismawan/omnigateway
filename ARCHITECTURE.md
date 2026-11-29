@@ -387,7 +387,7 @@ client, as the App and CLI sent them.
 
 The OpenAI OAuth leg is the Codex surface and wears Codex 0.172.0's captured fingerprint
 (`tests/fixtures/codex-0.172.0.json`, `openai_fingerprint_literals.rs`); it moves only with a new
-capture (`scripts/codex-capture/README.md`). The Anthropic leg wears Claude Code 2.1.332's
+capture (`scripts/capture/codex/README.md`). The Anthropic leg wears Claude Code 2.1.332's
 interactive-TUI fingerprint (`tests/fixtures/claude-code-2.1.332.json`,
 `anthropic_fingerprint_literals.rs`): request line, headers, the billing line with its prompt
 fields, and a per-conversation session family constructed in `anthropic/identity.rs` and keyed by
@@ -396,7 +396,7 @@ serializes the body last and `omni_crypto::cch::sign_anthropic_body` writes the 
 as the client's runtime would (pinned against the 2.1.332 binary by
 `omni-crypto/tests/data/cch.json`); the one later rewrite, the guardrail judge's surrogate restore,
 re-signs through `omni_providers::adapter::rewrite_sealed_body`. It moves only with a new capture
-(`scripts/claude-capture/README.md`). `custom` is the
+(`scripts/capture/claude/README.md`). `custom` is the
 operator-supplied OpenAI-compatible
 provider: the credential names the origin and protocol (chat or responses), which travels in
 decode state because the response cannot reveal it.

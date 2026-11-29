@@ -1,5 +1,5 @@
 //! The agent turn against the App 2.36.0 capture (`fixtures/antigravity-2.36.0.json`,
-//! `scripts/antigravity-capture`, 2026-11-28).
+//! `scripts/capture/antigravity`, 2026-11-28).
 
 #[test]
 fn matches_app_headers_and_envelope_order_but_keeps_gateway_request_id() {

@@ -6,7 +6,7 @@
 //! loopback TLS recorder — the client's default route to `api.meta.ai` and
 //! `auth.meta.com`, not a `--base-url` override — with a synthetic `muse
 //! login` for the OAuth leg and a synthetic `META_API_KEY` for the API-key
-//! leg (`scripts/muse-capture/`, fixture
+//! leg (`scripts/capture/muse/`, fixture
 //! `tests/fixtures/muse-code-1.4.25.json`). Every header name, value and
 //! position below is from that capture, as are the auth requests' shapes in
 //! `auth_headers`. Constructed rather than captured: the session id values

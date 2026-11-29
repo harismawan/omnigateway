@@ -1,6 +1,6 @@
 //! Bootstrap (`loadCodeAssist`, `onboardUser`) and quota
 //! (`retrieveUserQuotaSummary`) in the App 2.36.0 / CLI 1.5.19 shape captured on
-//! 2026-11-28 (`scripts/antigravity-capture`, `fixtures/antigravity-2.36.0.json`):
+//! 2026-11-28 (`scripts/capture/antigravity`, `fixtures/antigravity-2.36.0.json`):
 //! `daily-cloudcode-pa`, the Hub UA, no `Accept`, `tierId`, and the App's Go
 //! JSON spacing. Then the Google OAuth calls in Go's default-client shape.
 use omni_providers::antigravity::oauth::{load_request, onboard_request};

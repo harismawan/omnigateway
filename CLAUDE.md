@@ -122,7 +122,7 @@ pinned by `test/lib/domain.test.ts` on the Rust cases:
   the process captured once), no deep clone to hash or reorder, no scan per byte or per header
   that a single pass or `memchr` can replace, nothing that grows faster than the body.
 - A change to that path reports its cost against `main`: `provider_pipeline_perf` (stream, per
-  event) and `scripts/bench-rounds.sh` + `bench-compare.ts` (whole gateway, per request; method in
+  event) and `scripts/bench/rounds.sh` + `compare.ts` (whole gateway, per request; method in
   `docs/benchmarks/provider-matrix.md`). A fingerprint or feature that adds per-request work says
   how much. Pin for the signing hot spot: `omni-crypto/tests/cch_cost.rs`.
 
@@ -233,7 +233,7 @@ checks every catalog key.
 ### Client fingerprints
 
 - Each captured fingerprint (Codex, Claude Code, Antigravity, Grok, Kimi, Kilo, Qoder, Muse) moves
-  version and shape together, only from a new capture (`scripts/*-capture/`). Pins:
+  version and shape together, only from a new capture (`scripts/capture/<client>/`). Pins:
   `omni-providers/tests/fixtures/<client>-<version>.json` + its `*_fingerprint*.rs` test.
 - Upstream ids derived from a conversation are keyed per credential (`providerData.idSalt`, else
   the secret); a client-supplied UUID passes through.
