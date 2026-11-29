@@ -5,7 +5,7 @@
 //! before that point contributes no provider and is
 //! only a failure note, which catalog and put never print. Plugin code is never
 //! read or run here.
-use crate::settings_value::get;
+use crate::settings::value::get;
 use omni_ir::jsjson::JsValue;
 use std::path::{Path, PathBuf};
 
@@ -210,7 +210,9 @@ pub fn provider_plugins(root: &Path) -> Vec<String> {
             let Ok(bytes) = std::fs::read(home.join("omni-plugin.json")) else {
                 return false;
             };
-            let Ok(manifest) = crate::operator_json::parse(&String::from_utf8_lossy(&bytes)) else {
+            let Ok(manifest) =
+                crate::support::operator_json::parse(&String::from_utf8_lossy(&bytes))
+            else {
                 return false;
             };
             let Some(capabilities) = manifest_capabilities(&manifest) else {
@@ -255,7 +257,7 @@ pub fn doctor_metadata(root: &Path) -> Option<serde_json::Value> {
     paths.sort();
     Some(serde_json::Value::Array(paths.into_iter().map(|path| {
         let id=path.file_name().unwrap_or_default().to_string_lossy().into_owned();
-        let manifest=std::fs::read_to_string(path.join("omni-plugin.json")).ok().and_then(|s|crate::operator_json::parse(&s).ok());
+        let manifest=std::fs::read_to_string(path.join("omni-plugin.json")).ok().and_then(|s|crate::support::operator_json::parse(&s).ok());
         let valid=manifest.as_ref().is_some_and(|m| manifest_capabilities(m).is_some());
         let manifest=manifest.as_ref().and_then(omni_ir::jsjson::stringify).and_then(|s|serde_json::from_str::<serde_json::Value>(&s).ok()).unwrap_or(serde_json::Value::Null);
         let field=|key:&str|manifest.get(key).cloned().unwrap_or(serde_json::Value::Null);
@@ -266,7 +268,7 @@ pub fn doctor_metadata(root: &Path) -> Option<serde_json::Value> {
 #[cfg(test)]
 mod tests {
     fn caps(raw: &str) -> Option<Vec<String>> {
-        super::manifest_capabilities(&crate::operator_json::parse(raw).expect("JSON"))
+        super::manifest_capabilities(&crate::support::operator_json::parse(raw).expect("JSON"))
             .map(|c| c.into_iter().map(str::to_owned).collect())
     }
 
@@ -327,6 +329,6 @@ mod tests {
                 .is_none()
         );
         // readFileSync keeps a BOM, which JSON.parse refuses.
-        assert!(crate::operator_json::parse("\u{feff}{}").is_err());
+        assert!(crate::support::operator_json::parse("\u{feff}{}").is_err());
     }
 }

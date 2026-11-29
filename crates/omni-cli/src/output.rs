@@ -117,7 +117,7 @@ pub fn human(
         .zip(&listing.limits_js)
         .enumerate()
     {
-        let models = omni_control::operator_json::models(allowlist)?;
+        let models = omni_control::support::operator_json::models(allowlist)?;
         let limits = if k["limits"].is_null() {
             paint(color, false, "unreadable")
         } else {
@@ -126,7 +126,7 @@ pub fn human(
             // Every override, a lone-surrogate name included (it prints as
             // U+FFFD), in JS own-key order.
             if let Some(jsjson::JsValue::Object(models)) =
-                omni_control::settings_value::get(exact, "models")
+                omni_control::settings::value::get(exact, "models")
             {
                 for i in omni_control::api::js_order(models) {
                     let (model, v) = &models[i];
@@ -147,7 +147,7 @@ pub fn human(
         let state = if !matches!(listing.cell(index, "revokedAt"), jsjson::JsValue::Null) {
             "revoked"
         } else if !matches!(listing.cell(index, "expiresAt"), jsjson::JsValue::Null)
-            && omni_control::cli_cell::scalar_number(listing.cell(index, "expiresAt"))
+            && omni_control::support::cli_cell::scalar_number(listing.cell(index, "expiresAt"))
                 .partial_cmp(&(now as f64))
                 != Some(std::cmp::Ordering::Greater)
         {
@@ -156,9 +156,9 @@ pub fn human(
             "active"
         };
         rows.push(vec![
-            omni_control::cli_cell::table_text(listing.cell(index, "id"))?,
-            omni_control::cli_cell::table_text(listing.cell(index, "label"))?,
-            omni_control::cli_cell::table_text(listing.cell(index, "prefix"))?,
+            omni_control::support::cli_cell::table_text(listing.cell(index, "id"))?,
+            omni_control::support::cli_cell::table_text(listing.cell(index, "label"))?,
+            omni_control::support::cli_cell::table_text(listing.cell(index, "prefix"))?,
             models,
             limits,
             if k["bodyLoggingOptOut"] == true {

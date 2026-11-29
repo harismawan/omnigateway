@@ -10,8 +10,8 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
 use bytes::Bytes;
-use omni_gateway::dispatch::Deps;
-use omni_gateway::load::{LoadRegistry, Probes};
+use omni_gateway::inference::dispatch::Deps;
+use omni_gateway::inference::load::{LoadRegistry, Probes};
 use omni_gateway_core::snapshot::SnapshotHolder;
 use omni_providers::http::{
     Headers, HttpClient, HttpError, HttpRequest, HttpResponse, ResponseBody,
@@ -204,7 +204,7 @@ pub fn harness(f: &Fixture, replies: Vec<Reply>) -> Harness {
     let writer = Writer::spawn(&f.path, WriterConfig::default()).expect("writer");
     let script = Script::new(replies);
     let deps = Arc::new(Deps {
-        refresher: Arc::new(omni_gateway::refresh::Refresher::new(
+        refresher: Arc::new(omni_gateway::oauth::refresh::Refresher::new(
             Arc::new(omni_store::Store::Sqlite {
                 store: Arc::new(std::sync::Mutex::new(store)),
                 path: f.path.clone(),
@@ -212,7 +212,7 @@ pub fn harness(f: &Fixture, replies: Vec<Reply>) -> Harness {
             }),
             key(),
             script.clone(),
-            omni_gateway::clock::now_ms,
+            omni_gateway::runtime::clock::now_ms,
         )),
         http: script.clone(),
         writer: writer.handle(),
@@ -222,8 +222,8 @@ pub fn harness(f: &Fixture, replies: Vec<Reply>) -> Harness {
         providers: omni_router::Providers::builtin(),
         health: std::sync::Arc::default(),
         shared_health: None,
-        telemetry: Arc::new(omni_gateway::telemetry::Telemetry::disabled()),
-        now: omni_gateway::clock::now_ms,
+        telemetry: Arc::new(omni_gateway::observability::telemetry::Telemetry::disabled()),
+        now: omni_gateway::runtime::clock::now_ms,
         rand: || 0.0,
     });
     Harness {

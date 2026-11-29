@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use omni_gateway::stream_codec::{Codec, Event, accept, encode};
+use omni_gateway::push::codec::{Codec, Event, accept, encode};
 
 fn frame(op: u8, fin: bool, data: &[u8]) -> Vec<u8> {
     let mut out = encode(op, data);
@@ -170,7 +170,7 @@ fn additional_frozen_reason_bytes() {
             "Received invalid close payload",
         ),
     ] {
-        let mut codec = omni_gateway::stream_codec::Codec::new(1024);
+        let mut codec = omni_gateway::push::codec::Codec::new(1024);
         codec.feed(&raw).expect("bounded feed");
         assert_eq!(codec.next_event(), Err(1002));
         assert_eq!(codec.error_reason, reason);

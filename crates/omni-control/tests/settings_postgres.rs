@@ -1,13 +1,13 @@
 //! The retired `ponytailMode` strip on Postgres: a stored blob carrying it
 //! reads back without it, and a `PUT` carrying it succeeds and ignores it.
-//! The strip is control-layer (`settings_value::decode`); the store itself
+//! The strip is control-layer (`settings::value::decode`); the store itself
 //! echoes unknown keys on purpose.
 //!
 //! Needs `OMNI_TEST_DATABASE_URL`; skips without it, and fails instead under
 //! `OMNI_TEST_REQUIRE_PG=1`. Runs in a database of its own, dropped at the end.
 
 use omni_control::api::{put_settings_postgres, settings_postgres};
-use omni_control::settings_value::{get, set};
+use omni_control::settings::value::{get, set};
 use omni_ir::jsjson::{JsValue, parse_js};
 use omni_store::pg::{PgConfig, PgStore};
 

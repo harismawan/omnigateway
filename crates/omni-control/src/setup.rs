@@ -1,8 +1,8 @@
 //! Agent configuration shared by the reader endpoint and the local CLI.
 use crate::{
     api::Failure,
-    operator_json,
-    settings_value::{get, set, shallow},
+    settings::value::{get, set, shallow},
+    support::operator_json,
 };
 use omni_ir::jsjson::{JsValue as V, stringify_pretty, to_string};
 use omni_store::SqliteStore;
@@ -140,7 +140,7 @@ pub fn describe_models(models: &[V], credentials: &[V]) -> Result<Vec<ModelDescr
             let opencode = describe(model, credentials)?;
             let id = match get(model, "id").expect("model id") {
                 V::Null => String::new(),
-                id => crate::cli_cell::scalar_string(id),
+                id => crate::support::cli_cell::scalar_string(id),
             };
             Ok(ModelDescription { id, opencode })
         })

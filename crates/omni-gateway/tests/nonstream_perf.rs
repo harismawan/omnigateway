@@ -72,7 +72,7 @@ async fn custom_buffered_request_ns() {
         ),
         bytes::Bytes::from_static(b"data: [DONE]\n\n"),
     ]);
-    let deps = Arc::new(omni_gateway::dispatch::Deps {
+    let deps = Arc::new(omni_gateway::inference::dispatch::Deps {
         http: Arc::new(replay),
         ..Arc::try_unwrap(deps).unwrap_or_else(|_| panic!("sole owner"))
     });
@@ -93,9 +93,9 @@ async fn custom_buffered_request_ns() {
                 &mut opts,
             )
             .expect("ingest");
-            let mut d = omni_gateway::dispatch::dispatch(
+            let mut d = omni_gateway::inference::dispatch::dispatch(
                 deps.clone(),
-                omni_gateway::dispatch::Request {
+                omni_gateway::inference::dispatch::Request {
                     request: ingested.request,
                     request_id: format!("perf-{n}"),
                     api_key_id: Some("k1".into()),

@@ -188,7 +188,7 @@ if [ "$IS_ROOT" = 1 ]; then
 else
   DATA_DIR=${XDG_DATA_HOME:-$HOME/.local/share}/omnigateway
   BIN_DIR=$HOME/.local/bin
-  # The CLI hardcodes these paths (omni-cli context.rs / service.rs unit);
+  # The CLI hardcodes these paths (omni-cli context.rs / service/mod.rs unit);
   # XDG_CONFIG_HOME must not fork the script away from them.
   UNIT_FILE=$HOME/.config/systemd/user/omnigateway.service
 fi

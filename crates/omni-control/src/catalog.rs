@@ -6,7 +6,7 @@
 //! model auth, capabilities and presentation. Gateway routing keeps its own
 //! registry, so listing a provider here does not make its codec available.
 //! Plugin providers are installation state and are not represented.
-use crate::settings_value::get;
+use crate::settings::value::get;
 use omni_ir::jsjson::JsValue;
 use std::sync::OnceLock;
 
@@ -15,7 +15,8 @@ pub const DATA: &str = include_str!("../data/provider-catalog.json");
 /// Every built-in descriptor, in `Object.entries` order.
 pub fn descriptors() -> &'static [(Vec<u16>, JsValue)] {
     static PARSED: OnceLock<JsValue> = OnceLock::new();
-    match PARSED.get_or_init(|| crate::operator_json::parse(DATA).expect("generated JSON")) {
+    match PARSED.get_or_init(|| crate::support::operator_json::parse(DATA).expect("generated JSON"))
+    {
         JsValue::Object(entries) => entries,
         _ => unreachable!("generated catalog is an object"),
     }

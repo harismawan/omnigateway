@@ -13,7 +13,7 @@ This file is a backlog, not a promise. An item earns a
 
 `README.md` says snapshots are manual and local: *"Nothing takes one on a schedule."*
 
-The maintenance loop in `crates/omni-gateway/src/maintenance.rs` already runs on an
+The maintenance loop in `crates/omni-gateway/src/runtime/maintenance.rs` already runs on an
 interval and already *prunes* snapshots against `keepLatest` — it has simply never
 taken one. The change is an interval plus a `createSnapshot` call inside machinery
 that exists, with retention already written.

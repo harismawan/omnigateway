@@ -22,7 +22,7 @@ import { type LiveConnection, LiveProvider } from "./live.tsx";
  * The console's one push socket, and the only place this app opens one.
  *
  * One connection per tab, multiplexed over topics — see
- * `crates/omni-gateway/src/stream.rs` for the frames. Three things hang off
+ * `crates/omni-gateway/src/push/protocol.rs` for the frames. Three things hang off
  * it: `res:*` frames become `invalidateQueries` calls, `stream:*` frames are
  * handed to whoever is rendering that topic, and the connection's own state
  * becomes the `LiveConnection` that `cadence(ms, topic)` reads to decide

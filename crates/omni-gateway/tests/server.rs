@@ -804,7 +804,7 @@ async fn cluster_listener_uses_postgres_without_opening_a_sqlite_shadow() {
     )
     .expect("epoch millis");
     let window = serde_json::json!({"windowType":"daily","used":5,"limit":20,"resetsAt":observed+3_600_000,"windowMs":86_400_000});
-    omni_control::quota_ops::save_postgres(pg, id, &[window], observed)
+    omni_control::quota::ops::save_postgres(pg, id, &[window], observed)
         .await
         .expect("persistent observation");
     for (route, rows) in [
@@ -1467,7 +1467,7 @@ async fn exhausted_persisted_budget_rejects_first_request_after_boot() {
     let f = fixture(&["c0"]);
     add_key(&f.path, "kp", KEY, ",limits", ",'{\"tokens\":{\"5h\":1}}'");
     let db = rusqlite::Connection::open(&f.path).expect("db");
-    db.execute("INSERT INTO request_logs (id,at,api_key_id,requested_model,status,duration_ms,input_tokens,state) VALUES ('old',?,'kp','m1',200,0,10,'done')",[omni_gateway::clock::now_ms()]).expect("persisted usage");
+    db.execute("INSERT INTO request_logs (id,at,api_key_id,requested_model,status,duration_ms,input_tokens,state) VALUES ('old',?,'kp','m1',200,0,10,'done')",[omni_gateway::runtime::clock::now_ms()]).expect("persisted usage");
     let env = [
         ("OMNI_ENCRYPTION_KEY".into(), ENC.into()),
         ("OMNI_DB_PATH".into(), f.path.to_str().expect("path").into()),
@@ -1992,7 +1992,7 @@ async fn a_body_over_the_limit_is_the_dialect_s_invalid_request() {
     let auth = bearer(&g);
     let big = format!(
         "{{\"model\":\"m1\",\"x\":\"{}\"}}",
-        "a".repeat(omni_gateway::server::BODY_LIMIT)
+        "a".repeat(omni_gateway::http::server::BODY_LIMIT)
     );
     let (s, _, b) = call(
         &g.base,
