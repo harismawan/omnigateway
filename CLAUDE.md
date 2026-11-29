@@ -381,7 +381,10 @@ Translation invariants:
   `screening.rs` `restore_escapes`). Pins: `omni-crypto/tests/vectors.rs`
   `cch_matches_the_claude_code_runtime`,
   `crates/omni-providers/tests/anthropic_fingerprint_literals.rs`, `anthropic_codec.rs`
-  `a_stored_id_salt_keys_the_ids_across_access_tokens`.
+  `a_stored_id_salt_keys_the_ids_across_access_tokens`. Signing runs on every Anthropic request:
+  linear, and needles found by `memchr::memmem`, never a per-quote scan. Pin:
+  `omni-crypto/tests/cch_cost.rs` (ratio to a hash; meaningful only because the root `Cargo.toml`
+  optimises `omni-crypto` and `memchr` in dev).
 - Captured client fingerprints (Codex, Claude Code, Antigravity, Grok, Kimi, Kilo, Qoder, Muse)
   move version and shape together, only with a new capture (harnesses: `scripts/*-capture/`).
   Pins: `crates/omni-providers/tests/fixtures/<client>-<version>.json` (Kilo: `kilo_codec.rs`;

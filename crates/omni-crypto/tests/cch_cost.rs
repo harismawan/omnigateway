@@ -53,3 +53,35 @@ fn unclosed_arrays_inside_strings_stay_linear() {
     let body = body_with_input(r#""fallbacks":[""max_tokens":2,\"#, 5 << 20);
     signs_within(&body, Duration::from_secs(2));
 }
+
+/// A JSON-dense history, as a long Claude Code conversation is. Every needle
+/// but one starts with `"`, so a search that stops at each quote to compare
+/// the rest reads such a body many times over: it took about 37 hashes' worth
+/// against 3.5 for the vectorised one (dev profile, which optimises
+/// `omni-crypto` for this, see the root `Cargo.toml`). Held against a hash of
+/// the same bytes, measured alternately in one process, so the bound follows
+/// the machine and its load rather than a wall clock.
+#[test]
+fn a_quote_dense_body_signs_within_a_few_hashes_of_its_bytes() {
+    let block = r#"{"type":"text","text":"read the file"},{"type":"tool_use","id":"toolu_01","name":"Read","input":{"file_path":"/src/lib.rs","limit":200}},"#;
+    let body = body_with_input(block, 4 << 20);
+    let (mut hash, mut sign) = (Duration::MAX, Duration::MAX);
+    for _ in 0..7 {
+        let started = Instant::now();
+        std::hint::black_box(omni_crypto::cloak::xxh64(
+            std::hint::black_box(body.as_bytes()),
+            0,
+        ));
+        hash = hash.min(started.elapsed());
+        let started = Instant::now();
+        std::hint::black_box(omni_crypto::cch::sign_anthropic_body(std::hint::black_box(
+            &body,
+        )));
+        sign = sign.min(started.elapsed());
+    }
+    let ratio = sign.as_secs_f64() / hash.as_secs_f64();
+    assert!(
+        ratio < 12.0,
+        "signing took {ratio:.1} hashes of the body ({sign:?} against {hash:?})"
+    );
+}

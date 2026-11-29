@@ -66,18 +66,16 @@ const FALLBACKS_KEY: &[u8] = b"\"fallbacks\":[";
 const CREDIT_KEY: &[u8] = b"\"fallback_credit_token\":\"";
 const MAX_TOKENS_KEY: &[u8] = b"\"max_tokens\":";
 
-/// The first `needle` at or after `from`. Skips to each occurrence of the
-/// needle's first byte, so a body without it costs one byte scan.
+/// The first `needle` at or after `from`, through `memchr`'s vectorised
+/// substring search. Every needle here but the bare quote starts with `"`,
+/// which a request body is full of; a scan that stopped at each `"` to compare
+/// the rest cost about 3.4 ns/byte over a JSON-dense body (~600 µs for a
+/// 180 KB Claude Code request, six cursors' worth), against ~0.2 ns/byte here.
 fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    let (&first, rest) = needle.split_first()?;
-    let mut at = from;
-    loop {
-        let start = at + hay.get(at..)?.iter().position(|&b| b == first)?;
-        if hay.get(start + 1..)?.starts_with(rest) {
-            return Some(start);
-        }
-        at = start + 1;
+    if needle.is_empty() {
+        return None;
     }
+    Some(from + memchr::memmem::find(hay.get(from..)?, needle)?)
 }
 
 /// The first occurrence of a needle at or after a position that only moves

@@ -1558,6 +1558,7 @@ dependencies = [
  "cbc",
  "hmac",
  "md-5",
+ "memchr",
  "pbkdf2",
  "rand 0.10.4",
  "serde_json",
