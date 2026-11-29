@@ -6,7 +6,7 @@ use serde_json::Value;
 const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
 /// Claude Code 2.1.332's claude.ai sign-in, captured 2026-11-28
 /// (`claude auth login --claudeai`, synthetic code, recorder behind a local
-/// CA; `scripts/claude-capture/README.md`): authorize at claude.com, exchange
+/// CA; `scripts/capture/claude/README.md`): authorize at claude.com, exchange
 /// and refresh at platform.claude.com, the manual-paste redirect.
 const AUTHORIZE_URL: &str = "https://claude.com/cai/oauth/authorize";
 const TOKEN_HOST: &str = "platform.claude.com";

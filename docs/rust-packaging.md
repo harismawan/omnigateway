@@ -15,7 +15,7 @@ and healthcheck, with `omni` also available on PATH.
 The accepted benchmark policy is `MIMALLOC_PURGE_DELAY=1`, set **before** process
 startup. Docker sets this default; Kubernetes inherits it from the image.
 Operators may override it explicitly. For a checkout, use
-`scripts/run-rust-gateway.sh`. For an installed binary's systemd unit, include:
+`scripts/bench/run-rust-gateway.sh`. For an installed binary's systemd unit, include:
 
 ```ini
 [Service]

@@ -240,7 +240,7 @@ jobs:
             npm pack --silent --pack-destination dist/packed "dist/npm/$dir" > /dev/null
           done
           # Every platform tarball holds the release archive's binary, byte for byte.
-          bun scripts/build-npm.ts --verify-packed "$GITHUB_REF_NAME" release-assets dist/packed/*.tgz
+          bun scripts/release/build-npm.ts --verify-packed "$GITHUB_REF_NAME" release-assets dist/packed/*.tgz
           for dir in linux-x64 linux-arm64 darwin-x64 darwin-arm64 omnigateway; do
             name=$(node -p "require('./dist/npm/$dir/package.json').name")
             tarball=dist/packed/$(node -p "require('./dist/npm/$dir/package.json').name.replace('@','').replace('/','-')")-$version.tgz

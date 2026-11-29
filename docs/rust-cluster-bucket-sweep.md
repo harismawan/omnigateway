@@ -16,7 +16,7 @@ change.
    bounded SCAN and unlinks only returned names — bucket hashes and their
    `:meta` companions both match and must go. It does not change sessions,
    locks, or Postgres data. If it fails, keep the fleet stopped and retry.
-   `scripts/cluster-bucket-sweep.sh` is the same sweep as a
+   `scripts/ops/cluster-bucket-sweep.sh` is the same sweep as a
    `valkey-cli`/`redis-cli` wrapper for hosts without the image: dry-run by
    default, `--apply` unlinks, then verifies zero remain and prints the counts
    to record.

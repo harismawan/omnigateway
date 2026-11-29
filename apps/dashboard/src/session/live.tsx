@@ -41,9 +41,9 @@ export type Cadence = number | false;
 /**
  * How this tab is currently being kept up to date.
  *
- * `push` is a healthy socket, `poll` is the permanent fallback — a proxy that
+ * `"push"` is a healthy socket, `"poll"` is the permanent fallback — a proxy that
  * strips `Upgrade`, or a socket that dropped often enough to stop being worth
- * retrying — and `offline` is neither working.
+ * retrying — and `"offline"` is neither working.
  */
 export type LiveConnection = {
   status: "push" | "poll" | "offline";

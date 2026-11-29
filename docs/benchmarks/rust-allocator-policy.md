@@ -1,6 +1,6 @@
 # Rust slice1 allocator launch policy
 
-Launch with `sh /absolute/path/scripts/run-rust-gateway.sh`; set
+Launch with `sh /absolute/path/scripts/bench/run-rust-gateway.sh`; set
 `OMNI_RUST_BINARY` for an installed binary. The launcher defaults
 `MIMALLOC_PURGE_DELAY=1` before exec, preserving explicit operator overrides.
 Equivalent service configuration: `Environment=MIMALLOC_PURGE_DELAY=1`.

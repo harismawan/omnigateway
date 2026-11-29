@@ -6,9 +6,12 @@
 //!   cargo run --profile profiling -p omni-gateway --example stage_profile -- \
 //!     <agent.json> <c2000.sse>
 //!
-//! `agent.json` is `agentBody("bench-c1")` from `scripts/bench-gateway.ts`;
-//! `c2000.sse` is the body `bench-gateway-upstream.ts` sends for
-//! `mock-c2000-d0`. `scripts/bench-fixtures.ts` writes both.
+//! `agent.json` is the string `agentBody("bench-c1")` returns in
+//! `scripts/bench/gateway.ts`; `c2000.sse` is the body
+//! `scripts/bench/gateway-upstream.ts` streams for `mock-c2000-d0`. No script
+//! writes either file: copy `agentBody` out to print the first, and save the
+//! second from a running upstream (`--port 18100`, then
+//! `curl -sN -d '{"model":"mock-c2000-d0"}' 127.0.0.1:18100/v1/chat/completions`).
 
 use std::collections::VecDeque;
 use std::hint::black_box;

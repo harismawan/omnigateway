@@ -6,7 +6,7 @@
 
 Evidence root: `/tmp/opencode/bench-matrix/`. Gateways: frozen external binary
 `/tmp/opencode/merge-anthropic/ts` and dev Rust binary
-`/tmp/opencode/merge-anthropic/rust`, launched through `sh scripts/run-rust-gateway.sh`.
+`/tmp/opencode/merge-anthropic/rust`, launched through `sh scripts/bench/run-rust-gateway.sh`.
 Durations: 2s measured, 1s warmup. This shared host is unsuitable for performance
 findings; no observed rates or speedup claims are published here.
 

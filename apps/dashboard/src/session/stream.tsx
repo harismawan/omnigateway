@@ -50,7 +50,7 @@ import { type LiveConnection, LiveProvider } from "./live.tsx";
  * ## Degradation is one-way for the life of the tab
  *
  * An upgrade that never completed, or three drops inside a minute, sets the tab
- * to `poll` and leaves it there even if a later socket opens cleanly. A
+ * to `"poll"` and leaves it there even if a later socket opens cleanly. A
  * transport that failed that way has not earned being a board's only feed, and
  * the two directions cost differently: staying on the interval wastes a few
  * requests a minute, while wrongly trusting the socket is a console that goes

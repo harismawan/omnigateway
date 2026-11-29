@@ -13,7 +13,7 @@ use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{TcpListener, TcpStream};
 
 /// A chat-completions SSE upstream: `mock-c<n>-d<ms>` streams n deltas
-/// `ms` apart, as `bench-gateway-upstream.ts` does.
+/// `ms` apart, as `scripts/bench/gateway-upstream.ts` does.
 async fn upstream() -> u16 {
     upstream_with_key(None).await
 }
