@@ -104,6 +104,14 @@ fn is_token(name: &str) -> bool {
 /// A header value as the latin1 bytes node writes, or `None` where node's
 /// `checkInvalidHeaderChar` refuses it.
 fn latin1_value(value: &str, out: &mut Vec<u8>) -> bool {
+    // The common case, every byte printable ASCII or a tab: written as is.
+    if value
+        .bytes()
+        .all(|b| b == 0x09 || (0x20..=0x7e).contains(&b))
+    {
+        out.extend_from_slice(value.as_bytes());
+        return true;
+    }
     for c in value.chars() {
         let code = u32::from(c);
         let ok = code == 0x09 || (0x20..=0x7e).contains(&code) || (0x80..=0xff).contains(&code);
@@ -188,11 +196,14 @@ fn encode_head(
     let has = |lower: &str| headers.iter().any(|(n, _)| n.eq_ignore_ascii_case(lower));
 
     // Step 1: `const headers = {}; for (const [n, v] of pairs) headers[n] = v;`
-    let mut object: Vec<(&str, String)> = Vec::with_capacity(headers.len() + 1);
+    // Names and values are borrowed, never copied: every request passes
+    // through here, and a fingerprint carries twenty-odd headers.
+    let length;
+    let mut object: Vec<(&str, &str)> = Vec::with_capacity(headers.len() + 1);
     for (name, value) in headers {
         match object.iter_mut().find(|(n, _)| *n == name.as_str()) {
-            Some(slot) => slot.1.clone_from(value),
-            None => object.push((name.as_str(), value.clone())),
+            Some(slot) => slot.1 = value.as_str(),
+            None => object.push((name.as_str(), value.as_str())),
         }
     }
     if body_len > 0
@@ -203,36 +214,49 @@ fn encode_head(
                     && value.eq_ignore_ascii_case("chunked")
             }))
     {
-        object.push(("Content-Length", body_len.to_string()));
+        length = body_len.to_string();
+        object.push(("Content-Length", length.as_str()));
     }
     // Enumeration order: array-index keys ascending, then insertion order.
+    // A header name is almost never an array index, and then the order is the
+    // insertion order as it stands.
     let mut keys: Vec<usize> = (0..object.len()).collect();
-    keys.sort_by_key(|&i| match array_index(object[i].0) {
-        Some(index) => (0, index, i),
-        None => (1, 0, i),
-    });
+    if object.iter().any(|(name, _)| array_index(name).is_some()) {
+        keys.sort_by_cached_key(|&i| match array_index(object[i].0) {
+            Some(index) => (0, index, i),
+            None => (1, 0, i),
+        });
+    }
 
-    // Step 2: `setHeader` per key, stored by lowercase name.
-    let mut out_headers: Vec<(String, &str, &str)> = Vec::with_capacity(object.len() + 3);
+    // Step 2: `setHeader` per key, stored by lowercase name: a name equal to
+    // an earlier one ignoring ASCII case replaces its casing and value.
+    let mut out_headers: Vec<(&str, &str)> = Vec::with_capacity(object.len() + 1);
     for i in keys {
-        let (name, value) = (&object[i].0, object[i].1.as_str());
-        let lower = name.to_ascii_lowercase();
-        match out_headers.iter_mut().find(|(l, _, _)| *l == lower) {
-            Some(slot) => {
-                slot.1 = name;
-                slot.2 = value;
-            }
-            None => out_headers.push((lower, name, value)),
+        let (name, value) = object[i];
+        match out_headers
+            .iter_mut()
+            .find(|(n, _)| n.eq_ignore_ascii_case(name))
+        {
+            Some(slot) => *slot = (name, value),
+            None => out_headers.push((name, value)),
         }
     }
     // node adds Host after the caller's headers unless one was given.
     let host_value = target.host_header.as_str();
     if !has("host") {
-        out_headers.push(("host".into(), "Host", host_value));
+        out_headers.push(("Host", host_value));
     }
 
     // Step 3: `_storeHeader`.
-    let mut head = Vec::with_capacity(256);
+    // Sized once: a fingerprint's head runs well past a kilobyte.
+    let mut head = Vec::with_capacity(
+        target.path.len()
+            + 64
+            + out_headers
+                .iter()
+                .map(|(n, v)| n.len() + v.len() + 4)
+                .sum::<usize>(),
+    );
     head.extend_from_slice(method.as_bytes());
     head.push(b' ');
     head.extend_from_slice(target.path.as_bytes());
@@ -243,7 +267,7 @@ fn encode_head(
     let mut transfer_encoding = false;
     let mut chunked = false;
     let mut expect = false;
-    for (lower, name, value) in &out_headers {
+    for &(name, value) in &out_headers {
         if !is_token(name) {
             return Err(HttpError::InvalidHeader {
                 name: (*name).to_string(),
@@ -257,18 +281,16 @@ fn encode_head(
             });
         }
         head.extend_from_slice(b"\r\n");
-        match lower.as_str() {
-            "connection" => {
-                connection = true;
-                close = has_token(value, "close");
-            }
-            "content-length" => content_length = true,
-            "transfer-encoding" => {
-                transfer_encoding = true;
-                chunked = has_token(value, "chunked");
-            }
-            "expect" => expect = true,
-            _ => {}
+        if name.eq_ignore_ascii_case("connection") {
+            connection = true;
+            close = has_token(value, "close");
+        } else if name.eq_ignore_ascii_case("content-length") {
+            content_length = true;
+        } else if name.eq_ignore_ascii_case("transfer-encoding") {
+            transfer_encoding = true;
+            chunked = has_token(value, "chunked");
+        } else if name.eq_ignore_ascii_case("expect") {
+            expect = true;
         }
     }
     if !connection {
@@ -329,6 +351,68 @@ mod tests {
             wire,
             b"POST / HTTP/1.1\r\nTransfer-Encoding: chunked\r\nHost: host.test\r\nConnection: keep-alive\r\n\r\n2\r\n{}\r\n0\r\n\r\n"
         );
+    }
+
+    fn head_of(headers: &[(&str, &str)], body: &[u8]) -> (String, RequestFacts) {
+        let target = parse_target("http://host.test/p").expect("url");
+        let headers: Vec<(String, String)> = headers
+            .iter()
+            .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+            .collect();
+        let (wire, facts) = encode("p", "POST", &target, &headers, body).expect("request");
+        (String::from_utf8_lossy(&wire).into_owned(), facts)
+    }
+
+    #[test]
+    fn a_second_casing_of_a_name_takes_the_first_s_place_with_its_own_casing_and_value() {
+        // node's `setHeader` stores by lowercase name; an exact duplicate
+        // collapses earlier, in the plain object (last value, first place).
+        let (wire, _) = head_of(
+            &[("X-A", "1"), ("X-B", "2"), ("x-a", "3"), ("X-B", "4")],
+            b"",
+        );
+        assert_eq!(
+            wire,
+            "POST /p HTTP/1.1\r\nx-a: 3\r\nX-B: 4\r\nHost: host.test\r\nConnection: keep-alive\r\nContent-Length: 0\r\n\r\n"
+        );
+    }
+
+    #[test]
+    fn array_index_names_enumerate_first_in_ascending_order() {
+        let (wire, _) = head_of(&[("X-A", "a"), ("10", "ten"), ("2", "two")], b"");
+        assert!(
+            wire.starts_with("POST /p HTTP/1.1\r\n2: two\r\n10: ten\r\nX-A: a\r\n"),
+            "{wire}"
+        );
+    }
+
+    #[test]
+    fn framing_names_are_read_ignoring_ascii_case() {
+        let (wire, facts) = head_of(&[("CONNECTION", "Close"), ("CONTENT-LENGTH", "2")], b"{}");
+        assert!(facts.close);
+        // Neither a second `Connection` nor a second length is added.
+        assert_eq!(
+            wire,
+            "POST /p HTTP/1.1\r\nCONNECTION: Close\r\nCONTENT-LENGTH: 2\r\nHost: host.test\r\n\r\n{}"
+        );
+        let (wire, _) = head_of(&[("EXPECT", "100-continue")], b"");
+        assert!(wire.contains("Transfer-Encoding: chunked\r\n"), "{wire}");
+    }
+
+    #[test]
+    fn header_values_outside_latin1_printables_are_refused() {
+        let target = parse_target("http://host.test/").expect("url");
+        for bad in ["a\u{7f}", "a\nb", "a\u{100}"] {
+            let headers = [("X-A".to_owned(), bad.to_owned())];
+            assert!(
+                encode("p", "GET", &target, &headers, b"").is_err(),
+                "{bad:?}"
+            );
+        }
+        // Latin-1 beyond ASCII is written as its single byte.
+        let headers = [("X-A".to_owned(), "caf\u{e9}\tx".to_owned())];
+        let (wire, _) = encode("p", "GET", &target, &headers, b"").expect("request");
+        assert!(wire.windows(8).any(|w| w == b"caf\xe9\tx\r\n"));
     }
 
     #[test]

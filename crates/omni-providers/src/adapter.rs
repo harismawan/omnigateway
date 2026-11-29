@@ -134,10 +134,12 @@ fn framing_agrees(
     body: &str,
     encoding: Option<BodyEncoding>,
 ) -> bool {
+    // ASCII case, never a Unicode lowercase per header: the names asked for
+    // are ASCII, and this runs on every request.
     let named = |name: &str| -> Vec<&str> {
         headers
             .iter()
-            .filter(|(n, _)| n.to_lowercase() == name)
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
             .map(|(_, v)| v.as_str())
             .collect()
     };
@@ -371,5 +373,41 @@ impl EventStream {
         if let Some(body) = self.body.take() {
             body.finish_if_ready();
         }
+    }
+}
+
+#[cfg(test)]
+mod framing_tests {
+    fn headers(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+        pairs
+            .iter()
+            .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+            .collect()
+    }
+
+    #[test]
+    fn framing_headers_are_found_ignoring_ascii_case() {
+        // A wrong length is caught in any casing, and two lengths in two
+        // casings are two lengths.
+        assert!(!super::framing_agrees(
+            &headers(&[("CONTENT-LENGTH", "3")]),
+            "{}",
+            None
+        ));
+        assert!(super::framing_agrees(
+            &headers(&[("Content-Length", "2")]),
+            "{}",
+            None
+        ));
+        assert!(!super::framing_agrees(
+            &headers(&[("content-length", "2"), ("Content-Length", "2")]),
+            "{}",
+            None
+        ));
+        assert!(!super::framing_agrees(
+            &headers(&[("CONTENT-ENCODING", "gzip")]),
+            "{}",
+            None
+        ));
     }
 }
