@@ -25,7 +25,8 @@ Performance below).
 - `omni-store`: SQLite + Postgres stores, migrations, batched writer
 - `omni-crypto`: field encryption, key hashing, client id derivations, `cch`
 - `apps/dashboard`: console, served from `dist/`; `scripts/`: npm packaging, bench, hygiene,
-  capture harnesses; `packaging/npm`: launcher + platform templates
+  capture harnesses, by area folder: read `scripts/README.md` before adding one;
+  `packaging/npm`: launcher + platform templates
 
 Read the spec in `docs/superpowers/specs/` before a change, then verify against current code.
 
