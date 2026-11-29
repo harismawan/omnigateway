@@ -251,7 +251,7 @@ pub struct Tracing {
     capacity: usize,
     batch_max: usize,
     endpoint: String,
-    headers: Vec<(String, String)>,
+    headers: Vec<omni_providers::http::HeaderPair>,
     version: String,
     sample: f64,
     registry: Arc<Registry>,
@@ -268,7 +268,8 @@ impl Tracing {
         version: &str,
         registry: Arc<Registry>,
     ) -> Arc<Self> {
-        let mut parsed = vec![("content-type".into(), "application/json".into())];
+        let mut parsed: Vec<omni_providers::http::HeaderPair> =
+            vec![("content-type".into(), "application/json".into())];
         for entry in headers.unwrap_or("").split(',') {
             if let Some((key, value)) = entry.split_once('=') {
                 let key = key.trim();
@@ -276,9 +277,9 @@ impl Tracing {
                     continue;
                 }
                 if let Some((_, v)) = parsed.iter_mut().find(|(k, _)| k == key) {
-                    *v = value.trim().into();
+                    *v = value.trim().to_owned().into();
                 } else {
-                    parsed.push((key.into(), value.trim().into()));
+                    parsed.push((key.to_owned().into(), value.trim().to_owned().into()));
                 }
             }
         }

@@ -13,6 +13,7 @@
 use omni_ir::error::ErrorCode;
 use omni_ir::request::ChatRequest;
 use omni_providers::codec::{CodecInput, CodecRequest, Credentials, ProviderCodec};
+use omni_providers::http::HeaderPair;
 use omni_providers::kilo::codec::KiloCodec;
 use omni_providers::kilo::wire::to_kilo_wire;
 use serde_json::{Map, Value, json};
@@ -59,14 +60,14 @@ fn build(req: &ChatRequest, creds: &Credentials) -> CodecRequest<f64> {
         .expect("build request")
 }
 
-fn names(headers: &[(String, String)]) -> Vec<&str> {
-    headers.iter().map(|(n, _)| n.as_str()).collect()
+fn names(headers: &[HeaderPair]) -> Vec<&str> {
+    headers.iter().map(|(n, _)| n.as_ref()).collect()
 }
 
 /// Header values, with the ones an installation may override (`User-Agent`,
 /// and the editor name and feature it carries the version of) and the
 /// constructed ids left out.
-fn pinned(headers: &[(String, String)]) -> Vec<(String, String)> {
+fn pinned(headers: &[HeaderPair]) -> Vec<(String, String)> {
     headers
         .iter()
         .filter(|(name, _)| {
@@ -78,17 +79,17 @@ fn pinned(headers: &[(String, String)]) -> Vec<(String, String)> {
                 "x-session-affinity",
                 "x-session-id",
             ]
-            .contains(&name.as_str())
+            .contains(&name.as_ref())
         })
-        .cloned()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
         .collect()
 }
 
-fn header<'a>(headers: &'a [(String, String)], name: &str) -> &'a str {
+fn header<'a>(headers: &'a [HeaderPair], name: &str) -> &'a str {
     headers
         .iter()
         .find(|(n, _)| n == name)
-        .map(|(_, v)| v.as_str())
+        .map(|(_, v)| v.as_ref())
         .unwrap_or_else(|| panic!("no {name} header"))
 }
 
@@ -1038,11 +1039,11 @@ fn an_unsafe_kilo_profile_override_falls_back_to_the_default() {
 #[test]
 fn the_device_flow_sends_the_captured_headers_and_no_editor_identity() {
     use omni_providers::kilo::oauth::{begin_request, exchange_request, org_request};
-    let pinned = |headers: &[(String, String)]| -> Vec<(String, String)> {
+    let pinned = |headers: &[HeaderPair]| -> Vec<(String, String)> {
         headers
             .iter()
             .filter(|(n, _)| n != "User-Agent")
-            .cloned()
+            .map(|(n, v)| (n.to_string(), v.to_string()))
             .collect()
     };
     let begin = begin_request();

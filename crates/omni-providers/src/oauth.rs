@@ -70,7 +70,7 @@ impl From<GatewayError> for DeviceError {
 pub struct AuthRequest {
     pub url: String,
     pub method: String,
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<crate::http::HeaderPair>,
     pub body: String,
 }
 impl std::fmt::Debug for AuthRequest {

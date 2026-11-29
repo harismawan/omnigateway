@@ -119,7 +119,7 @@ fn header<'a>(built: &'a CodecRequest<()>, name: &str) -> &'a str {
         .headers
         .iter()
         .find(|(n, _)| n == name)
-        .map(|(_, v)| v.as_str())
+        .map(|(_, v)| v.as_ref())
         .unwrap_or_else(|| panic!("{name} missing"))
 }
 
@@ -190,7 +190,7 @@ fn signs_encoded_chat_using_fresh_secret_origin_and_preserves_history_tool_corre
         .request
         .headers
         .iter()
-        .map(|(n, _)| n.as_str())
+        .map(|(n, _)| n.as_ref())
         .collect();
     assert_eq!(
         names,
@@ -465,7 +465,7 @@ fn the_chat_head_is_the_captured_cli_head() {
         .request
         .headers
         .iter()
-        .map(|(n, _)| n.clone())
+        .map(|(n, _)| n.to_string())
         .collect();
     assert_eq!(names, captured_head("chat"));
     let fixture: Value =

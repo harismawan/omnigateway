@@ -83,7 +83,8 @@ fn build_mode(input: CodecInput<'_>, oauth: bool) -> Result<CodecRequest<bool>, 
                     "model={}{}",
                     input.model,
                     tier.map_or(String::new(), |t| format!(";tier={t}"))
-                ),
+                )
+                .into(),
             ));
         }
         deep::insert(&mut body, "stream".into(), true.into());
@@ -115,17 +116,17 @@ fn build_mode(input: CodecInput<'_>, oauth: bool) -> Result<CodecRequest<bool>, 
             deep::insert(&mut ordered, name, value);
         }
         let body = deep::Owned(serde_json::Value::Object(ordered));
-        protocol.extend(vec![
-            ("x-client-request-id".into(), key.clone()),
-            ("session-id".into(), key.clone()),
-            ("thread-id".into(), key),
+        protocol.extend([
+            ("x-client-request-id".into(), key.clone().into()),
+            ("session-id".into(), key.clone().into()),
+            ("thread-id".into(), key.into()),
         ]);
         if oauth {
             protocol.push(("content-encoding".into(), "zstd".into()));
         }
-        protocol.extend(vec![
+        protocol.extend([
             ("content-type".into(), "application/json".into()),
-            ("authorization".into(), format!("Bearer {token}")),
+            ("authorization".into(), format!("Bearer {token}").into()),
         ]);
         if oauth {
             if let Some(account) = input
@@ -134,7 +135,7 @@ fn build_mode(input: CodecInput<'_>, oauth: bool) -> Result<CodecRequest<bool>, 
                 .get("accountId")
                 .and_then(serde_json::Value::as_str)
             {
-                protocol.push(("chatgpt-account-id".into(), account.into()));
+                protocol.push(("chatgpt-account-id".into(), account.to_owned().into()));
             }
             protocol.push(("host".into(), "chatgpt.com".into()));
         }

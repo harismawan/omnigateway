@@ -87,7 +87,7 @@ fn request(
         method: method.into(),
         headers: headers
             .iter()
-            .map(|(n, v)| ((*n).to_string(), (*v).to_string()))
+            .map(|(n, v)| ((*n).to_string().into(), (*v).to_string().into()))
             .collect(),
         body: body.into(),
         body_encoding: None,
@@ -725,7 +725,7 @@ fn a_partial_antigravity_order_override_leaves_the_rest_in_captured_order() {
     if std::env::var_os("OMNI_ORDER_CHILD").is_some() {
         omni_providers::antigravity::profile::initialize();
         let r = omni_providers::antigravity::oauth::load_request("t");
-        let names: Vec<&str> = r.headers.iter().map(|(n, _)| n.as_str()).collect();
+        let names: Vec<&str> = r.headers.iter().map(|(n, _)| n.as_ref()).collect();
         assert_eq!(
             names,
             [

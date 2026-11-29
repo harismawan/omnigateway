@@ -13,6 +13,7 @@ use omni_providers::codec::{CodecInput, Credentials, ProviderCodec};
 use omni_providers::grok::codec::GrokCodec;
 use omni_providers::grok::oauth;
 use omni_providers::grok::profile::CLI_VERSION;
+use omni_providers::http::HeaderPair;
 use serde_json::{Map, Value, json};
 
 fn fixture() -> Value {
@@ -49,10 +50,14 @@ fn keys(leg: &str, field: &str) -> Vec<String> {
 /// Names must match exactly; a value must match wherever the capture holds a
 /// literal rather than a placeholder. The user agent's platform half is the
 /// host's own, so only its product token is compared.
-fn assert_matches(sent: &[(String, String)], leg: &str) {
+fn assert_matches(sent: &[HeaderPair], leg: &str) {
     let expected = captured(leg);
+    let sent: Vec<(String, String)> = sent
+        .iter()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
+        .collect();
     let names = |h: &[(String, String)]| h.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
-    assert_eq!(names(sent), names(&expected), "{leg}");
+    assert_eq!(names(&sent), names(&expected), "{leg}");
     for ((name, value), (_, want)) in sent.iter().zip(&expected) {
         if name == "user-agent" {
             assert!(

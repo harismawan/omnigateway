@@ -189,7 +189,7 @@ pub fn usage_request(access: &str, _device: &KimiDevice) -> AuthRequest {
         headers: super::profile::headers(
             super::profile::Leg::Usage,
             API_HOST,
-            vec![("Authorization".into(), format!("Bearer {access}"))],
+            vec![("Authorization".into(), format!("Bearer {access}").into())],
         ),
         body: String::new(),
     }
@@ -215,7 +215,7 @@ fn post_request(url: &str, pairs: &[(&str, &str)], device: &KimiDevice) -> AuthR
         "application/x-www-form-urlencoded".into(),
     )];
     extra.extend(device.headers());
-    extra.push(("content-length".into(), body.len().to_string()));
+    extra.push(("content-length".into(), body.len().to_string().into()));
     AuthRequest {
         url: url.into(),
         method: "POST".into(),

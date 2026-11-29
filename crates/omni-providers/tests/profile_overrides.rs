@@ -66,7 +66,14 @@ fn headers<C: ProviderCodec>(codec: &C, model: &str, creds: &Credentials) -> Vec
         max_output_tokens: None,
         request_started_at: Some(1_790_000_000_000.0),
     };
-    codec.build_request(&input).expect("build").request.headers
+    owned(&codec.build_request(&input).expect("build").request.headers)
+}
+
+/// A built head as owned pairs, as the children report it.
+fn owned(head: &[omni_providers::http::HeaderPair]) -> Vec<(String, String)> {
+    head.iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect()
 }
 
 /// Every built head this file checks, by name.
@@ -89,7 +96,22 @@ fn heads() -> Vec<(&'static str, Vec<(String, String)>)> {
                 &credentials(None, Some("xai-x")),
             ),
         ),
-        ("grok-discovery", grok::oauth::discovery_request().headers),
+        (
+            "grok-discovery",
+            owned(&grok::oauth::discovery_request().headers),
+        ),
+        (
+            "openai",
+            headers(
+                &openai::OpenAiApiKeyCodec,
+                "gpt-5.5",
+                &credentials(None, Some("sk-x")),
+            ),
+        ),
+        (
+            "antigravity",
+            owned(&antigravity::oauth::load_request("ya29.x").headers),
+        ),
         (
             "muse",
             headers(
@@ -243,6 +265,33 @@ fn child(defaults: &Map<String, Value>) {
         names(head("qoder")),
         moved_first(&default("qoder"), &["user-agent", "host"])
     );
+    assert_eq!(
+        names(head("openai")),
+        [
+            "authorization",
+            "originator",
+            "user-agent",
+            "version",
+            "x-codex-beta-features",
+            "accept",
+            "accept-encoding",
+            "x-client-request-id",
+            "session-id",
+            "thread-id",
+            "content-type",
+        ]
+    );
+    assert_eq!(
+        names(head("antigravity")),
+        [
+            "Authorization",
+            "Host",
+            "User-Agent",
+            "Content-Length",
+            "Content-Type",
+            "Accept-Encoding",
+        ]
+    );
     // `OMNI_ORDER_GROK` reorders inference only; the OAuth calls keep theirs.
     assert_eq!(names(head("grok-discovery")), default("grok-discovery"));
 
@@ -262,6 +311,15 @@ fn child(defaults: &Map<String, Value>) {
     assert_eq!(value(head("grok"), "x-grok-client-version"), "9.9.9");
     assert!(value(head("grok-discovery"), "user-agent").starts_with("grok-shell/9.9.9 ("));
     assert!(value(head("muse"), "user-agent").starts_with("muse-build/9.9.9 (interactive; "));
+    assert_eq!(value(head("openai"), "version"), "9.9.9");
+    assert_eq!(
+        value(head("openai"), "user-agent"),
+        "codex-tui/9.9.9 (Windows 10.0.26200; x86_64) WindowsTerminal (codex-tui; 9.9.9)"
+    );
+    assert_eq!(
+        value(head("antigravity"), "user-agent"),
+        "antigravity/hub/9.9.9 (aidev_client; os_type=linux; arch=amd64; cl=1031268331)"
+    );
 }
 
 #[test]
@@ -300,11 +358,15 @@ fn order_and_version_overrides_reach_every_profile() {
         .env("OMNI_ORDER_GROK", "host,User-Agent")
         .env("OMNI_ORDER_MUSE", "User-Agent")
         .env("OMNI_ORDER_QODER", "user-agent,HOST")
+        .env("OMNI_ORDER_OPENAI", "authorization, Originator")
+        .env("OMNI_ORDER_ANTIGRAVITY", "Authorization")
         .env("OMNI_ANTHROPIC_CLI_VERSION", "9.9.9")
         .env("OMNI_KIMI_CLI_VERSION", "9.9.9")
         .env("OMNI_KILO_CLI_VERSION", "9.9.9")
         .env("OMNI_GROK_CLI_VERSION", "9.9.9")
         .env("OMNI_MUSE_CLI_VERSION", "9.9.9")
+        .env("OMNI_OPENAI_CLI_VERSION", "9.9.9")
+        .env("OMNI_ANTIGRAVITY_IDE_VERSION", "9.9.9")
         .output()
         .expect("child");
     assert!(

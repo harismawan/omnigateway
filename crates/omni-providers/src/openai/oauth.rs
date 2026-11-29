@@ -1,5 +1,6 @@
 pub use super::oauth_lifecycle::{exchange_request, refresh_request, token_result};
 pub use super::oauth_start::start;
+use crate::http::HeaderPair;
 use omni_crypto::codex;
 use omni_ir::jsjson;
 use serde_json::{Value, json};
@@ -58,7 +59,7 @@ pub(crate) fn turn(
     seed: &str,
     built: &Value,
     effort: &str,
-) -> (Value, Vec<(String, String)>) {
+) -> (Value, Vec<HeaderPair>) {
     let secrets = super::identity::secrets_from_map(&opts.credentials.provider_data);
     let account = opts
         .credentials
@@ -83,8 +84,8 @@ pub(crate) fn turn(
     }
     let metadata = json!({"turn_id":turn,"thread_id":key,"x-codex-turn-metadata":ascii,"mcp_attribution":"{\"status\":\"none\"}","guardian_credits_requested":"true","x-codex-installation-id":installation,"x-codex-window-id":window,"root_turn_id":turn,"session_id":key});
     let mut headers = vec![
-        ("x-codex-window-id".into(), window),
-        ("x-codex-turn-metadata".into(), ascii),
+        ("x-codex-window-id".into(), window.into()),
+        ("x-codex-turn-metadata".into(), ascii.into()),
     ];
     if c.lite {
         headers.push((

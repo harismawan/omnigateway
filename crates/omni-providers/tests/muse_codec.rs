@@ -11,6 +11,7 @@
 //! any encoder, including one that had started keying on something that
 //! moves.
 
+use omni_providers::http::HeaderPair;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
@@ -108,15 +109,15 @@ fn build(req: &ChatRequest, creds: &Credentials) -> CodecRequest<bool> {
         .expect("build request")
 }
 
-fn names(headers: &[(String, String)]) -> Vec<&str> {
-    headers.iter().map(|(n, _)| n.as_str()).collect()
+fn names(headers: &[HeaderPair]) -> Vec<&str> {
+    headers.iter().map(|(n, _)| n.as_ref()).collect()
 }
 
-fn header_of<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+fn header_of<'a>(headers: &'a [HeaderPair], name: &str) -> Option<&'a str> {
     headers
         .iter()
         .find(|(n, _)| n.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.as_str())
+        .map(|(_, v)| v.as_ref())
 }
 
 /// Records each request and answers with one scripted response.

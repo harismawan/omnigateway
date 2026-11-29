@@ -126,7 +126,7 @@ mod identity {
             .headers
             .iter()
             .find(|(n, _)| n == name)
-            .map(|(_, v)| v.as_str())
+            .map(|(_, v)| v.as_ref())
             .unwrap_or_else(|| panic!("{name}"))
     }
     fn billing(b: &CodecRequest<ToolCloak>) -> String {

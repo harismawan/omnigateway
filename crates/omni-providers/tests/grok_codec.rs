@@ -9,6 +9,7 @@
 //! get wrong: an OAuth bearer sent to the API host does not answer 401, it
 //! bills against API credits and answers 402 for a healthy subscription.
 
+use omni_providers::http::HeaderPair;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
@@ -117,23 +118,23 @@ fn base_with(extra: Value) -> Value {
     shape
 }
 
-fn names(headers: &[(String, String)]) -> Vec<&str> {
-    headers.iter().map(|(n, _)| n.as_str()).collect()
+fn names(headers: &[HeaderPair]) -> Vec<&str> {
+    headers.iter().map(|(n, _)| n.as_ref()).collect()
 }
 
-fn header_of<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+fn header_of<'a>(headers: &'a [HeaderPair], name: &str) -> Option<&'a str> {
     headers
         .iter()
         .find(|(n, _)| n.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.as_str())
+        .map(|(_, v)| v.as_ref())
 }
 
 /// Header values, with the two an installation may override left out.
-fn pinned(headers: &[(String, String)]) -> Vec<(String, String)> {
+fn pinned(headers: &[HeaderPair]) -> Vec<(String, String)> {
     headers
         .iter()
         .filter(|(name, _)| name != "x-grok-client-version" && name != "user-agent")
-        .cloned()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
         .collect()
 }
 
@@ -876,7 +877,7 @@ fn mints_a_synthetic_but_stable_agent_id() {
     let mut data = Map::new();
     data.insert("agentId".into(), json!(a.agent_id));
     assert_eq!(
-        device_headers(&data),
+        owned(&device_headers(&data)),
         [("x-grok-agent-id".to_owned(), a.agent_id.clone())]
     );
     assert!(device_headers(&Map::new()).is_empty());
@@ -1011,4 +1012,12 @@ fn an_empty_input_keys_the_cache_on_the_instructions_alone() {
         encoded.body["prompt_cache_key"],
         json!("019d7da6-690b-7e4e-8d62-f412f926d160")
     );
+}
+
+/// Sent headers as owned pairs, to compare against expected literals.
+fn owned(headers: &[omni_providers::http::HeaderPair]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
+        .collect()
 }

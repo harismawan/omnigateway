@@ -15,13 +15,13 @@ fn fixture() -> serde_json::Value {
 }
 
 fn names(r: &AuthRequest) -> Vec<&str> {
-    r.headers.iter().map(|(n, _)| n.as_str()).collect()
+    r.headers.iter().map(|(n, _)| n.as_ref()).collect()
 }
 fn header<'a>(r: &'a AuthRequest, name: &str) -> &'a str {
     r.headers
         .iter()
         .find(|(n, _)| n == name)
-        .map_or("", |(_, v)| v.as_str())
+        .map_or("", |(_, v)| v.as_ref())
 }
 
 fn assert_captured_shape(r: &AuthRequest, operation: &str) {
@@ -111,7 +111,7 @@ fn refresh_wears_go_s_default_client_as_the_app_sent_it() {
     assert_eq!(r.url, "https://oauth2.googleapis.com/token");
     assert_eq!(r.method, "POST");
     assert_eq!(
-        r.headers,
+        owned(&r.headers),
         captured_headers(&refresh["headers"], &r.body, "")
     );
     assert_eq!(serde_json::json!(form_keys(&r.body)), refresh["formKeys"]);
@@ -131,7 +131,7 @@ fn exchange_sorts_its_form_as_the_cli_sent_it() {
     let r = omni_providers::antigravity::oauth::exchange_request(" 4/code #s", &pending)
         .expect("state matches");
     assert_eq!(
-        r.headers,
+        owned(&r.headers),
         captured_headers(&fixture["googleOAuth"]["refresh"]["headers"], &r.body, "")
     );
     assert_eq!(
@@ -153,11 +153,19 @@ fn userinfo_reads_v2_with_no_accept() {
     assert_eq!(r.method, "GET");
     assert_eq!(r.body, "");
     assert_eq!(
-        r.headers,
+        owned(&r.headers),
         captured_headers(
             &fixture["googleOAuth"]["userinfo"]["headers"],
             "",
             "test-token-1"
         )
     );
+}
+
+/// Sent headers as owned pairs, to compare against expected literals.
+fn owned(headers: &[omni_providers::http::HeaderPair]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
+        .collect()
 }

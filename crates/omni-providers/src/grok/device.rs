@@ -1,4 +1,5 @@
 //! The synthetic agent identity xAI's client derives from a machine hash.
+use crate::http::HeaderPair;
 use serde_json::{Map, Value};
 
 /// A synthetic-but-stable agent identity.
@@ -30,7 +31,7 @@ pub fn mint() -> GrokDevice {
 /// Credentials created before the field existed carry nothing, and an API-key
 /// credential never sends the header at all — only the OAuth flow mints an
 /// id, and api.x.ai neither expects it nor knows what it means.
-pub fn headers(provider_data: &Map<String, Value>) -> Vec<(String, String)> {
+pub fn headers(provider_data: &Map<String, Value>) -> Vec<HeaderPair> {
     let Some(agent_id) = provider_data
         .get("agentId")
         .and_then(Value::as_str)
@@ -38,5 +39,5 @@ pub fn headers(provider_data: &Map<String, Value>) -> Vec<(String, String)> {
     else {
         return Vec::new();
     };
-    vec![("x-grok-agent-id".into(), agent_id.into())]
+    vec![("x-grok-agent-id".into(), agent_id.to_owned().into())]
 }

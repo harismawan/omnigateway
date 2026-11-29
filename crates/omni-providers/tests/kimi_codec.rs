@@ -10,6 +10,7 @@
 use omni_ir::error::ErrorCode;
 use omni_ir::request::ChatRequest;
 use omni_providers::codec::{CodecInput, CodecRequest, Credentials, ProviderCodec};
+use omni_providers::http::HeaderPair;
 use omni_providers::kimi::codec::KimiCodec;
 use omni_providers::kimi::wire::to_chat_wire;
 use serde_json::{Map, Value, json};
@@ -88,16 +89,16 @@ fn build(req: &ChatRequest, creds: &Credentials) -> CodecRequest<()> {
 }
 
 /// Header values, with the two an installation may override left out.
-fn pinned(headers: &[(String, String)]) -> Vec<(String, String)> {
+fn pinned(headers: &[HeaderPair]) -> Vec<(String, String)> {
     headers
         .iter()
         .filter(|(name, _)| name != "X-Msh-Version" && name != "User-Agent")
-        .cloned()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
         .collect()
 }
 
-fn names(headers: &[(String, String)]) -> Vec<&str> {
-    headers.iter().map(|(n, _)| n.as_str()).collect()
+fn names(headers: &[HeaderPair]) -> Vec<&str> {
+    headers.iter().map(|(n, _)| n.as_ref()).collect()
 }
 
 #[test]
@@ -181,7 +182,7 @@ fn a_legacy_device_reads_back_in_the_clients_format_and_keeps_its_id() {
         assert!(
             headers
                 .iter()
-                .any(|(n, v)| (n.as_str(), v.as_str()) == pair),
+                .any(|(n, v)| (n.as_ref(), v.as_ref()) == pair),
             "{pair:?} missing from {headers:?}"
         );
     }
@@ -205,7 +206,7 @@ fn a_credential_minted_before_the_device_fields_exist_still_identifies_itself() 
         assert!(
             headers
                 .iter()
-                .any(|(n, v)| (n.as_str(), v.as_str()) == pair),
+                .any(|(n, v)| (n.as_ref(), v.as_ref()) == pair),
             "{pair:?} missing from {headers:?}"
         );
     }

@@ -15,7 +15,7 @@ use omni_ir::stream::StreamEvent;
 use crate::codec::{
     CodecErrorInput, CodecInput, Credentials, DecodeError, Flow, ProviderCodec, StreamDecoder,
 };
-use crate::http::{BodyEncoding, HttpClient, HttpError, HttpRequest, ResponseBody};
+use crate::http::{BodyEncoding, HeaderPair, HttpClient, HttpError, HttpRequest, ResponseBody};
 use crate::http_error::{http_error, now_ms};
 use crate::sse::{SseMessage, SseParser};
 
@@ -129,18 +129,14 @@ pub fn is_sendable_url(value: &str) -> bool {
 }
 
 /// `framingAgrees`.
-fn framing_agrees(
-    headers: &[(String, String)],
-    body: &str,
-    encoding: Option<BodyEncoding>,
-) -> bool {
+fn framing_agrees(headers: &[HeaderPair], body: &str, encoding: Option<BodyEncoding>) -> bool {
     // ASCII case, never a Unicode lowercase per header: the names asked for
     // are ASCII, and this runs on every request.
     let named = |name: &str| -> Vec<&str> {
         headers
             .iter()
             .filter(|(n, _)| n.eq_ignore_ascii_case(name))
-            .map(|(_, v)| v.as_str())
+            .map(|(_, v)| v.as_ref())
             .collect()
     };
     let lengths = named("content-length");
@@ -378,10 +374,10 @@ impl EventStream {
 
 #[cfg(test)]
 mod framing_tests {
-    fn headers(pairs: &[(&str, &str)]) -> Vec<(String, String)> {
+    fn headers(pairs: &[(&'static str, &'static str)]) -> Vec<crate::http::HeaderPair> {
         pairs
             .iter()
-            .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+            .map(|(n, v)| ((*n).into(), (*v).into()))
             .collect()
     }
 

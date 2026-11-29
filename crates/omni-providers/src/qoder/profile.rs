@@ -11,6 +11,7 @@
 //!
 //! The env overrides (`OMNI_QODER_CLI_VERSION`, `OMNI_ORDER_QODER`) make a
 //! stale value an operator fix rather than a release.
+use crate::http::HeaderPair;
 use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::{Map, Value};
@@ -77,7 +78,7 @@ pub(crate) fn machine_os() -> &'static str {
 
 /// `pJt()`: the identity the request pipeline adds to every request it does
 /// not hand to the WASM signer, after the request's own headers.
-pub(crate) fn identity() -> Vec<(String, String)> {
+pub(crate) fn identity() -> Vec<HeaderPair> {
     vec![
         ("Cosy-Version".into(), version().into()),
         ("Cosy-ClientType".into(), "5".into()),
@@ -89,15 +90,15 @@ pub(crate) fn identity() -> Vec<(String, String)> {
 /// the CLI's headers in the order given, then undici's defaults for any name
 /// the CLI left unset. `OMNI_ORDER_QODER` reorders the result: listed names
 /// first, the rest in captured order.
-pub(crate) fn headers(origin: &str, cli: Vec<(String, String)>) -> Vec<(String, String)> {
+pub(crate) fn headers(origin: &str, cli: Vec<HeaderPair>) -> Vec<HeaderPair> {
     let host = origin
         .strip_prefix("https://")
         .unwrap_or(origin)
         .split('/')
         .next()
         .unwrap_or_default();
-    let mut out: Vec<(String, String)> = vec![
-        ("host".into(), host.into()),
+    let mut out: Vec<HeaderPair> = vec![
+        ("host".into(), host.to_owned().into()),
         ("connection".into(), "keep-alive".into()),
     ];
     out.extend(cli);
@@ -115,7 +116,7 @@ pub(crate) fn headers(origin: &str, cli: Vec<(String, String)>) -> Vec<(String, 
     ordered(out)
 }
 
-fn ordered(base: Vec<(String, String)>) -> Vec<(String, String)> {
+fn ordered(base: Vec<HeaderPair>) -> Vec<HeaderPair> {
     static ORDER_PARTS: OnceLock<Vec<String>> = OnceLock::new();
     let parts = ORDER_PARTS.get_or_init(|| header_order::names(raw("OMNI_ORDER_QODER"), safe));
     header_order::by(base, parts)
@@ -177,7 +178,7 @@ mod tests {
             "https://center.qoder.sh",
             vec![("Accept".into(), "application/json".into())],
         );
-        let names: Vec<&str> = head.iter().map(|(k, _)| k.as_str()).collect();
+        let names: Vec<&str> = head.iter().map(|(k, _)| k.as_ref()).collect();
         assert_eq!(
             names,
             [

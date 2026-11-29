@@ -40,7 +40,12 @@ fn matches_app_headers_and_envelope_order_but_keeps_gateway_request_id() {
             _ => {}
         }
     }
-    assert_eq!(built.headers, headers);
+    let sent: Vec<(String, String)> = built
+        .headers
+        .iter()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
+        .collect();
+    assert_eq!(sent, headers);
     // The App's Go JSON spacing: a space after each structural comma only.
     assert_eq!(
         built.body,
@@ -66,7 +71,7 @@ fn spacing_leaves_strings_alone_and_the_length_counts_utf8_bytes() {
         .headers
         .iter()
         .find(|(n, _)| n == "Content-Length")
-        .map(|(_, v)| v.clone());
+        .map(|(_, v)| v.to_string());
     assert_eq!(length, Some(built.body.len().to_string()));
     assert_ne!(built.body.len(), built.body.chars().count());
 }

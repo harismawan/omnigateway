@@ -10,6 +10,7 @@
 
 use omni_ir::request::ChatRequest;
 use omni_providers::codec::{CodecInput, Credentials, ProviderCodec};
+use omni_providers::http::HeaderPair;
 use omni_providers::muse::codec::MuseCodec;
 use omni_providers::muse::oauth;
 use omni_providers::muse::profile::CLI_VERSION;
@@ -50,10 +51,14 @@ fn keys(leg: &str, field: &str) -> Vec<String> {
 /// Names must match exactly; a value must match wherever the capture holds a
 /// literal rather than a placeholder. The user agent's platform is the host's
 /// own, so the rest of it is compared around that.
-fn assert_matches(sent: &[(String, String)], leg: &str) {
+fn assert_matches(sent: &[HeaderPair], leg: &str) {
     let expected = captured(leg);
+    let sent: Vec<(String, String)> = sent
+        .iter()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
+        .collect();
     let names = |h: &[(String, String)]| h.iter().map(|(n, _)| n.clone()).collect::<Vec<_>>();
-    assert_eq!(names(sent), names(&expected), "{leg}");
+    assert_eq!(names(&sent), names(&expected), "{leg}");
     for ((name, value), (_, want)) in sent.iter().zip(&expected) {
         if name == "user-agent" && want.contains("(interactive;") {
             let platform = format!("{}-{}", std::env::consts::OS, std::env::consts::ARCH);
@@ -220,7 +225,7 @@ fn every_given_content_length_is_the_body_s() {
         let length = headers
             .iter()
             .find(|(n, _)| n == "content-length")
-            .map(|(_, v)| v.clone());
+            .map(|(_, v)| v.to_string());
         assert_eq!(length, Some(body.len().to_string()));
     }
 }

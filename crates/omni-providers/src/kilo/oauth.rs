@@ -201,7 +201,7 @@ pub fn org_request(access: &str) -> AuthRequest {
         method: "GET".into(),
         headers: super::profile::auth_headers(
             vec![
-                ("Authorization".into(), format!("Bearer {access}")),
+                ("Authorization".into(), format!("Bearer {access}").into()),
                 ("Content-Type".into(), "application/json".into()),
             ],
             HOST,

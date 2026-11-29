@@ -193,7 +193,7 @@ omni-providers/src/anthropic/oauth.rs :: fn refresh_request(token: &str) -> Auth
 omni-providers/src/anthropic/oauth.rs :: fn start(verifier: &str, challenge: &str, state: &str) -> AuthorizeStart	borrow-only JSON field extraction; output tokens/errors contain strings/numbers
 omni-providers/src/anthropic/oauth.rs :: fn token_result( status: u16, text: &str, fallback: Option<&str>, now: f64, prior: &Value, ) -> Result<FlowResult, GatewayError>	borrow-only JSON field extraction; prior providerData only borrowed for a validated idSalt string; output tokens/errors contain strings/numbers
 omni-providers/src/anthropic/profile.rs :: fn env(name: &str, fallback: &str) -> String	scalar/string API; no arbitrary JSON ownership
-omni-providers/src/anthropic/profile.rs :: fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)>	scalar/string API; no arbitrary JSON ownership
+omni-providers/src/anthropic/profile.rs :: fn headers(extra: Vec<HeaderPair>) -> Vec<HeaderPair>	scalar/string API; no arbitrary JSON ownership
 omni-providers/src/anthropic/profile.rs :: fn initialize()	scalar/string API; no arbitrary JSON ownership
 omni-providers/src/anthropic/wire.rs :: fn encode_block(block: &ContentBlock, cloak: &ToolCloak) -> Result<Value, GatewayError>	internal: caller must be inside a deep scope; production entry points are the codec and ingest
 omni-providers/src/anthropic/wire.rs :: fn to_wire( req: &omni_ir::request::ChatRequest, model: &str, oauth: bool, cloak: &ToolCloak, saved_max: Option<f64>, ) -> Result<(Value, Vec<String>), GatewayError>	internal: caller must be inside a deep scope; production entry points are the codec and ingest
@@ -203,7 +203,7 @@ omni-providers/src/custom/decode/chat.rs :: fn new() -> Self	constructor creates
 omni-providers/src/custom/decode/responses.rs :: fn new() -> Self	constructor creates empty decoder; queued StreamEvent owns iterative Drop
 omni-providers/src/custom/wire.rs :: fn to_custom_chat_wire(req: &ChatRequest, model: &str) -> Encoded	internal: caller must be inside a deep scope; production entry points are the codec and ingest
 omni-providers/src/grok/decode.rs :: fn new() -> Self	constructor creates empty decoder; queued StreamEvent owns iterative Drop
-omni-providers/src/grok/device.rs :: fn headers(provider_data: &Map<String, Value>) -> Vec<(String, String)>	borrows provider data; reads scalar string fields into string pairs
+omni-providers/src/grok/device.rs :: fn headers(provider_data: &Map<String, Value>) -> Vec<HeaderPair>	borrows provider data; reads scalar string fields into string pairs
 omni-providers/src/grok/device.rs :: fn mint() -> GrokDevice	owned strings only
 omni-providers/src/grok/oauth.rs :: fn agent_id_from(provider_data: Option<&Map<String, Value>>) -> String	borrows provider data; reads one scalar string into an owned string or mints one
 omni-providers/src/grok/oauth.rs :: fn discovery_request() -> AuthRequest	request contains only strings and header pairs
@@ -325,8 +325,8 @@ omni-providers/src/kilo/profile.rs :: fn initialize()	scalar/string API; no arbi
 omni-providers/src/kilo/wire.rs :: fn to_kilo_wire(req: &ChatRequest, model: &str) -> Encoded	internal: caller must be inside a deep scope; production entry points are the codec and ingest
 omni-providers/src/kimi/decode.rs :: fn new() -> Self	constructor creates empty decoder; queued StreamEvent owns iterative Drop
 omni-providers/src/kimi/device.rs :: fn from_data(source: Option<&Map<String, Value>>) -> KimiDevice	borrows provider data; reads scalar string fields into owned strings
-omni-providers/src/kimi/device.rs :: fn headers(&self) -> Vec<(String, String)>	string pairs only
-omni-providers/src/kimi/device.rs :: fn headers(provider_data: &Map<String, Value>) -> Vec<(String, String)>	borrows provider data; reads scalar string fields into string pairs
+omni-providers/src/kimi/device.rs :: fn headers(&self) -> Vec<HeaderPair>	string pairs only
+omni-providers/src/kimi/device.rs :: fn headers(provider_data: &Map<String, Value>) -> Vec<HeaderPair>	borrows provider data; reads scalar string fields into string pairs
 omni-providers/src/kimi/device.rs :: fn map(&self) -> Map<String, Value>	scalar string values via deep::insert; no nested JSON ownership
 omni-providers/src/kimi/device.rs :: fn mint() -> KimiDevice	owned strings only
 omni-providers/src/kimi/oauth.rs :: fn begin_request(device_id: &str) -> Result<AuthRequest, GatewayError>	request contains only strings and header pairs

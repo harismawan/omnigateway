@@ -128,7 +128,7 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<bool>, GatewayEr
     // database with no schema between.
     let url = super::endpoint::responses_url(&input.credentials.provider_data);
 
-    let mut protocol = vec![("authorization".into(), format!("Bearer {api_key}"))];
+    let mut protocol = vec![("authorization".into(), format!("Bearer {api_key}").into())];
     // Sent on the login leg only; the API-key leg has none. `0` is captured.
     // `1` for a contributor model is read from the binary's two literals, not
     // from a request: no capture run turned contributor mode on.
@@ -146,16 +146,16 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<bool>, GatewayEr
         "x-tbh-thread-id",
         "x-tbh-root-session-id",
     ] {
-        protocol.push((name.into(), session.clone()));
+        protocol.push((name.into(), session.clone().into()));
     }
     protocol.push(("x-tbh-agent-role".into(), "main".into()));
     protocol.push(("content-type".into(), "application/json".into()));
     // Given here rather than left to the transport, which would write
     // `Content-Length` before `Host`; the client writes `host` first.
     if let Some(host) = super::profile::host_of(&url) {
-        protocol.push(("host".into(), host));
+        protocol.push(("host".into(), host.into()));
     }
-    protocol.push(("content-length".into(), body.len().to_string()));
+    protocol.push(("content-length".into(), body.len().to_string().into()));
     // The client identity headers and `accept` come from the profile.
     let headers = super::profile::headers(protocol);
 

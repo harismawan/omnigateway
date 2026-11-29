@@ -1,7 +1,7 @@
 //! Claude CLI identity captured once by gateway startup.
-use std::{collections::HashMap, sync::OnceLock};
+use std::{borrow::Cow, collections::HashMap, sync::OnceLock};
 
-use crate::header_order;
+use crate::{header_order, http::HeaderPair};
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 /// Call before serving requests. Library consumers initialize on first use.
@@ -82,8 +82,14 @@ mod tests {
 /// `Content-Length`. Not sent: `x-claude-code-prev-tool-durations`, the
 /// client's own timing of the tools of the turn before (`Read=17`), which the
 /// gateway cannot observe; it stays in the order so the position is recorded.
-pub fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
-    let mut base = base().to_vec();
+pub fn headers(extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
+    let table = base();
+    let mut base = Vec::with_capacity(table.len() + extra.len());
+    base.extend(
+        table
+            .iter()
+            .map(|(k, v)| (Cow::Borrowed(*k), Cow::Borrowed(v.as_str()))),
+    );
     header_order::merge(&mut base, extra);
     let order = override_order();
     if order.is_empty() {
@@ -105,8 +111,8 @@ pub(crate) fn cli_version() -> &'static str {
 }
 
 /// The shared headers in their captured base order, before the codec's.
-fn base() -> &'static [(String, String)] {
-    static BASE: OnceLock<Vec<(String, String)>> = OnceLock::new();
+fn base() -> &'static [(&'static str, String)] {
+    static BASE: OnceLock<Vec<(&'static str, String)>> = OnceLock::new();
     BASE.get_or_init(|| {
         let version = cli_version();
         let os = match std::env::consts::OS {
@@ -149,9 +155,7 @@ fn base() -> &'static [(String, String)] {
             ("X-Stainless-Retry-Count", "0".into()),
             ("Accept", "application/json".into()),
         ]
-        .into_iter()
-        .map(|(k, v)| (k.into(), v))
-        .collect()
+        .into()
     })
 }
 

@@ -150,12 +150,12 @@ pub fn mint_request(access: &str) -> AuthRequest {
     // but was empty or null" and mints nothing.
     let body = r#"{"onboard":false}"#;
     let mut extra = vec![
-        ("authorization".into(), format!("Bearer {access}")),
-        ("x-api-version".into(), super::profile::api_version()),
+        ("authorization".into(), format!("Bearer {access}").into()),
+        ("x-api-version".into(), super::profile::api_version().into()),
         ("content-type".into(), "application/json".into()),
     ];
-    extra.extend(super::profile::host_of(MINT_URL).map(|h| ("host".into(), h)));
-    extra.push(("content-length".into(), body.len().to_string()));
+    extra.extend(super::profile::host_of(MINT_URL).map(|h| ("host".into(), h.into())));
+    extra.push(("content-length".into(), body.len().to_string().into()));
     AuthRequest {
         url: MINT_URL.into(),
         method: "POST".into(),
@@ -334,8 +334,8 @@ fn post_request(url: &str, pairs: &[(&str, &str)]) -> AuthRequest {
         "content-type".into(),
         "application/x-www-form-urlencoded".into(),
     )];
-    extra.extend(super::profile::host_of(url).map(|h| ("host".into(), h)));
-    extra.push(("content-length".into(), body.len().to_string()));
+    extra.extend(super::profile::host_of(url).map(|h| ("host".into(), h.into())));
+    extra.push(("content-length".into(), body.len().to_string().into()));
     AuthRequest {
         url: url.into(),
         method: "POST".into(),

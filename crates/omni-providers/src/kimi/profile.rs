@@ -41,7 +41,7 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::{Map, Value};
 
-use crate::header_order;
+use crate::{header_order, http::HeaderPair};
 
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
@@ -99,9 +99,9 @@ pub(crate) enum Leg {
 /// undici writes them; a caller-supplied `content-length` lands last. A
 /// replaced header keeps the base position but takes the override's value and
 /// casing; unlisted names append.
-pub(crate) fn headers(leg: Leg, host: &str, extra: Vec<(String, String)>) -> Vec<(String, String)> {
+pub(crate) fn headers(leg: Leg, host: &'static str, extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
     let (version, user_agent) = (version(), user_agent());
-    let pair = |n: &str, v: &str| (n.to_owned(), v.to_owned());
+    let pair = |n: &'static str, v: &'static str| -> HeaderPair { (n.into(), v.into()) };
     let mut base = vec![pair("host", host), pair("connection", "keep-alive")];
     let order: &[&str] = match leg {
         Leg::Chat => {
@@ -210,11 +210,7 @@ fn user_agent() -> &'static str {
     AGENT.get_or_init(|| env("OMNI_UA_KIMI", &format!("kimi-code-cli/{}", version())))
 }
 
-fn ordered(
-    mut base: Vec<(String, String)>,
-    extra: Vec<(String, String)>,
-    default: &[&str],
-) -> Vec<(String, String)> {
+fn ordered(mut base: Vec<HeaderPair>, extra: Vec<HeaderPair>, default: &[&str]) -> Vec<HeaderPair> {
     header_order::merge(&mut base, extra);
     // The captured order first, then any `OMNI_ORDER_KIMI` names moved to the
     // front: a partial override leaves the rest in captured order.

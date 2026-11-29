@@ -62,18 +62,18 @@ fn request(fields: &[(&str, &str)]) -> AuthRequest {
     AuthRequest {
         url: format!("https://{TOKEN_HOST}/v1/oauth/token"),
         method: "POST".into(),
-        headers: [
-            ("Accept", "application/json, text/plain, */*".to_owned()),
-            ("Content-Type", "application/json".to_owned()),
-            ("User-Agent", AXIOS_USER_AGENT.to_owned()),
-            ("Content-Length", body.len().to_string()),
-            ("Accept-Encoding", "gzip, compress, deflate, br".to_owned()),
-            ("Host", TOKEN_HOST.to_owned()),
-            ("Connection", "keep-alive".to_owned()),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.into(), v))
-        .collect(),
+        headers: vec![
+            ("Accept".into(), "application/json, text/plain, */*".into()),
+            ("Content-Type".into(), "application/json".into()),
+            ("User-Agent".into(), AXIOS_USER_AGENT.into()),
+            ("Content-Length".into(), body.len().to_string().into()),
+            (
+                "Accept-Encoding".into(),
+                "gzip, compress, deflate, br".into(),
+            ),
+            ("Host".into(), TOKEN_HOST.into()),
+            ("Connection".into(), "keep-alive".into()),
+        ],
         body,
     }
 }

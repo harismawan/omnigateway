@@ -21,6 +21,7 @@
 //!   a character outside `\t`, `0x20–0x7e`, `0x80–0xff` is refused, as is a name
 //!   that is not an HTTP token.
 
+use super::HeaderPair;
 use omni_ir::jsjson::array_index;
 
 use super::{HttpError, Scheme, Target};
@@ -141,7 +142,7 @@ pub(crate) fn encode(
     provider: &str,
     method: &str,
     target: &Target,
-    headers: &[(String, String)],
+    headers: &[HeaderPair],
     body: &[u8],
 ) -> Result<(Vec<u8>, RequestFacts), HttpError> {
     let (mut head, facts, chunked) = encode_head(provider, method, target, headers, body.len())?;
@@ -163,7 +164,7 @@ pub(crate) fn encode_owned(
     provider: &str,
     method: &str,
     target: &Target,
-    headers: &[(String, String)],
+    headers: &[HeaderPair],
     mut body: Vec<u8>,
 ) -> Result<(Vec<u8>, RequestFacts), HttpError> {
     let (mut head, facts, chunked) = encode_head(provider, method, target, headers, body.len())?;
@@ -187,7 +188,7 @@ fn encode_head(
     provider: &str,
     method: &str,
     target: &Target,
-    headers: &[(String, String)],
+    headers: &[HeaderPair],
     body_len: usize,
 ) -> Result<(Vec<u8>, RequestFacts, bool), HttpError> {
     if !is_token(method) {
@@ -201,9 +202,9 @@ fn encode_head(
     let length;
     let mut object: Vec<(&str, &str)> = Vec::with_capacity(headers.len() + 1);
     for (name, value) in headers {
-        match object.iter_mut().find(|(n, _)| *n == name.as_str()) {
-            Some(slot) => slot.1 = value.as_str(),
-            None => object.push((name.as_str(), value.as_str())),
+        match object.iter_mut().find(|(n, _)| *n == name.as_ref()) {
+            Some(slot) => slot.1 = value.as_ref(),
+            None => object.push((name.as_ref(), value.as_ref())),
         }
     }
     if body_len > 0
@@ -345,7 +346,7 @@ mod tests {
     #[test]
     fn explicit_chunked_framing_does_not_gain_content_length() {
         let target = parse_target("http://host.test/").expect("url");
-        let headers = [("Transfer-Encoding".to_owned(), "chunked".to_owned())];
+        let headers: [HeaderPair; 1] = [("Transfer-Encoding".into(), "chunked".into())];
         let (wire, _) = encode("antigravity", "POST", &target, &headers, b"{}").expect("request");
         assert_eq!(
             wire,
@@ -355,9 +356,9 @@ mod tests {
 
     fn head_of(headers: &[(&str, &str)], body: &[u8]) -> (String, RequestFacts) {
         let target = parse_target("http://host.test/p").expect("url");
-        let headers: Vec<(String, String)> = headers
+        let headers: Vec<HeaderPair> = headers
             .iter()
-            .map(|(n, v)| ((*n).to_owned(), (*v).to_owned()))
+            .map(|(n, v)| ((*n).to_owned().into(), (*v).to_owned().into()))
             .collect();
         let (wire, facts) = encode("p", "POST", &target, &headers, body).expect("request");
         (String::from_utf8_lossy(&wire).into_owned(), facts)
@@ -403,14 +404,14 @@ mod tests {
     fn header_values_outside_latin1_printables_are_refused() {
         let target = parse_target("http://host.test/").expect("url");
         for bad in ["a\u{7f}", "a\nb", "a\u{100}"] {
-            let headers = [("X-A".to_owned(), bad.to_owned())];
+            let headers: [HeaderPair; 1] = [("X-A".into(), bad.into())];
             assert!(
                 encode("p", "GET", &target, &headers, b"").is_err(),
                 "{bad:?}"
             );
         }
         // Latin-1 beyond ASCII is written as its single byte.
-        let headers = [("X-A".to_owned(), "caf\u{e9}\tx".to_owned())];
+        let headers: [HeaderPair; 1] = [("X-A".into(), "caf\u{e9}\tx".into())];
         let (wire, _) = encode("p", "GET", &target, &headers, b"").expect("request");
         assert!(wire.windows(8).any(|w| w == b"caf\xe9\tx\r\n"));
     }

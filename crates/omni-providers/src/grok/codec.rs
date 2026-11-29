@@ -7,6 +7,7 @@
 //! whose subscription is healthy, which is a confusing enough symptom that
 //! the codec test asserts the pairing directly.
 use crate::codec::{CodecHttpRequest, CodecInput, CodecRequest, ProviderCodec, StreamDecoder};
+use crate::http::HeaderPair;
 use omni_ir::error::{ErrorCode, GatewayError};
 use serde_json::Value;
 use sha2::{Digest as _, Sha256};
@@ -79,19 +80,22 @@ fn request_identity_headers(
     conversation: Option<&str>,
     request_id: Option<&str>,
     turn: usize,
-) -> Vec<(String, String)> {
+) -> Vec<HeaderPair> {
     let mut headers = Vec::new();
     if let Some(conversation) = conversation.filter(|s| !s.is_empty()) {
-        headers.push(("x-grok-conv-group-id".into(), derived_uuid(conversation)));
-        headers.push(("x-grok-conv-id".into(), conversation.to_owned()));
-        headers.push(("x-grok-session-id".into(), conversation.to_owned()));
+        headers.push((
+            "x-grok-conv-group-id".into(),
+            derived_uuid(conversation).into(),
+        ));
+        headers.push(("x-grok-conv-id".into(), conversation.to_owned().into()));
+        headers.push(("x-grok-session-id".into(), conversation.to_owned().into()));
     }
     if let Some(request_id) = request_id.filter(|s| !s.is_empty()) {
         let bare = request_id.strip_prefix("req_").unwrap_or(request_id);
-        headers.push(("x-grok-req-id".into(), bare.to_owned()));
+        headers.push(("x-grok-req-id".into(), bare.to_owned().into()));
     }
-    headers.push(("x-grok-model-override".into(), model.to_owned()));
-    headers.push(("x-grok-turn-idx".into(), turn.to_string()));
+    headers.push(("x-grok-model-override".into(), model.to_owned().into()));
+    headers.push(("x-grok-turn-idx".into(), turn.to_string().into()));
     headers
 }
 
@@ -159,9 +163,9 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<()>, GatewayErro
 
     let mut protocol = vec![("content-type".into(), "application/json".into())];
     if let Some(token) = &input.credentials.access_token {
-        protocol.push(("authorization".into(), format!("Bearer {token}")));
+        protocol.push(("authorization".into(), format!("Bearer {token}").into()));
     } else if let Some(key) = &input.credentials.api_key {
-        protocol.push(("authorization".into(), format!("Bearer {key}")));
+        protocol.push(("authorization".into(), format!("Bearer {key}").into()));
     } else {
         // `AUTH` rather than a bare failure: dispatch gates its
         // credential-refresh retry on this code.
@@ -184,9 +188,9 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<()>, GatewayErro
     // Given here rather than left to the transport, which would write
     // `Content-Length` before `Host`; the client writes `host` first.
     if let Some(host) = super::profile::host_of(url) {
-        protocol.push(("host".into(), host));
+        protocol.push(("host".into(), host.into()));
     }
-    protocol.push(("content-length".into(), body.len().to_string()));
+    protocol.push(("content-length".into(), body.len().to_string().into()));
 
     // The client identity headers and `accept` come from the profile.
     let headers = super::profile::headers(protocol, oauth);

@@ -113,7 +113,7 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         ("Content-Type".into(), "application/json".into()),
         (
             "anthropic-version".into(),
-            header("anthropic-version").unwrap_or("2023-06-01").into(),
+            header("anthropic-version").map_or("2023-06-01".into(), |v| v.to_owned().into()),
         ),
         // The client asks for JSON even while streaming; `stream: true` alone
         // makes the answer SSE, and the decoder reads it whatever the header.
@@ -122,14 +122,14 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         // sets it (300000 gives 300), so the default install's value.
         ("X-Stainless-Timeout".into(), "600".into()),
     ];
-    if let Some(turn) = &turn {
+    if let Some(turn) = turn {
         protocol.extend([
-            ("X-Claude-Code-Session-Id".into(), turn.session_id.clone()),
+            ("X-Claude-Code-Session-Id".into(), turn.session_id.into()),
             ("x-claude-1p-request-class".into(), "main".into()),
-            ("x-claude-code-prompt-id".into(), turn.prompt_id.clone()),
+            ("x-claude-code-prompt-id".into(), turn.prompt_id.into()),
             ("x-claude-code-request-class".into(), "main".into()),
-            ("x-claude-code-sandy-plover".into(), turn.tools_used.clone()),
-            ("x-client-request-id".into(), turn.client_request_id.clone()),
+            ("x-claude-code-sandy-plover".into(), turn.tools_used.into()),
+            ("x-client-request-id".into(), turn.client_request_id.into()),
         ]);
     }
     // Bun's transport headers, in its order; the writer appends
@@ -145,7 +145,7 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
             && k != "anthropic-beta"
             && let Some(v) = v.as_str()
         {
-            protocol.push((k.clone(), v.into()));
+            protocol.push((k.clone().into(), v.to_owned().into()));
         }
     }
     let mut betas = Vec::new();
@@ -159,12 +159,12 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         notes.push("anthropic:context-1m-dropped".into());
     }
     if let Some(token) = &input.credentials.access_token {
-        protocol.push(("Authorization".into(), format!("Bearer {token}")));
+        protocol.push(("Authorization".into(), format!("Bearer {token}").into()));
         if !betas.iter().any(|b| b == "oauth-2025-04-20") {
             betas.push("oauth-2025-04-20".into());
         }
     } else if let Some(key) = &input.credentials.api_key {
-        protocol.push(("x-api-key".into(), key.clone()));
+        protocol.push(("x-api-key".into(), key.clone().into()));
     } else {
         return Err(GatewayError::new(
             ErrorCode::Auth,
@@ -192,7 +192,7 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         } else {
             betas.join(",")
         };
-        protocol.push(("anthropic-beta".into(), value));
+        protocol.push(("anthropic-beta".into(), value.into()));
     }
     let json = match body.as_object() {
         Some(body) => write_body(body),

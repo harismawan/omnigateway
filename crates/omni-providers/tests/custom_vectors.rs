@@ -190,7 +190,7 @@ async fn custom_codec_test_literals() {
         assert_eq!(sent.len(), 1);
         assert_eq!(sent[0].url, url);
         assert_eq!(
-            sent[0].headers,
+            owned(&sent[0].headers),
             [
                 ("Content-Type".to_string(), "application/json".to_string()),
                 ("Authorization".to_string(), "Bearer ck".to_string())
@@ -200,4 +200,12 @@ async fn custom_codec_test_literals() {
             assert_eq!(sent[0].body, body);
         }
     }
+}
+
+/// Sent headers as owned pairs, to compare against expected literals.
+fn owned(headers: &[omni_providers::http::HeaderPair]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
+        .collect()
 }

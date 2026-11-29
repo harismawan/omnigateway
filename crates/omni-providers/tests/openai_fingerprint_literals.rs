@@ -56,7 +56,7 @@ fn header<'a>(b: &'a CodecRequest<bool>, name: &str) -> Option<&'a str> {
         .headers
         .iter()
         .find(|(n, _)| n == name)
-        .map(|(_, v)| v.as_str())
+        .map(|(_, v)| v.as_ref())
 }
 fn metadata(b: &CodecRequest<bool>) -> Value {
     serde_json::from_str(header(b, "x-codex-turn-metadata").unwrap()).unwrap()

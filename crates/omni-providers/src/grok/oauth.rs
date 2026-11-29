@@ -54,7 +54,7 @@ pub struct Endpoints {
 /// client-identity headers, no version.
 pub fn discovery_request() -> AuthRequest {
     let mut extra = vec![("accept".into(), "*/*".into())];
-    extra.extend(super::profile::host_of(DISCOVERY_URL).map(|h| ("host".into(), h)));
+    extra.extend(super::profile::host_of(DISCOVERY_URL).map(|h| ("host".into(), h.into())));
     AuthRequest {
         url: DISCOVERY_URL.into(),
         method: "GET".into(),
@@ -248,8 +248,8 @@ fn post_token(url: &str, with_version: bool, pairs: &[(&str, &str)]) -> AuthRequ
         "application/x-www-form-urlencoded".into(),
     ));
     extra.push(("accept".into(), "*/*".into()));
-    extra.extend(super::profile::host_of(url).map(|h| ("host".into(), h)));
-    extra.push(("content-length".into(), body.len().to_string()));
+    extra.extend(super::profile::host_of(url).map(|h| ("host".into(), h.into())));
+    extra.push(("content-length".into(), body.len().to_string().into()));
     AuthRequest {
         url: url.into(),
         method: "POST".into(),

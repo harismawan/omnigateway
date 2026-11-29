@@ -26,6 +26,7 @@ mod decode;
 mod pool;
 mod wire;
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -46,6 +47,11 @@ pub enum BodyEncoding {
     Zstd,
 }
 
+/// One request header as written: name casing and value exactly as sent.
+/// Constant names and values are borrowed for the process; only what a
+/// request derives (a token, an id, a length) is owned.
+pub type HeaderPair = (Cow<'static, str>, Cow<'static, str>);
+
 /// An upstream request with everything already decided.
 ///
 /// Headers are ordered and cased; the body is the finished string. There is no
@@ -55,7 +61,7 @@ pub struct HttpRequest {
     pub provider: String,
     pub url: String,
     pub method: String,
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<HeaderPair>,
     pub body: String,
     pub body_encoding: Option<BodyEncoding>,
     /// Gateway correlation for logs. Never sent on the wire.

@@ -29,7 +29,7 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::{Map, Value};
 
-use crate::header_order;
+use crate::{header_order, http::HeaderPair};
 
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
@@ -119,7 +119,7 @@ const INFERENCE_ORDER: &[&str] = &[
 /// `x-client-id` names the surface: `tbh:tui` for the interactive TUI this
 /// profile claims (`tbh:exec` headless). No `x-api-version`: 1.4.25 sends it
 /// on the key mint alone.
-pub(crate) fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
+pub(crate) fn headers(extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
     let base = vec![
         ("x-client-id".into(), "tbh:tui".into()),
         ("accept".into(), "text/event-stream".into()),
@@ -151,7 +151,7 @@ const AUTH_ORDER: &[&str] = &[
 /// The auth calls' headers, as captured: the call's own, then reqwest's
 /// `accept: */*` and the login crate's `muse-build/0.1.0`. `OMNI_UA_MUSE` (the
 /// inference agent) does not apply to them.
-pub(crate) fn auth_headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
+pub(crate) fn auth_headers(extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
     let base = vec![
         ("accept".into(), "*/*".into()),
         ("user-agent".into(), AUTH_USER_AGENT.into()),
@@ -177,10 +177,10 @@ pub(crate) fn host_of(url: &str) -> Option<String> {
 }
 
 fn ordered<S: AsRef<str>>(
-    mut base: Vec<(String, String)>,
-    extra: Vec<(String, String)>,
+    mut base: Vec<HeaderPair>,
+    extra: Vec<HeaderPair>,
     order: &[S],
-) -> Vec<(String, String)> {
+) -> Vec<HeaderPair> {
     header_order::merge(&mut base, extra);
     header_order::by(base, order)
 }

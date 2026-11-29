@@ -9,6 +9,7 @@
 //! release on a Mac, not the marketing version — and `X-Msh-Device-Id` a
 //! `randomUUID()` persisted under the CLI home. The values below are made up;
 //! only their formats are the client's.
+use crate::http::HeaderPair;
 use serde_json::{Map, Value, json};
 
 /// The synthetic Mac every new credential claims to be. macOS 15.3.1 runs
@@ -95,7 +96,7 @@ impl KimiDevice {
         out
     }
 
-    pub fn headers(&self) -> Vec<(String, String)> {
+    pub fn headers(&self) -> Vec<HeaderPair> {
         headers(&self.map())
     }
 }
@@ -105,7 +106,7 @@ impl KimiDevice {
 /// fallback) so a credential minted before they existed keeps claiming the
 /// device it always claimed to be. Emitted in the client's captured order:
 /// name, model, OS version, then id.
-pub fn headers(provider_data: &Map<String, Value>) -> Vec<(String, String)> {
+pub fn headers(provider_data: &Map<String, Value>) -> Vec<HeaderPair> {
     let Some(device_id) = provider_data
         .get("deviceId")
         .and_then(Value::as_str)
@@ -124,9 +125,12 @@ pub fn headers(provider_data: &Map<String, Value>) -> Vec<(String, String)> {
     let (model, os_version) = (str_or_unknown("deviceModel"), str_or_unknown("osVersion"));
     let (model, os_version) = current(&model, &os_version);
     vec![
-        ("X-Msh-Device-Name".into(), str_or_unknown("deviceName")),
-        ("X-Msh-Device-Model".into(), model.into()),
-        ("X-Msh-Os-Version".into(), os_version.into()),
-        ("X-Msh-Device-Id".into(), device_id.into()),
+        (
+            "X-Msh-Device-Name".into(),
+            str_or_unknown("deviceName").into(),
+        ),
+        ("X-Msh-Device-Model".into(), model.to_owned().into()),
+        ("X-Msh-Os-Version".into(), os_version.to_owned().into()),
+        ("X-Msh-Device-Id".into(), device_id.to_owned().into()),
     ]
 }

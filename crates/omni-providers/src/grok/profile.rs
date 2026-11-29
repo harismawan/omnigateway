@@ -24,7 +24,7 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::{Map, Value};
 
-use crate::header_order;
+use crate::{header_order, http::HeaderPair};
 
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
@@ -149,7 +149,7 @@ const OAUTH_ORDER: &[&str] = &[
 /// session-title helper omits them); what the server does with them is not
 /// measured. `accept-encoding: gzip, br, zstd, deflate` is reqwest's, on every
 /// leg; the transport decodes the answer (`http::decode`).
-pub(crate) fn headers(extra: Vec<(String, String)>, oauth: bool) -> Vec<(String, String)> {
+pub(crate) fn headers(extra: Vec<HeaderPair>, oauth: bool) -> Vec<HeaderPair> {
     let base = vec![
         ("user-agent".into(), agent().into()),
         ("x-grok-client-mode".into(), "headless".into()),
@@ -175,7 +175,7 @@ pub(crate) fn headers(extra: Vec<(String, String)>, oauth: bool) -> Vec<(String,
 /// them: no client-identity headers, `accept: */*`, and `x-grok-client-version`
 /// only on the code exchange — callers pass it in `extra` there. Fixed order,
 /// not operator-overridable.
-pub(crate) fn auth_headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
+pub(crate) fn auth_headers(extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
     let base = vec![
         ("user-agent".into(), agent().into()),
         ("accept-encoding".into(), ACCEPT_ENCODING.into()),
@@ -200,20 +200,16 @@ pub(crate) fn auth_headers(extra: Vec<(String, String)>) -> Vec<(String, String)
 const ACCEPT_ENCODING: &str = "gzip, br, zstd, deflate";
 
 /// The `x-grok-client-version` pair the code exchange carries.
-pub(crate) fn version_header() -> (String, String) {
+pub(crate) fn version_header() -> HeaderPair {
     ("x-grok-client-version".into(), version().into())
 }
 
-fn merge(mut base: Vec<(String, String)>, extra: Vec<(String, String)>) -> Vec<(String, String)> {
+fn merge(mut base: Vec<HeaderPair>, extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
     header_order::merge(&mut base, extra);
     base
 }
 
-fn ordered(
-    base: Vec<(String, String)>,
-    default: &[&str],
-    overridable: bool,
-) -> Vec<(String, String)> {
+fn ordered(base: Vec<HeaderPair>, default: &[&str], overridable: bool) -> Vec<HeaderPair> {
     static ORDER: OnceLock<Vec<String>> = OnceLock::new();
     let parts: &[String] = if overridable {
         ORDER.get_or_init(|| header_order::names(raw("OMNI_ORDER_GROK"), safe))

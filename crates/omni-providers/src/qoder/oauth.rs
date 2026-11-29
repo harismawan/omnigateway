@@ -146,10 +146,10 @@ fn json(body: &str) -> Result<JsValue, GatewayError> {
         .map_err(|_| GatewayError::new(ErrorCode::Upstream, "Invalid Qoder response"))
 }
 
-fn pairs(headers: &[(&str, &str)]) -> Vec<(String, String)> {
+fn pairs(headers: &[(&str, &str)]) -> Vec<crate::http::HeaderPair> {
     headers
         .iter()
-        .map(|(k, v)| ((*k).into(), (*v).into()))
+        .map(|(k, v)| ((*k).to_owned().into(), (*v).to_owned().into()))
         .collect()
 }
 
@@ -164,7 +164,7 @@ fn get_request(
     let mut headers = pairs(own);
     headers.extend(super::profile::identity());
     if let Some(id) = request_id {
-        headers.push(("X-Request-ID".into(), id.into()));
+        headers.push(("X-Request-ID".into(), id.to_owned().into()));
     }
     AuthRequest {
         url: format!("{origin}{path}"),
@@ -344,7 +344,7 @@ pub fn refresh_request(
     headers.extend(super::profile::identity());
     headers.push((
         "X-Request-ID".into(),
-        openapi_request_id(&crate::oauth::random_state()),
+        openapi_request_id(&crate::oauth::random_state()).into(),
     ));
     Ok((
         AuthRequest {
@@ -785,7 +785,7 @@ mod tests {
             .headers
             .iter()
             .find(|(k, _)| k == name)
-            .map(|(_, v)| v.as_str())
+            .map(|(_, v)| v.as_ref())
     }
     fn bundle_of(result: &FlowResult) -> Value {
         serde_json::from_str(&String::from_utf16_lossy(&result.access_token)).unwrap()
@@ -984,9 +984,9 @@ mod tests {
         super::super::profile::machine_os().to_owned()
     }
 
-    fn pairs(list: &[(&str, &str)]) -> Vec<(String, String)> {
+    fn pairs(list: &[(&str, &str)]) -> Vec<crate::http::HeaderPair> {
         list.iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .map(|(k, v)| ((*k).to_owned().into(), (*v).to_owned().into()))
             .collect()
     }
 
@@ -1228,7 +1228,7 @@ mod tests {
     }
 
     fn names(request: &AuthRequest) -> Vec<String> {
-        request.headers.iter().map(|(k, _)| k.clone()).collect()
+        request.headers.iter().map(|(k, _)| k.to_string()).collect()
     }
 
     #[tokio::test]

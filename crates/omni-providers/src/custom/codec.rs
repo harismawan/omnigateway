@@ -118,7 +118,7 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<Protocol>, Gatew
             method: "POST".into(),
             headers: vec![
                 ("Content-Type".into(), "application/json".into()),
-                ("Authorization".into(), format!("Bearer {api_key}")),
+                ("Authorization".into(), format!("Bearer {api_key}").into()),
             ],
             body,
             body_encoding: None,

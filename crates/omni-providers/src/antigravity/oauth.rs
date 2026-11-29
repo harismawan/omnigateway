@@ -126,7 +126,7 @@ pub fn email_request(access: &str) -> AuthRequest {
         method: "GET".into(),
         headers: super::profile::google_headers(
             "www.googleapis.com",
-            vec![("Authorization".into(), format!("Bearer {access}"))],
+            vec![("Authorization".into(), format!("Bearer {access}").into())],
             "",
         ),
         body: String::new(),

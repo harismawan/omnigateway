@@ -30,7 +30,7 @@ use std::{collections::HashMap, sync::OnceLock};
 
 use serde_json::{Map, Value};
 
-use crate::header_order;
+use crate::{header_order, http::HeaderPair};
 
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
@@ -101,12 +101,12 @@ fn inference_identity() -> &'static [String; 3] {
 /// protocol and per-request headers, then ordered by the captured order (or
 /// `OMNI_ORDER_KILO`). A replaced header keeps the base position but takes the
 /// override's value and casing; unlisted names append.
-pub(crate) fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
+pub(crate) fn headers(extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
     let [agent, editor, feature] = inference_identity();
     let base = vec![
-        ("User-Agent".into(), agent.clone()),
-        ("X-KILOCODE-EDITORNAME".into(), editor.clone()),
-        ("X-KILOCODE-FEATURE".into(), feature.clone()),
+        ("User-Agent".into(), agent.as_str().into()),
+        ("X-KILOCODE-EDITORNAME".into(), editor.as_str().into()),
+        ("X-KILOCODE-FEATURE".into(), feature.as_str().into()),
         ("http-referer".into(), REFERER.into()),
         ("x-title".into(), TITLE.into()),
         ("Connection".into(), "keep-alive".into()),
@@ -143,21 +143,17 @@ pub(crate) fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
 /// headers, then Bun's defaults with the process-wide `kilo/<v>` agent. None of
 /// the `X-KILOCODE-*` identity rides these calls, and `OMNI_UA_KILO` (the
 /// inference agent) does not apply to them.
-pub(crate) fn auth_headers(extra: Vec<(String, String)>, host: &str) -> Vec<(String, String)> {
+pub(crate) fn auth_headers(extra: Vec<HeaderPair>, host: &'static str) -> Vec<HeaderPair> {
     let mut out = extra;
     out.push(("Connection".into(), "keep-alive".into()));
-    out.push(("User-Agent".into(), format!("kilo/{}", version())));
+    out.push(("User-Agent".into(), format!("kilo/{}", version()).into()));
     out.push(("Accept".into(), "*/*".into()));
     out.push(("Host".into(), host.into()));
     out.push(("Accept-Encoding".into(), ACCEPT_ENCODING.into()));
     out
 }
 
-fn ordered(
-    mut base: Vec<(String, String)>,
-    extra: Vec<(String, String)>,
-    default: &[&str],
-) -> Vec<(String, String)> {
+fn ordered(mut base: Vec<HeaderPair>, extra: Vec<HeaderPair>, default: &[&str]) -> Vec<HeaderPair> {
     header_order::merge(&mut base, extra);
     // The operator override is applied here rather than where the table is
     // assembled, so a direct read and the ordered table never disagree.

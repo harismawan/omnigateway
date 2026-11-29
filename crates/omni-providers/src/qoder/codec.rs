@@ -1,6 +1,7 @@
 //! Qoder as a codec: the Cosy-signed, body-encoded chat request, with the
 //! sending left to the host.
 
+use crate::http::HeaderPair;
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
 use omni_ir::error::{ErrorCode, GatewayError};
@@ -66,15 +67,15 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<()>, GatewayErro
     // the request before signing), the WASM signer's headers in its sorted
     // order, then the pipeline's `Cosy-MachineOS`. `Cosy-MachineHostname`
     // follows in the CLI and is never sent from here.
-    let mut cli: Vec<(String, String)> = Vec::new();
+    let mut cli: Vec<HeaderPair> = Vec::new();
     if let Some(region) = &bundle.region {
-        cli.push((super::profile::REGION_HEADER.into(), region.clone()));
+        cli.push((super::profile::REGION_HEADER.into(), region.clone().into()));
     }
     cli.extend([
         ("Accept".into(), "text/event-stream".into()),
         (
             "Authorization".into(),
-            format!("Bearer COSY.{auth_base64}.{signature}"),
+            format!("Bearer COSY.{auth_base64}.{signature}").into(),
         ),
         ("Cache-Control".into(), "no-cache".into()),
         ("Content-Type".into(), "application/json".into()),
@@ -82,20 +83,20 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<()>, GatewayErro
         ("Cosy-Business-Type".into(), "agent".into()),
         ("Cosy-ClientType".into(), "5".into()),
         ("Cosy-Data-Policy".into(), "disagree".into()),
-        ("Cosy-Date".into(), date),
-        ("Cosy-Key".into(), bundle.key.clone()),
-        ("Cosy-MachineId".into(), bundle.machine_id.clone()),
-        ("Cosy-MachineToken".into(), bundle.machine_id.clone()),
+        ("Cosy-Date".into(), date.into()),
+        ("Cosy-Key".into(), bundle.key.clone().into()),
+        ("Cosy-MachineId".into(), bundle.machine_id.clone().into()),
+        ("Cosy-MachineToken".into(), bundle.machine_id.clone().into()),
         ("Cosy-MachineType".into(), "5".into()),
         ("Cosy-Scene".into(), "assistant".into()),
-        ("Cosy-User".into(), bundle.uid.clone()),
+        ("Cosy-User".into(), bundle.uid.clone().into()),
         ("Cosy-Version".into(), version.into()),
         ("Login-Version".into(), "v2".into()),
     ]);
     // The model key is the operator's target text; a value that cannot be a
     // header is left off rather than refused (the body still names it).
     if !input.model.is_empty() && input.model.bytes().all(|b| (0x20..0x7f).contains(&b)) {
-        cli.push(("X-Model-Key".into(), input.model.into()));
+        cli.push(("X-Model-Key".into(), input.model.to_owned().into()));
     }
     cli.push(("X-Model-Source".into(), "system".into()));
     cli.push(("Cosy-MachineOS".into(), super::profile::machine_os().into()));

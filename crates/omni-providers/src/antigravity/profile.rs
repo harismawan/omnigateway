@@ -1,4 +1,5 @@
 //! IDE identity, captured once before serving.
+use crate::{header_order, http::HeaderPair};
 use std::{collections::HashMap, sync::OnceLock};
 
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
@@ -61,16 +62,16 @@ const GO_USER_AGENT: &str = "Go-http-client/1.1";
 /// this shape. `Host` and a non-empty body's `Content-Length` are supplied
 /// here, so the transport does not append them after the ordered list.
 pub(crate) fn google_headers(
-    host: &str,
-    mut extra: Vec<(String, String)>,
+    host: &'static str,
+    mut extra: Vec<HeaderPair>,
     body: &str,
-) -> Vec<(String, String)> {
-    let mut base = vec![
+) -> Vec<HeaderPair> {
+    let mut base: Vec<HeaderPair> = vec![
         ("Host".into(), host.into()),
         ("User-Agent".into(), GO_USER_AGENT.into()),
     ];
     if !body.is_empty() {
-        base.push(("Content-Length".into(), body.len().to_string()));
+        base.push(("Content-Length".into(), body.len().to_string().into()));
     }
     go_accept_encoding(&mut extra);
     ordered(base, extra, GO_ORDER)
@@ -78,7 +79,7 @@ pub(crate) fn google_headers(
 
 /// Go's transport asks for gzip on any request that names no
 /// `Accept-Encoding` of its own.
-fn go_accept_encoding(headers: &mut Vec<(String, String)>) {
+fn go_accept_encoding(headers: &mut Vec<HeaderPair>) {
     if !headers
         .iter()
         .any(|(k, _)| k.eq_ignore_ascii_case("Accept-Encoding"))
@@ -89,14 +90,17 @@ fn go_accept_encoding(headers: &mut Vec<(String, String)>) {
 
 pub(super) const INFERENCE_HOST: &str = "daily-cloudcode-pa.googleapis.com";
 
-fn hub_user_agent() -> String {
-    let version = env("OMNI_ANTIGRAVITY_IDE_VERSION", "2.36.0");
-    env(
-        "OMNI_UA_ANTIGRAVITY",
-        &format!(
-            "antigravity/hub/{version} (aidev_client; os_type=linux; arch=amd64; cl=1031268331)"
-        ),
-    )
+fn hub_user_agent() -> &'static str {
+    static AGENT: OnceLock<String> = OnceLock::new();
+    AGENT.get_or_init(|| {
+        let version = env("OMNI_ANTIGRAVITY_IDE_VERSION", "2.36.0");
+        env(
+            "OMNI_UA_ANTIGRAVITY",
+            &format!(
+                "antigravity/hub/{version} (aidev_client; os_type=linux; arch=amd64; cl=1031268331)"
+            ),
+        )
+    })
 }
 
 /// Every Cloud Code RPC — bootstrap (`loadCodeAssist`, `onboardUser`), quota
@@ -119,13 +123,13 @@ fn hub_user_agent() -> String {
 /// `Host` and `Content-Length` are supplied here, not by the transport: the
 /// transport appends a missing one after the ordered list, which is not the
 /// captured order.
-pub(crate) fn cloud_code_headers(token: &str, body: &str) -> Vec<(String, String)> {
+pub(crate) fn cloud_code_headers(token: &str, body: &str) -> Vec<HeaderPair> {
     ordered(
         vec![
             ("Host".into(), INFERENCE_HOST.into()),
-            ("User-Agent".into(), hub_user_agent()),
-            ("Content-Length".into(), body.len().to_string()),
-            ("Authorization".into(), format!("Bearer {token}")),
+            ("User-Agent".into(), hub_user_agent().into()),
+            ("Content-Length".into(), body.len().to_string().into()),
+            ("Authorization".into(), format!("Bearer {token}").into()),
             ("Content-Type".into(), "application/json".into()),
             ("Accept-Encoding".into(), "gzip".into()),
         ],
@@ -162,42 +166,15 @@ pub(crate) fn go_json_spacing(compact: &str) -> String {
     out
 }
 
-fn ordered(
-    mut base: Vec<(String, String)>,
-    extra: Vec<(String, String)>,
-    default: &[&str],
-) -> Vec<(String, String)> {
-    for pair in extra {
-        if let Some(i) = base
-            .iter()
-            .position(|(k, _): &(String, String)| k.eq_ignore_ascii_case(&pair.0))
-        {
-            if let Some(slot) = base.get_mut(i) {
-                *slot = pair;
-            }
-        } else {
-            base.push(pair);
-        }
-    }
-    let parts: Vec<_> = raw("OMNI_ORDER_ANTIGRAVITY")
-        .unwrap_or("")
-        .split(',')
-        .map(omni_ir::js::trim)
-        .filter(|s| safe(s))
-        .collect();
-    let order = if parts.is_empty() {
-        default
+fn ordered(mut base: Vec<HeaderPair>, extra: Vec<HeaderPair>, default: &[&str]) -> Vec<HeaderPair> {
+    header_order::merge(&mut base, extra);
+    static ORDER: OnceLock<Vec<String>> = OnceLock::new();
+    let parts = ORDER.get_or_init(|| header_order::names(raw("OMNI_ORDER_ANTIGRAVITY"), safe));
+    if parts.is_empty() {
+        header_order::by(base, default)
     } else {
-        parts.as_slice()
-    };
-    let mut out = Vec::new();
-    for name in order {
-        if let Some(i) = base.iter().position(|(k, _)| k.eq_ignore_ascii_case(name)) {
-            out.push(base.remove(i));
-        }
+        header_order::by(base, parts)
     }
-    out.extend(base);
-    out
 }
 
 #[cfg(test)]

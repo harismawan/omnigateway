@@ -5,6 +5,7 @@
 //! host). The older `api.kilo.ai/api/{openrouter,gateway}` split is gone from
 //! the client.
 use crate::codec::{CodecHttpRequest, CodecInput, CodecRequest, ProviderCodec, StreamDecoder};
+use crate::http::HeaderPair;
 use omni_ir::error::{ErrorCode, GatewayError};
 use serde_json::Value;
 
@@ -16,9 +17,11 @@ pub struct KiloCodec;
 /// The organization this credential bills to, frozen onto the credential when
 /// it was connected. An account with no organization is normal, and the header
 /// is omitted rather than sent empty.
-fn organization_headers(provider_data: &serde_json::Map<String, Value>) -> Vec<(String, String)> {
+fn organization_headers(provider_data: &serde_json::Map<String, Value>) -> Vec<HeaderPair> {
     match provider_data.get("orgId").and_then(Value::as_str) {
-        Some(org) if !org.is_empty() => vec![("X-KILOCODE-ORGANIZATIONID".into(), org.into())],
+        Some(org) if !org.is_empty() => {
+            vec![("X-KILOCODE-ORGANIZATIONID".into(), org.to_owned().into())]
+        }
         _ => Vec::new(),
     }
 }
@@ -73,16 +76,16 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<f64>, GatewayErr
 
     // Same bearer either way: the credential types no longer differ at all.
     let mut protocol = vec![
-        ("Authorization".into(), format!("Bearer {token}")),
+        ("Authorization".into(), format!("Bearer {token}").into()),
         ("Content-Type".into(), "application/json".into()),
     ];
     protocol.extend(organization_headers(&input.credentials.provider_data));
     protocol.extend([
-        ("x-kilocode-machineid".into(), machine),
+        ("x-kilocode-machineid".into(), machine.into()),
         ("x-kilocode-mode".into(), super::profile::MODE.into()),
-        ("x-kilocode-taskid".into(), session.clone()),
-        ("x-session-affinity".into(), session.clone()),
-        ("x-session-id".into(), session),
+        ("x-kilocode-taskid".into(), session.clone().into()),
+        ("x-session-affinity".into(), session.clone().into()),
+        ("x-session-id".into(), session.into()),
         // Bun writes `Host` after `Accept`; the transport would put it last.
         ("Host".into(), HOST.into()),
     ]);

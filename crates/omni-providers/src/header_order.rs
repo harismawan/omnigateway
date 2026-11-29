@@ -5,8 +5,7 @@
 //! order, an override instead of the default, or the default then the
 //! override), which stays visible at the call site.
 
-/// One header as written: name casing and value exactly as sent.
-pub(crate) type Header = (String, String);
+pub(crate) use crate::http::HeaderPair as Header;
 
 /// Folds `extra` into `base`: each pair replaces the first entry whose name
 /// matches it, at that entry's position and with the pair's own casing and
@@ -60,10 +59,10 @@ pub(crate) fn names(raw: Option<&str>, keep: fn(&str) -> bool) -> Vec<String> {
 mod tests {
     use super::{Header, by, merge, names};
 
-    fn table(pairs: &[(&str, &str)]) -> Vec<Header> {
+    fn table(pairs: &[(&'static str, &'static str)]) -> Vec<Header> {
         pairs
             .iter()
-            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .map(|(k, v)| ((*k).into(), (*v).into()))
             .collect()
     }
 

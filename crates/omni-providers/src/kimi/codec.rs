@@ -54,11 +54,11 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<()>, GatewayErro
     let body = omni_ir::jsjson::to_string(&Value::Object(body));
 
     // Names cased as the captured SDK request writes them.
-    let mut protocol = vec![("authorization".into(), format!("Bearer {token}"))];
+    let mut protocol = vec![("authorization".into(), format!("Bearer {token}").into())];
     // A changing device id forces re-authentication upstream.
     protocol.extend(super::device::headers(&input.credentials.provider_data));
     protocol.push(("content-type".into(), "application/json".into()));
-    protocol.push(("content-length".into(), body.len().to_string()));
+    protocol.push(("content-length".into(), body.len().to_string().into()));
     let headers = super::profile::headers(super::profile::Leg::Chat, HOST, protocol);
 
     Ok(CodecRequest {

@@ -3,6 +3,7 @@
 //! as recorded (`accept-encoding` with undici's https value, not the plain-HTTP
 //! recorder's); form bodies byte for byte with the placeholders filled in.
 
+use omni_providers::http::HeaderPair;
 use omni_providers::kimi::device::KimiDevice;
 use omni_providers::kimi::oauth::{
     begin_request, exchange_request, refresh_request, usage_request,
@@ -32,15 +33,15 @@ fn captured_auth_names() -> Vec<String> {
         .collect()
 }
 
-fn names(headers: &[(String, String)]) -> Vec<String> {
-    headers.iter().map(|(n, _)| n.clone()).collect()
+fn names(headers: &[HeaderPair]) -> Vec<String> {
+    headers.iter().map(|(n, _)| n.to_string()).collect()
 }
 
-fn value<'a>(headers: &'a [(String, String)], name: &str) -> &'a str {
+fn value<'a>(headers: &'a [HeaderPair], name: &str) -> &'a str {
     headers
         .iter()
         .find(|(n, _)| n == name)
-        .map(|(_, v)| v.as_str())
+        .map(|(_, v)| v.as_ref())
         .unwrap_or_else(|| panic!("{name} missing from {headers:?}"))
 }
 
@@ -126,7 +127,7 @@ fn the_usage_probe_is_a_bare_fetch_with_no_device_identity() {
     assert_eq!(probe.url, "https://api.kimi.com/coding/v1/usages");
     assert!(probe.body.is_empty());
     assert_eq!(
-        probe.headers,
+        owned(&probe.headers),
         [
             ("host".to_owned(), "api.kimi.com".to_owned()),
             ("connection".into(), "keep-alive".into()),
@@ -138,4 +139,12 @@ fn the_usage_probe_is_a_bare_fetch_with_no_device_identity() {
             ("accept-encoding".into(), "br, gzip, deflate, zstd".into()),
         ]
     );
+}
+
+/// Sent headers as owned pairs, to compare against expected literals.
+fn owned(headers: &[omni_providers::http::HeaderPair]) -> Vec<(String, String)> {
+    headers
+        .iter()
+        .map(|(n, v)| (n.to_string(), v.to_string()))
+        .collect()
 }

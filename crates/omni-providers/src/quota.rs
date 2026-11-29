@@ -68,14 +68,14 @@ pub fn request(
         _ => return None,
     };
     let post = operation == "redeem";
-    let mut headers = vec![
-        ("Authorization".into(), format!("Bearer {token}")),
+    let mut headers: Vec<crate::http::HeaderPair> = vec![
+        ("Authorization".into(), format!("Bearer {token}").into()),
         ("Accept".into(), "application/json".into()),
     ];
     if provider == "openai"
         && let Some(id) = data["accountId"].as_str().filter(|s| !s.trim().is_empty())
     {
-        headers.push(("chatgpt-account-id".into(), id.into()));
+        headers.push(("chatgpt-account-id".into(), id.to_owned().into()));
     }
     if provider == "anthropic" {
         headers.push(("anthropic-beta".into(), "oauth-2025-04-20".into()));
@@ -86,7 +86,8 @@ pub fn request(
                     "claude-code/{}",
                     std::env::var("OMNI_ANTHROPIC_CLI_VERSION")
                         .unwrap_or(omni_crypto::cch::DEFAULT_CLI_VERSION.into())
-                ),
+                )
+                .into(),
             ));
         }
     }
@@ -431,7 +432,7 @@ mod tests {
                     .headers
                     .iter()
                     .filter(|(name, _)| name.eq_ignore_ascii_case("accept"))
-                    .map(|(_, value)| value.as_str())
+                    .map(|(_, value)| value.as_ref())
                     .collect::<Vec<_>>();
                 // The captured App quota RPC sends no `Accept`.
                 let want: &[&str] = if provider == "antigravity" {

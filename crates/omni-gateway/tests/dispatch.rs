@@ -1422,9 +1422,7 @@ async fn grok_registered_codec_dispatches_the_proxy_stream() {
             ("x-grok-req-id", "t"),
         ] {
             assert!(
-                calls[0]
-                    .headers
-                    .contains(&(pair.0.to_owned(), pair.1.to_owned())),
+                calls[0].headers.contains(&(pair.0.into(), pair.1.into())),
                 "{pair:?} missing from {:?}",
                 calls[0].headers
             );
@@ -1679,9 +1677,7 @@ async fn qoder_registered_codec_dispatches_the_cosy_stream() {
             ("Accept", "text/event-stream"),
         ] {
             assert!(
-                calls[0]
-                    .headers
-                    .contains(&(pair.0.to_owned(), pair.1.to_owned())),
+                calls[0].headers.contains(&(pair.0.into(), pair.1.into())),
                 "{pair:?} missing from {:?}",
                 calls[0].headers
             );

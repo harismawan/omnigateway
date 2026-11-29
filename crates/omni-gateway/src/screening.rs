@@ -72,7 +72,7 @@ fn restore_escapes(req: &mut omni_providers::http::HttpRequest, escapes: &[(Stri
     let len = req.body.len().to_string();
     for (name, value) in &mut req.headers {
         if name.eq_ignore_ascii_case("content-length") {
-            value.clone_from(&len);
+            *value = len.clone().into();
         }
     }
 }
@@ -89,7 +89,7 @@ mod tests {
             method: "POST".into(),
             headers: vec![
                 ("content-type".into(), "application/json".into()),
-                ("content-length".into(), body.len().to_string()),
+                ("content-length".into(), body.len().to_string().into()),
             ],
             body,
             body_encoding: None,
@@ -99,7 +99,7 @@ mod tests {
         assert_eq!(req.body, r#"{"text":"\ud800"}"#);
         assert_eq!(
             req.headers[1],
-            ("content-length".into(), req.body.len().to_string())
+            ("content-length".into(), req.body.len().to_string().into())
         );
         assert_eq!(req.headers[0].1, "application/json");
     }
@@ -109,7 +109,7 @@ mod tests {
             provider: provider.into(),
             url: "https://example.invalid".into(),
             method: "POST".into(),
-            headers: vec![("Content-Length".into(), body.len().to_string())],
+            headers: vec![("Content-Length".into(), body.len().to_string().into())],
             body,
             body_encoding: None,
             request_id: None,

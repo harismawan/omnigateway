@@ -1023,6 +1023,14 @@ async fn antigravity_exchange(
 mod tests {
     use super::*;
 
+    /// Sent headers as owned pairs, to compare against expected literals.
+    fn owned(headers: &[omni_providers::http::HeaderPair]) -> Vec<(String, String)> {
+        headers
+            .iter()
+            .map(|(n, v)| (n.to_string(), v.to_string()))
+            .collect()
+    }
+
     struct ExpiryEndpoint(&'static str);
 
     impl ExpiryEndpoint {
@@ -2184,7 +2192,7 @@ mod tests {
             "https://auth.kimi.com/api/oauth/device_authorization"
         );
         assert_eq!(request.method, "POST");
-        assert_eq!(request.headers, kimi_headers(&request.body));
+        assert_eq!(owned(&request.headers), kimi_headers(&request.body));
         assert_eq!(request.body, format!("client_id={KIMI_CLIENT_ID}"));
 
         let start = omni_providers::kimi::oauth::begin_result(
@@ -2271,7 +2279,7 @@ mod tests {
         );
         let sent = http.last();
         assert_eq!(sent.url, KIMI_TOKEN_URL);
-        assert_eq!(sent.headers, kimi_headers(&sent.body));
+        assert_eq!(owned(&sent.headers), kimi_headers(&sent.body));
         assert_eq!(sent.body, KIMI_EXCHANGE_BODY);
         let stored = flows.pending("dev", false).await.expect("kept");
         let pending = pending_value(&stored).expect("pending");
@@ -2415,7 +2423,7 @@ mod tests {
         assert_eq!(secrets.refresh_token.as_deref(), Some("test-token-2"));
         let sent = http.last();
         assert_eq!(sent.url, KIMI_TOKEN_URL);
-        assert_eq!(sent.headers, kimi_headers(&sent.body));
+        assert_eq!(owned(&sent.headers), kimi_headers(&sent.body));
         assert_eq!(
             sent.body,
             format!(
@@ -2601,7 +2609,7 @@ mod tests {
         // The endpoint takes no parameters at all: the body is "", not "{}".
         assert_eq!(request.body, "");
         assert_eq!(
-            request.headers,
+            owned(&request.headers),
             vec![
                 // Kilo CLI 7.8.40's device-auth request: no editor identity.
                 ("Content-Type".to_owned(), "application/json".to_owned()),
@@ -3406,7 +3414,7 @@ mod tests {
             assert!(
                 sent.headers
                     .iter()
-                    .any(|(n, v)| (n.as_str(), v.as_str()) == pair),
+                    .any(|(n, v)| (n.as_ref(), v.as_ref()) == pair),
                 "{pair:?} missing from {:?}",
                 sent.headers
             );
@@ -3768,7 +3776,7 @@ mod tests {
             calls[0]
                 .headers
                 .iter()
-                .any(|(n, v)| (n.as_str(), v.as_str()) == ("accept", "*/*"))
+                .any(|(n, v)| (n.as_ref(), v.as_ref()) == ("accept", "*/*"))
         );
         assert!(
             !calls[0]
@@ -3944,9 +3952,7 @@ mod tests {
             ("user-agent", "muse-build/0.1.0"),
         ] {
             assert!(
-                request
-                    .headers
-                    .contains(&(pair.0.to_owned(), pair.1.to_owned())),
+                owned(&request.headers).contains(&(pair.0.to_owned(), pair.1.to_owned())),
                 "{pair:?} missing from {:?}",
                 request.headers
             );
@@ -4159,9 +4165,7 @@ mod tests {
             ("content-type", "application/json"),
         ] {
             assert!(
-                sent[1]
-                    .headers
-                    .contains(&(pair.0.to_owned(), pair.1.to_owned())),
+                owned(&sent[1].headers).contains(&(pair.0.to_owned(), pair.1.to_owned())),
                 "{pair:?} missing from {:?}",
                 sent[1].headers
             );
@@ -4535,8 +4539,7 @@ mod tests {
         // leave the credential authenticating with a stale key.
         assert_eq!(sent[1].url, MUSE_MINT_URL);
         assert!(
-            sent[1]
-                .headers
+            owned(&sent[1].headers)
                 .contains(&("authorization".to_owned(), "Bearer tok-2".to_owned()))
         );
         let stored = store
@@ -4829,8 +4832,7 @@ mod tests {
         assert_eq!(sent[0].url, QODER_POLL_URL);
         assert_eq!(sent[1].url, "https://api.qoder.sh/api/v1/userinfo");
         assert!(
-            sent[1]
-                .headers
+            owned(&sent[1].headers)
                 .contains(&("Authorization".to_owned(), "Bearer dummy-token".to_owned()))
         );
         assert_eq!(
@@ -4859,14 +4861,9 @@ mod tests {
             "{:?}",
             sent[3].headers
         );
+        assert!(owned(&sent[3].headers).contains(&("Cosy-Key".to_owned(), bundle.key.clone())));
         assert!(
-            sent[3]
-                .headers
-                .contains(&("Cosy-Key".to_owned(), bundle.key.clone()))
-        );
-        assert!(
-            sent[3]
-                .headers
+            owned(&sent[3].headers)
                 .contains(&("Cosy-MachineId".to_owned(), "synthetic-stable".to_owned()))
         );
         assert_eq!(
@@ -5001,11 +4998,7 @@ mod tests {
         // The public election skips the enterprise node and carries the
         // elected node's region to the listing.
         assert_eq!(sent[4].url, "https://api1.qoder.sh/algo/api/v2/model/list");
-        assert!(
-            sent[4]
-                .headers
-                .contains(&("X-Qoder-Region".to_owned(), "1".to_owned()))
-        );
+        assert!(owned(&sent[4].headers).contains(&("X-Qoder-Region".to_owned(), "1".to_owned())));
         let rows = host.store.list_credentials(&host.key).await.expect("rows");
         let bundle = qoder_bundle(rows[0].secrets.access_token.as_deref());
         assert_eq!(bundle.origin, "https://api1.qoder.sh");

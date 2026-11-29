@@ -51,7 +51,7 @@ fn header<'a>(
         .headers
         .iter()
         .find(|(n, _)| n == name)
-        .map(|(_, v)| v.as_str())
+        .map(|(_, v)| v.as_ref())
 }
 
 /// `sent` appears in `captured` in the same relative order.
@@ -100,7 +100,7 @@ fn headers_follow_the_captured_order_casing_and_values() {
     let not_sent = f["notSent"].as_object().unwrap();
     for oauth in [true, false] {
         let b = build(oauth);
-        let names: Vec<&str> = b.request.headers.iter().map(|(n, _)| n.as_str()).collect();
+        let names: Vec<&str> = b.request.headers.iter().map(|(n, _)| n.as_ref()).collect();
         in_captured_order(&names, &captured);
         for n in not_sent.keys() {
             assert!(header(&b, n).is_none(), "{n}");
@@ -250,14 +250,14 @@ fn the_oauth_flow_matches_the_captured_sign_in_and_refresh() {
             r.url,
             format!("https://{}{path}", o["tokenHost"].as_str().unwrap())
         );
-        let names: Vec<&str> = r.headers.iter().map(|(n, _)| n.as_str()).collect();
+        let names: Vec<&str> = r.headers.iter().map(|(n, _)| n.as_ref()).collect();
         assert_eq!(names, strings(&o["tokenHeaderNames"]));
         for (n, v) in o["tokenHeaderValues"].as_object().unwrap() {
             let sent = r
                 .headers
                 .iter()
                 .find(|(k, _)| k == n)
-                .map(|(_, v)| v.as_str());
+                .map(|(_, v)| v.as_ref());
             assert_eq!(sent, v.as_str(), "{n}");
         }
         let length = r
