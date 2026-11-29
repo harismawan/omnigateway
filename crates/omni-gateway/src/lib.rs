@@ -6,41 +6,13 @@
 //! SIGTERM/SIGINT stop accepting, let connections drain up to the 5 s
 //! deadline, flush the writer, and exit 0. A second signal exits 1.
 
-pub mod admin_auth;
-pub mod admin_routes;
 pub mod api;
-pub mod body_capture;
-pub mod client_routes;
-pub mod clock;
-pub mod cluster;
-pub mod connect;
-pub mod console;
-pub mod database_routes;
-pub mod database_swap;
-pub mod dispatch;
-pub mod finish;
-mod http;
-pub mod jsc_json;
-pub mod lifecycle;
-pub mod load;
-pub mod logging;
-pub mod maintenance;
-pub mod models;
-mod oauth_runner;
-pub mod otlp;
-mod output_budget;
-pub mod overlay;
-pub mod price;
-pub mod quiesce;
-pub mod quota;
-mod routing;
-pub mod screening;
-pub mod server;
-pub mod static_files;
-pub mod stream;
-pub mod stream_codec;
-pub mod stream_transport;
-pub mod telemetry;
+pub mod http;
+pub mod inference;
+pub mod oauth;
+pub mod observability;
+pub mod push;
+pub mod runtime;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -101,7 +73,7 @@ pub fn spawn_preseeder(
                     && !l.is_unlimited()
                 {
                     #[allow(clippy::cast_precision_loss)]
-                    limiter.preseed(&k.id, l, clock::now_ms() as f64);
+                    limiter.preseed(&k.id, l, runtime::clock::now_ms() as f64);
                 }
                 current.insert(k.id.clone(), limits);
             }
@@ -177,7 +149,7 @@ pub struct Running {
     stop: tokio::sync::watch::Sender<bool>,
     task: tokio::task::JoinHandle<Result<(), String>>,
     #[cfg(test)]
-    app: Arc<server::App>,
+    app: Arc<http::server::App>,
     #[cfg(test)]
     snapshot_refresh: (tokio::task::AbortHandle, Option<tokio::task::AbortHandle>),
 }
@@ -235,12 +207,12 @@ pub struct Options {
     pub boot_seed_timeout: Duration,
     /// Deterministic seed scheduling delay for embedded/test startup probes.
     pub seed_delay: Duration,
-    /// `VERSION` (`omni_build_info`); see [`telemetry::version`].
+    /// `VERSION` (`omni_build_info`); see [`observability::telemetry::version`].
     pub version: String,
     /// `OMNI_ROOT`, where `plugins/` lives (else the database's directory).
     pub root: Option<String>,
     /// Injectable environment/probe/command effects for lifecycle routes.
-    pub lifecycle: lifecycle::Lifecycle,
+    pub lifecycle: runtime::lifecycle::Lifecycle,
 }
 
 /// The default idle timeout: 255 s.
@@ -259,7 +231,7 @@ impl Default for Options {
             seed_delay: Duration::ZERO,
             version: "0.0.0-dev".to_owned(),
             root: None,
-            lifecycle: lifecycle::Lifecycle::default(),
+            lifecycle: runtime::lifecycle::Lifecycle::default(),
         }
     }
 }
@@ -269,7 +241,7 @@ impl Default for Options {
 /// last inference request's exemption until an ordinary request is routed.
 ///
 /// hyper's own `date` header is off: the wire contract carries one on every
-/// response but a HEAD's, so [`server::handle`] stamps it (see `server::stamp_date`).
+/// response but a HEAD's, so [`http::server::handle`] stamps it (see `http::server::stamp_date`).
 pub fn http1_builder(_idle: Duration) -> hyper::server::conn::http1::Builder {
     let mut builder = hyper::server::conn::http1::Builder::new();
     builder.timer(hyper_util::rt::TokioTimer::new());
@@ -290,9 +262,9 @@ async fn open_sqlite(path: &std::path::Path, offset: i64) -> Result<SqliteStore,
 /// Boots the gateway inside the current runtime and starts serving.
 #[allow(clippy::too_many_lines)]
 pub async fn start(config: Config, options: Options) -> Result<Running, String> {
-    clock::init_request_ids()?;
-    let now = clock::now_ms();
-    let node_id = clock::uuid_v4();
+    runtime::clock::init_request_ids()?;
+    let now = runtime::clock::now_ms();
+    let node_id = runtime::clock::uuid_v4();
     // PBKDF2 at 210 000 rounds is most of boot (~24 ms in release) and is a
     // storage contract, so it is not shortened: it runs on its own blocking
     // thread while the store opens, migrates and sweeps, which need no key.
@@ -363,7 +335,7 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
         // Preseed below, before the listener, against the same pool the writer uses.
         let limiter = omni_cluster_limit::ClusterLimiter::new(
             coord.clone(),
-            Arc::new(cluster::PgUsage::new(pg.clone())),
+            Arc::new(runtime::cluster::PgUsage::new(pg.clone())),
             Default::default(),
         );
         (Some(coord), Some(limiter))
@@ -375,7 +347,7 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
     {
         let snapshot = holder.load();
         let swept = omni_store::writer::recover_pending_postgres(pg, &node_id, now, |rows| {
-            cluster::debit_recovered(cluster, &snapshot, &rows);
+            runtime::cluster::debit_recovered(cluster, &snapshot, &rows);
         })
         .await
         .map_err(|e| e.to_string())?;
@@ -392,17 +364,17 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
             let coord = redis.as_ref().ok_or("cluster coordinator missing")?;
             (
                 MissResolver::from_backend(holder.clone(), store.clone(), MissConfig::default()),
-                admin_auth::AdminAuth::from_backend(
+                api::auth::AdminAuth::from_backend(
                     store.clone(),
-                    Arc::new(admin_auth::CoordKv::new(coord.clone())),
-                    Arc::new(clock::now_ms),
-                    admin_auth::SESSION_TTL_MS,
+                    Arc::new(api::auth::CoordKv::new(coord.clone())),
+                    Arc::new(runtime::clock::now_ms),
+                    api::auth::SESSION_TTL_MS,
                 ),
-                admin_routes::ControlStore::from_postgres(pg.clone()),
+                api::admin::ControlStore::from_postgres(pg.clone()),
                 store.clone(),
             )
         } else {
-            let now: admin_auth::Clock = Arc::new(clock::now_ms);
+            let now: api::auth::Clock = Arc::new(runtime::clock::now_ms);
             let miss = open_sqlite(&path, offset).await?;
             let admin = open_sqlite(&path, offset).await?;
             let control = open_sqlite(&path, offset).await?;
@@ -418,13 +390,13 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
                     omni_store::lifecycle::shared(miss),
                     MissConfig::default(),
                 ),
-                admin_auth::AdminAuth::new(
+                api::auth::AdminAuth::new(
                     admin,
-                    Arc::new(admin_auth::MemoryKv::new(now.clone())),
+                    Arc::new(api::auth::MemoryKv::new(now.clone())),
                     now,
-                    admin_auth::SESSION_TTL_MS,
+                    api::auth::SESSION_TTL_MS,
                 ),
-                admin_routes::ControlStore::new(control),
+                api::admin::ControlStore::new(control),
                 Arc::new(refresh),
             )
         };
@@ -436,8 +408,8 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
 
     let (commit_tx, mut commit_rx) = tokio::sync::mpsc::channel(4096);
     let stream = redis.as_ref().map_or_else(
-        || stream_transport::Hub::single(&node_id),
-        |coord| stream_transport::Hub::with_console_fleet(coord.clone(), &node_id),
+        || push::transport::Hub::single(&node_id),
+        |coord| push::transport::Hub::with_console_fleet(coord.clone(), &node_id),
     );
     let writer = store
         .spawn_writer(WriterConfig {
@@ -471,7 +443,7 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
                 continue;
             };
             #[allow(clippy::cast_precision_loss)]
-            let at = clock::now_ms() as f64;
+            let at = runtime::clock::now_ms() as f64;
             if let Some(cluster) = &cluster_limiter {
                 cluster.preseed_now(&key.id, limits, at).await;
                 continue;
@@ -518,7 +490,7 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
     // tries `public/` beside the executable, then the checkout's
     // `apps/dashboard/dist`.
     let static_dir = config.static_dir.clone().unwrap_or_else(default_static_dir);
-    let static_root = static_files::resolve_root(&static_dir);
+    let static_root = http::static_files::resolve_root(&static_dir);
     if std::path::Path::new(&static_dir).exists() {
         tracing::info!(path = %static_dir, "dashboard directory resolved");
     } else {
@@ -538,7 +510,7 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
         .spawn_backend_refresher(store.clone(), Duration::from_millis(500));
     let preseeder = spawn_preseeder(holder.clone(), limiter.clone(), Duration::from_millis(500));
     let routing_bus = redis.as_ref().map(|coord| {
-        routing::Routing::start(
+        runtime::routing::Routing::start(
             coord.clone(),
             node_id.clone(),
             store.clone(),
@@ -547,7 +519,7 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
     });
     let routing = routing_bus.as_ref().map(|(tx, _, _)| tx.clone());
 
-    let health = Arc::new(dispatch::HealthOverlay::default());
+    let health = Arc::new(inference::dispatch::HealthOverlay::default());
     let shared_health = redis.as_ref().map(|_| {
         use omni_store::writer::{HealthCommitted, HealthWriter, HealthWriterConfig, Observed};
         let (tx, mut rx) = tokio::sync::mpsc::channel(1024);
@@ -568,7 +540,7 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
                 } = event
                     && let Some(routing) = &routing
                 {
-                    routing.committed(routing::RoutingChange::Health {
+                    routing.committed(runtime::routing::RoutingChange::Health {
                         id: row.credential_id,
                         model: row.model,
                     });
@@ -577,10 +549,12 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
         });
         (writer, task)
     });
-    let overlay_sweeper =
-        dispatch::HealthOverlay::spawn_sweeper(health.clone(), overlay::OVERLAY_TTL);
+    let overlay_sweeper = inference::dispatch::HealthOverlay::spawn_sweeper(
+        health.clone(),
+        inference::overlay::OVERLAY_TTL,
+    );
     let telemetry = Arc::new(
-        telemetry::Telemetry::new(
+        observability::telemetry::Telemetry::new(
             config.metrics_token.is_some(),
             config.metrics_max_series,
             &options.version,
@@ -603,18 +577,22 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
     };
     let http: Arc<dyn omni_providers::http::HttpClient> = Arc::new(http);
     let http: Arc<dyn omni_providers::http::HttpClient> = if let Some(traces) = &telemetry.tracing {
-        Arc::new(otlp::TraceHttp {
+        Arc::new(observability::otlp::TraceHttp {
             inner: http,
             traces: traces.clone(),
-            now: clock::now_ms,
+            now: runtime::clock::now_ms,
         })
     } else {
         http
     };
-    let mut oauth_refresher =
-        refresh::Refresher::new(refresh_store, key.clone(), http.clone(), clock::now_ms);
+    let mut oauth_refresher = oauth::refresh::Refresher::new(
+        refresh_store,
+        key.clone(),
+        http.clone(),
+        runtime::clock::now_ms,
+    );
     if let Some(coord) = &redis {
-        oauth_refresher.lock = Arc::new(refresh::CoordLock::new(coord.clone()));
+        oauth_refresher.lock = Arc::new(oauth::refresh::CoordLock::new(coord.clone()));
     }
     oauth_refresher.routing = routing.clone();
     let oauth_refresher = Arc::new(oauth_refresher);
@@ -623,20 +601,25 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
         .map(|coord| (coord.clone() as Arc<dyn omni_coord::Coord>, node_id.clone()));
     let oauth_scheduler =
         oauth_refresher.start_scheduler(holder.clone(), stream.clone(), loop_lease.clone());
-    let console_stream = console::start(stream.clone(), &node_id);
+    let console_stream = observability::console::start(stream.clone(), &node_id);
     let mut maintenance = if let (Some(coord), Some(cluster), omni_store::Store::Postgres(pg)) =
         (&redis, &cluster_limiter, store.as_ref())
     {
         let cluster = cluster.clone();
         let holder = holder.clone();
         let hub = stream.clone();
-        maintenance::start_postgres(pg.clone(), node_id.clone(), coord.clone(), move |rows| {
-            let count = rows.len();
-            cluster::debit_recovered(&cluster, &holder.load(), &rows);
-            omni_store::writer::LogObserver::committed(hub.as_ref(), count, count);
-        })
+        runtime::maintenance::start_postgres(
+            pg.clone(),
+            node_id.clone(),
+            coord.clone(),
+            move |rows| {
+                let count = rows.len();
+                runtime::cluster::debit_recovered(&cluster, &holder.load(), &rows);
+                omni_store::writer::LogObserver::committed(hub.as_ref(), count, count);
+            },
+        )
     } else {
-        maintenance::start(
+        runtime::maintenance::start(
             path.clone(),
             offset,
             node_id.clone(),
@@ -644,7 +627,7 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
             Arc::new(omni_coord::MemoryCoord::new(omni_coord::system_clock())),
         )
     };
-    let quota_host = Arc::new(quota::GatewayHost {
+    let quota_host = Arc::new(runtime::quota::GatewayHost {
         completed: Some({
             let hub = stream.clone();
             Arc::new(move || hub.invalidate("res:quota", None))
@@ -654,12 +637,13 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
         control: control.clone(),
     });
     let quota = match &redis {
-        Some(coord) => omni_control::quota_runtime::Quota::coordinated(quota_host, coord.clone()),
-        None => omni_control::quota_runtime::Quota::new(quota_host),
+        Some(coord) => omni_control::quota::runtime::Quota::coordinated(quota_host, coord.clone()),
+        None => omni_control::quota::runtime::Quota::new(quota_host),
     };
-    let quota_scheduler = quota::start(quota.clone(), stream.clone(), quota_interval, loop_lease);
+    let quota_scheduler =
+        runtime::quota::start(quota.clone(), stream.clone(), quota_interval, loop_lease);
     let (load, load_publisher) = redis.as_ref().map_or_else(
-        || (load::LoadRegistry::new(), None),
+        || (inference::load::LoadRegistry::new(), None),
         |coord| {
             use omni_cluster_limit::load::{LoadOptions, LoadPublisher, LoadView};
             let view = LoadView::new();
@@ -672,36 +656,38 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
                     ..LoadOptions::default()
                 },
             );
-            (load::LoadRegistry::shared(view), Some(publisher))
+            (inference::load::LoadRegistry::shared(view), Some(publisher))
         },
     );
-    let deps = Arc::new(dispatch::Deps {
+    let deps = Arc::new(inference::dispatch::Deps {
         refresher: oauth_refresher,
         http,
         telemetry,
         writer: handle.clone(),
         holder,
         load,
-        probes: redis.as_ref().map_or_else(load::Probes::new, |coord| {
-            load::Probes::shared(coord.remote().clone())
-        }),
+        probes: redis
+            .as_ref()
+            .map_or_else(inference::load::Probes::new, |coord| {
+                inference::load::Probes::shared(coord.remote().clone())
+            }),
         providers: omni_router::Providers::builtin(),
         health: health.clone(),
         shared_health: shared_health.as_ref().map(|(writer, _)| writer.handle()),
-        now: clock::now_ms,
-        rand: clock::random,
+        now: runtime::clock::now_ms,
+        rand: runtime::clock::random,
     });
     let (stop, mut stopped) = tokio::sync::watch::channel(false);
-    let app = Arc::new(server::App {
+    let app = Arc::new(http::server::App {
         quota,
         database_swap: tokio::sync::Mutex::new(()),
-        quiesce: Arc::new(quiesce::Quiesce::default()),
+        quiesce: Arc::new(http::quiesce::Quiesce::default()),
         lifecycle: options.lifecycle,
         version: options.version.clone(),
         cluster: config.cluster_mode,
         redis: redis.clone(),
         stop: stop.clone(),
-        deadline_workers: server::DeadlineWorkers::new(),
+        deadline_workers: http::server::DeadlineWorkers::new(),
         deps,
         limiter,
         miss,
@@ -719,8 +705,8 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
         connect: Arc::new(
             redis
                 .as_ref()
-                .map_or_else(connect::ConnectFlows::default, |coord| {
-                    connect::ConnectFlows::new(coord.clone())
+                .map_or_else(oauth::connect::ConnectFlows::default, |coord| {
+                    oauth::connect::ConnectFlows::new(coord.clone())
                 }),
         ),
         body_logging_allowed: config.body_logging_allowed,
@@ -755,14 +741,14 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
                         tracing::debug!("could not set TCP_NODELAY");
                     }
                     let app = app.clone();
-                    let (sock, activity) = http::IdleIo::new(sock, idle);
+                    let (sock, activity) = http::connection::IdleIo::new(sock, idle);
                     let requests = activity.clone();
                     let service = hyper::service::service_fn(move |req| {
-                        requests.request(req.method() == hyper::Method::POST && matches!(server::route_path(req.uri().path()).as_ref(),
+                        requests.request(req.method() == hyper::Method::POST && matches!(http::server::route_path(req.uri().path()).as_ref(),
                             "/v1/messages" | "/v1/responses" | "/v1/chat/completions"));
                         let app = app.clone();
                         async move {
-                            let response = server::handle(app, req).await?;
+                            let response = http::server::handle(app, req).await?;
                             Ok::<_, std::convert::Infallible>(response)
                         }
                     });
@@ -991,8 +977,8 @@ mod tests {
                     while running.app.miss.in_flight() == 0 {
                         tokio::time::sleep(Duration::from_millis(1)).await;
                     }
-                    let observed_at = crate::clock::now_ms();
-                    while crate::clock::now_ms() <= observed_at {
+                    let observed_at = crate::runtime::clock::now_ms();
+                    while crate::runtime::clock::now_ms() <= observed_at {
                         tokio::time::sleep(Duration::from_millis(1)).await;
                     }
                 })
@@ -1160,4 +1146,3 @@ mod tests {
         );
     }
 }
-pub mod refresh;

@@ -31,7 +31,7 @@ classifier calls instead; these remain billed as token usage. See
 ## OpenAI OAuth (ChatGPT) presents as Codex
 
 **An OpenAI OAuth (ChatGPT) target presents itself as Codex, and answers like
-it.** Requests on that leg follow Codex 0.170.0's captured TUI shape, which
+it.** Requests on that leg follow Codex 0.172.0's captured TUI shape, which
 changes model behaviour for every client routed there, Claude Code included:
 one tool call per turn (`parallel_tool_calls: false`), terser answers
 (`text.verbosity: "low"`), and a request that names no reasoning effort —

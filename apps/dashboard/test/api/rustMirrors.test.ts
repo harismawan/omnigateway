@@ -36,7 +36,7 @@ import {
  *
  * Facts with no single named Rust constant are pinned to the literal the Rust
  * check uses, and say so: `GUARDRAIL_POLICY_MAX_CHARS` (the `> 4000` checks in
- * `keys.rs`), `SAME_WINDOW_TOLERANCE_MS` (the `<=60000` sample dedupe),
+ * `keys/mod.rs`), `SAME_WINDOW_TOLERANCE_MS` (the `<=60000` sample dedupe),
  * `LEVELS` (the `rank` match in the CLI's console reader) and the provider-id
  * pattern (a hand-written byte check, not a regex).
  */
@@ -65,7 +65,7 @@ const constant = (path: string, name: string): number =>
 
 test("the minimum password length is the control crate's", () => {
   expect(MIN_PASSWORD_LENGTH).toBe(
-    constant("crates/omni-control/src/admin_password.rs", "MIN_PASSWORD_LENGTH"),
+    constant("crates/omni-control/src/settings/password.rs", "MIN_PASSWORD_LENGTH"),
   );
 });
 
@@ -92,8 +92,8 @@ test("the settings bounds and default policy are the store crate's", () => {
 });
 
 test("the guardrail policy bound is the one both key checks enforce", () => {
-  // No named Rust constant: `keys.rs` writes the literal at create and at edit.
-  const path = "crates/omni-control/src/keys.rs";
+  // No named Rust constant: `keys/mod.rs` writes the literal at create and at edit.
+  const path = "crates/omni-control/src/keys/mod.rs";
   // Each check, then the refusal it raises, so a bound cannot be matched
   // against some other field's limit.
   const create = num(
@@ -116,7 +116,7 @@ test("the guardrail policy bound is the one both key checks enforce", () => {
 test("the same-window tolerance is the one the sample dedupe uses, on both backends", () => {
   // No named Rust constant: the dedupe writes it into SQL.
   const sqlite = num(
-    owned("crates/omni-control/src/quota_ops.rs", /OR abs\(resets_at-\?\)<=(\d+)\)/),
+    owned("crates/omni-control/src/quota/ops.rs", /OR abs\(resets_at-\?\)<=(\d+)\)/),
   );
   const postgres = num(
     owned("crates/omni-store/src/pg/quota.rs", /OR abs\(resets_at::float8-\$6\)<=(\d+)\)/),
@@ -141,7 +141,10 @@ test("the nominal window lengths are the store crate's", () => {
 
 test("the log levels rank as the CLI's console reader ranks them", () => {
   // No named Rust constant: `rank` is a match on the level name.
-  const body = owned("crates/omni-cli/src/console.rs", /fn rank\(s: &str\) -> usize \{([^}]*)\}/);
+  const body = owned(
+    "crates/omni-cli/src/service/console.rs",
+    /fn rank\(s: &str\) -> usize \{([^}]*)\}/,
+  );
   const ranks = Object.fromEntries(
     [...body.matchAll(/"(\w+)" => (\d+),/g)].map((m) => [m[1] ?? "", Number(m[2])]),
   );
@@ -149,7 +152,7 @@ test("the log levels rank as the CLI's console reader ranks them", () => {
   // And the gateway's own filter, which compares positions in this list: the
   // console's ordering must be the same sequence.
   const order = owned(
-    "crates/omni-gateway/src/console.rs",
+    "crates/omni-gateway/src/observability/console.rs",
     /fn level\(s: &str\) -> Option<usize> \{\s*\[([^\]]*)\]/,
   );
   const names = [...order.matchAll(/"(\w+)"/g)].map((m) => m[1] ?? "");
@@ -185,9 +188,9 @@ test("the provider-id pattern is the one credential creation enforces", () => {
 });
 
 test("the model-target schema enforces the same provider-id rule", () => {
-  // `model_schema.rs` checks UTF-16 code units: a-z first, then a-z/0-9/`-`,
+  // `models/schema.rs` checks UTF-16 code units: a-z first, then a-z/0-9/`-`,
   // at most 32 — the same three facts as `credentials.rs`, spelled by number.
-  const path = "crates/omni-control/src/model_schema.rs";
+  const path = "crates/omni-control/src/models/schema.rs";
   const check = owned(
     path,
     /(if key == "provider"\s*&& !\(s\.len\(\) <= \d+[\s\S]*?\)\s*\{\s*return Err\(error\(&p, "must be a lowercase provider id"\)\);)/,
@@ -200,7 +203,7 @@ test("the model-target schema enforces the same provider-id rule", () => {
 });
 
 test("the log filter enforces the same provider-id rule", () => {
-  const path = "crates/omni-control/src/logs.rs";
+  const path = "crates/omni-control/src/logs/mod.rs";
   const check = owned(
     path,
     /("provider"\s*if v\.len\(\) > \d+[\s\S]*?=>\s*\{\s*return Err\(Failure::bad\("provider: must be a lowercase provider id"\)\);)/,
@@ -222,7 +225,7 @@ test("every provider the shipped catalog names passes the console's pattern", ()
 
 test("the client request-log row has the keys the Rust projection emits", () => {
   const block = owned(
-    "crates/omni-control/src/logs.rs",
+    "crates/omni-control/src/logs/mod.rs",
     /fn client_projection[\s\S]*?for key in \[([\s\S]*?)\] \{/,
   );
   const keys = [...block.matchAll(/"(\w+)"/g)].map((m) => m[1] ?? "");
@@ -231,7 +234,7 @@ test("the client request-log row has the keys the Rust projection emits", () => 
 });
 
 test("the client quota rows have the keys the Rust readers emit", () => {
-  const path = "crates/omni-control/src/client_quota.rs";
+  const path = "crates/omni-control/src/quota/client.rs";
   const current = owned(path, /let fields = vec!\[([\s\S]*?)\];/);
   const currentKeys = [...current.matchAll(/^\s*\(?\s*"(\w+)",/gm)].map((m) => m[1] ?? "");
   expect([...ACCOUNT_QUOTA_KEYS].sort()).toEqual([...currentKeys].sort());
@@ -245,10 +248,10 @@ test("the client quota rows have the keys the Rust readers emit", () => {
 });
 
 test("the quota history envelope carries the two keys the Rust reader writes", () => {
-  const source = rust("crates/omni-control/src/client_quota.rs");
+  const source = rust("crates/omni-control/src/quota/client.rs");
   const keys = [
-    owned("crates/omni-control/src/client_quota.rs", /String::from\("\{\\"(\w+)\\":\["\)/),
-    owned("crates/omni-control/src/client_quota.rs", /"\],\\"(\w+)\\":true\}"/),
+    owned("crates/omni-control/src/quota/client.rs", /String::from\("\{\\"(\w+)\\":\["\)/),
+    owned("crates/omni-control/src/quota/client.rs", /"\],\\"(\w+)\\":true\}"/),
   ];
   // Both arms of the `truncated` branch, so neither can be dropped silently.
   expect(source).toContain('"],\\"truncated\\":false}"');

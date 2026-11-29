@@ -4,9 +4,9 @@ mod common;
 async fn dispatch_state_machine_size() {
     let f = common::fixture(&["c0"]);
     let h = common::harness(&f, vec![]);
-    let d = omni_gateway::dispatch::dispatch(
+    let d = omni_gateway::inference::dispatch::dispatch(
         h.deps.clone(),
-        omni_gateway::dispatch::Request {
+        omni_gateway::inference::dispatch::Request {
             request: common::chat("m1", true),
             request_id: "size".into(),
             api_key_id: Some("k1".into()),

@@ -1,5 +1,5 @@
 {
-  "source": "Qoder CLI 1.1.82 decrypt_server_response; synthetic input, no live account",
+  "source": "Qoder CLI 1.1.82 decrypt_server_response, re-checked against 1.1.101; synthetic input, no live account",
   "plain": "{\"assistant\":[{\"key\":\"synthetic\",\"display_name\":\"Synthetic\"}]}",
   "encoded": "uOgtD,ByBLjQuECnDxC)#YKWxxw$BEjQuECnDxC)#YBrBOC)Nkdr#xLemYKiNkj)NkCiuEp*lLtXBOtLm,By"
 }

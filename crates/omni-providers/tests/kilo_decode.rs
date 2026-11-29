@@ -3,6 +3,8 @@
 //! reasoning spellings read first-non-empty-wins, never a proxied signature,
 //! `[DONE]` as the transport-level success marker, visible failure on an
 //! unknown finish reason, and cached-token netting out of the prompt total.
+//! Usage the stream never reported is estimated, rounded up and noted
+//! `kilo:usage-estimated`, never left at zero.
 
 use std::collections::VecDeque;
 
@@ -20,7 +22,13 @@ const DONE: &str = "[DONE]";
 /// Drives the decoder the way the host does: `finish` runs only when no
 /// message ever returned `Flow::Stop`, and nothing is read after one did.
 fn drive(payloads: &[String]) -> Vec<StreamEvent> {
-    let mut decoder = KiloDecoder::new();
+    drive_noting(payloads, 0.0).0
+}
+
+/// [`drive`] for a request estimated at `input_estimate` prompt tokens,
+/// returning the decoder's notes beside its events.
+fn drive_noting(payloads: &[String], input_estimate: f64) -> (Vec<StreamEvent>, Vec<String>) {
+    let mut decoder = KiloDecoder::new(input_estimate);
     let mut out = VecDeque::new();
     let mut stopped = false;
     for data in payloads {
@@ -41,7 +49,7 @@ fn drive(payloads: &[String]) -> Vec<StreamEvent> {
     if !stopped {
         decoder.finish(&mut out);
     }
-    out.into_iter().collect()
+    (out.into_iter().collect(), decoder.degradations())
 }
 
 fn chunk(payload: Value) -> String {
@@ -153,16 +161,215 @@ fn decodes_chat_completion_chunks_into_canonical_events() {
 }
 
 #[test]
-fn a_stream_with_no_usage_payload_ends_reporting_zeros() {
+fn a_mid_stream_error_chunk_fails_the_stream_rather_than_ending_at_done() {
+    // OpenRouter's failure after the first token: an `error` chunk, then
+    // `[DONE]`. Skipping it would report a truncated reply as a success.
     let events = drive(&[
-        chunk(json!({"id": "c1", "model": "m", "choices": [{"delta": {"content": "hi"}}]})),
-        chunk(json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})),
+        chunk(
+            json!({"id": "c1", "model": "m", "choices": [{"index": 0, "delta": {"content": "Hel"}}]}),
+        ),
+        chunk(json!({"error": {"code": 429, "message": "Rate limit exceeded"}})),
         DONE.into(),
     ]);
+    let last = events.last().expect("events");
+    assert!(
+        matches!(last, StreamEvent::Error { code: ErrorCode::RateLimit, message, .. } if *message == "Rate limit exceeded"),
+        "{events:?}"
+    );
+    assert!(!events.iter().any(|e| matches!(e, StreamEvent::End { .. })));
+
+    // Moderation and a proxied 401 are the model's, not this account's:
+    // never `Auth`, which would open the credential's breaker.
+    for (code, expected) in [
+        (403, ErrorCode::ContentFilter),
+        (401, ErrorCode::Upstream),
+        (402, ErrorCode::QuotaExhausted),
+        (503, ErrorCode::Overloaded),
+    ] {
+        let events = drive(&[
+            chunk(json!({"error": {"code": code, "message": "m"}})),
+            DONE.into(),
+        ]);
+        assert!(
+            matches!(events.last(), Some(StreamEvent::Error { code: c, .. }) if *c == expected),
+            "{code}: {events:?}"
+        );
+    }
+
+    let unnamed = drive(&[chunk(json!({"error": {"message": "boom"}})), DONE.into()]);
+    assert!(
+        matches!(
+            unnamed.last(),
+            Some(StreamEvent::Error {
+                code: ErrorCode::Upstream,
+                ..
+            })
+        ),
+        "{unnamed:?}"
+    );
+}
+
+#[test]
+fn reported_usage_is_used_as_is_and_notes_nothing() {
+    let (events, notes) = drive_noting(
+        &[
+            chunk(json!({"id": "c1", "model": "m", "choices": [{"delta": {"content": "hi"}}]})),
+            chunk(json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})),
+            // OpenRouter's final chunk: empty `choices`, the whole usage object.
+            chunk(json!({"choices": [], "usage": {
+                "prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15,
+                "prompt_tokens_details": {"cached_tokens": 0},
+                "completion_tokens_details": {"reasoning_tokens": 0},
+                "cost": 0.0001, "cost_details": {"upstream_inference_cost": 0.0001}
+            }})),
+            DONE.into(),
+        ],
+        500.0,
+    );
     assert_eq!(
         events.last(),
-        Some(&end(StopReason::EndTurn, Usage::default()))
+        Some(&end(StopReason::EndTurn, usage(10.0, 5.0, 0.0, 0.0)))
     );
+    assert!(notes.is_empty(), "{notes:?}");
+}
+
+#[test]
+fn a_stream_with_no_usage_is_estimated_and_noted_never_zero() {
+    // 25 units of text and 3 of reasoning: 28 / 4 = 7 output tokens. Input is
+    // the request estimate the codec handed over, all of it uncached.
+    let (events, notes) = drive_noting(
+        &[
+            chunk(json!({"id": "c1", "model": "m", "choices": [{"delta": {"reasoning": "abc"}}]})),
+            chunk(json!({"choices": [{"delta": {"content": "hello world, this is kilo"}}]})),
+            chunk(json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})),
+            DONE.into(),
+        ],
+        37.0,
+    );
+    let Some(StreamEvent::End { usage, .. }) = events.last() else {
+        panic!("no end: {events:?}");
+    };
+    assert_eq!(usage.input_tokens, 37.0);
+    assert!(usage.output_tokens >= 7.0, "{usage:?}");
+    assert_eq!(
+        (usage.cache_read_tokens, usage.cache_write_tokens),
+        (0.0, 0.0)
+    );
+    assert_eq!(notes, ["kilo:usage-estimated"]);
+}
+
+#[test]
+fn the_output_estimate_rounds_up() {
+    // One unit of text is a whole token, not none.
+    let (events, notes) = drive_noting(
+        &[
+            chunk(json!({"id": "c1", "model": "m", "choices": [{"delta": {"content": "h"}}]})),
+            DONE.into(),
+        ],
+        0.0,
+    );
+    assert_eq!(
+        events.last(),
+        Some(&end(StopReason::EndTurn, usage(0.0, 1.0, 0.0, 0.0)))
+    );
+    assert_eq!(notes, ["kilo:usage-estimated"]);
+}
+
+#[test]
+fn a_tool_call_only_stream_estimates_from_its_argument_characters() {
+    // `{"city":"Paris"}` alone is 16 units, 4 tokens; the name adds to it.
+    let (events, notes) = drive_noting(
+        &[
+            chunk(
+                json!({"id": "c1", "model": "m", "choices": [{"delta": {"tool_calls": [{"index": 0, "id": "t1", "function": {"name": "get_weather", "arguments": "{\"city\":"}}]}}]}),
+            ),
+            chunk(
+                json!({"choices": [{"delta": {"tool_calls": [{"index": 0, "function": {"arguments": "\"Paris\"}"}}]}}]}),
+            ),
+            chunk(json!({"choices": [{"delta": {}, "finish_reason": "tool_calls"}]})),
+            DONE.into(),
+        ],
+        12.0,
+    );
+    let Some(StreamEvent::End {
+        usage, stop_reason, ..
+    }) = events.last()
+    else {
+        panic!("no end: {events:?}");
+    };
+    assert_eq!(*stop_reason, StopReason::ToolUse);
+    assert_eq!(usage.input_tokens, 12.0);
+    assert!(usage.output_tokens >= 4.0, "{usage:?}");
+    assert_eq!(notes, ["kilo:usage-estimated"]);
+}
+
+#[test]
+fn a_count_the_usage_object_leaves_out_is_estimated_alone() {
+    // A prompt count without a completion count: the prompt arithmetic is the
+    // upstream's, only the output is estimated, and the request is noted.
+    let (events, notes) = drive_noting(
+        &[
+            chunk(
+                json!({"id": "c1", "model": "m", "choices": [{"delta": {"content": "abcdefgh"}}]}),
+            ),
+            chunk(
+                json!({"choices": [], "usage": {"prompt_tokens": 100, "prompt_tokens_details": {"cached_tokens": 60}}}),
+            ),
+            DONE.into(),
+        ],
+        999.0,
+    );
+    assert_eq!(
+        events.last(),
+        Some(&end(StopReason::EndTurn, usage(40.0, 2.0, 60.0, 0.0)))
+    );
+    assert_eq!(notes, ["kilo:usage-estimated"]);
+
+    // An object naming neither count (a bare `cost`) measures nothing.
+    let (events, notes) = drive_noting(
+        &[
+            chunk(json!({"id": "c1", "model": "m", "choices": [{"delta": {"content": "abcd"}}]})),
+            chunk(json!({"choices": [], "usage": {"cost": 0.5}})),
+            DONE.into(),
+        ],
+        9.0,
+    );
+    assert_eq!(
+        events.last(),
+        Some(&end(StopReason::EndTurn, usage(9.0, 1.0, 0.0, 0.0)))
+    );
+    assert_eq!(notes, ["kilo:usage-estimated"]);
+}
+
+#[test]
+fn a_non_streaming_request_collects_the_estimate_too() {
+    let (events, notes) = drive_noting(
+        &[
+            chunk(
+                json!({"id": "c1", "model": "m", "choices": [{"delta": {"content": "twelve chars"}}]}),
+            ),
+            chunk(json!({"choices": [{"delta": {}, "finish_reason": "stop"}]})),
+            DONE.into(),
+        ],
+        21.0,
+    );
+    let folded = collect(events);
+    assert_eq!(folded.usage.input_tokens, 21.0);
+    assert!(folded.usage.output_tokens >= 3.0, "{:?}", folded.usage);
+    assert_eq!(notes, ["kilo:usage-estimated"]);
+}
+
+#[test]
+fn a_stream_that_fails_estimates_nothing() {
+    // No `End`, so no usage to estimate and nothing to note.
+    let (events, notes) = drive_noting(
+        &[chunk(
+            json!({"id": "c1", "model": "m", "choices": [{"delta": {"content": "hi"}}]}),
+        )],
+        50.0,
+    );
+    assert!(matches!(events.last(), Some(StreamEvent::Error { .. })));
+    assert!(notes.is_empty(), "{notes:?}");
 }
 
 #[test]
@@ -200,7 +407,8 @@ fn decodes_streamed_tool_calls_indexed_after_text() {
                 }
             },
             StreamEvent::BlockEnd { index: 0 },
-            end(StopReason::ToolUse, Usage::default()),
+            // No usage reported: `f`, `{"a"` and `:1}` are 8 units, 2 tokens.
+            end(StopReason::ToolUse, usage(0.0, 2.0, 0.0, 0.0)),
         ]
     );
 }

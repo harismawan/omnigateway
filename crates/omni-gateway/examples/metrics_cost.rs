@@ -1,6 +1,6 @@
 //! Per-request recording cost of the metrics registry (release build):
 //! `cargo run --release -p omni-gateway --example metrics_cost`.
-use omni_gateway::telemetry::Telemetry;
+use omni_gateway::observability::telemetry::Telemetry;
 use omni_store::writer::RequestLog;
 
 fn main() {

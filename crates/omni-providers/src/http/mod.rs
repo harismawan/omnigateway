@@ -10,15 +10,23 @@
 //! pooled `TcpStream` / `tokio-rustls` stream, with `httparse` reading the
 //! response head (`body`).
 //!
+//! **Responses are decoded.** A body's `Content-Encoding` (`gzip`, `deflate`,
+//! `br`, `zstd`, stacked) is undone as the framing yields bytes (`decode`), so
+//! a streamed body reaches its reader incrementally, and the headers a codec
+//! sees no longer carry `content-encoding` or `content-length`. A list naming
+//! a coding not decoded here is left alone, body and headers, as undici does.
+//!
 //! **Cancellation is structural.** A connection is owned by exactly one
 //! in-flight future or [`ResponseBody`] at a time. Dropping either drops the
 //! socket, which closes it; only a body read to its clean end, with nothing
 //! left over, goes back to the pool.
 
 mod body;
+mod decode;
 mod pool;
 mod wire;
 
+use std::borrow::Cow;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Arc;
@@ -39,6 +47,11 @@ pub enum BodyEncoding {
     Zstd,
 }
 
+/// One request header as written: name casing and value exactly as sent.
+/// Constant names and values are borrowed for the process; only what a
+/// request derives (a token, an id, a length) is owned.
+pub type HeaderPair = (Cow<'static, str>, Cow<'static, str>);
+
 /// An upstream request with everything already decided.
 ///
 /// Headers are ordered and cased; the body is the finished string. There is no
@@ -48,7 +61,7 @@ pub struct HttpRequest {
     pub provider: String,
     pub url: String,
     pub method: String,
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<HeaderPair>,
     pub body: String,
     pub body_encoding: Option<BodyEncoding>,
     /// Gateway correlation for logs. Never sent on the wire.
@@ -136,6 +149,12 @@ pub enum HttpError {
     /// The body ended before its framing said it would (node "aborted").
     #[error("aborted")]
     BodyAborted,
+    /// The response's encoded body is corrupt, truncated or followed by
+    /// trailing data (node `Z_*_ERROR`), or its `Content-Encoding` stacks more
+    /// codings than undici accepts. An unknown coding is not an error: the
+    /// body is read as received.
+    #[error("content decoding failed: {0}")]
+    ContentDecoding(String),
     #[error("io: {0}")]
     Io(#[from] std::io::Error),
 }

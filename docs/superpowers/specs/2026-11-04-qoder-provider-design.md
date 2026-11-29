@@ -24,7 +24,8 @@ and non-streaming collection continue to use the normal dispatch pipeline.
 
 ## Evidence and confidence
 
-Reconnaissance used public npm `@qoder-ai/qodercli` **1.1.82**. Extracted the embedded
+Reconnaissance used public npm `@qoder-ai/qodercli` **1.1.82**; the profile now tracks
+**1.1.101** (see [CLI 1.1.101 capture](#cli-11101-capture-2026-11-28)). Extracted the embedded
 298606-byte auth WASM solely for local protocol experiments; do not vendor the bundle.
 106 input comparisons confirmed a native JS body encoder and MD5 signature against WASM.
 An instrumented, in-memory test-key replacement confirmed AES-128-CBC (IV equals key,
@@ -39,15 +40,16 @@ falls back to parsing the original plaintext on decoder failure. A synthetic
 Model-list auth signing excludes `/algo` and query; GET has an empty signing body.
 The decoded root is an object keyed by scene, with `assistant` the normal default.
 
-Endpoint discovery uses GET `/algo/api/v5/service/region/endpoints`, raw bearer,
-`x-gw-user-id` and machine-identity headers; V5 `inferNodes` contain `{url,type}`.
-On HTTP 401/403 the CLI falls back to GET `/algo/api/v3/service/region/endpoints`;
-V3 `inferNodes` are URL strings. The fallback is anonymous: `Appcode: cosy`, UTC
-`Date`, and `Signature = md5("cosy&d2FyLCB3YXIgbmV2ZXIgY2hhbmdlcw==&" + Date)`.
-This is a public client constant, not an account secret. The MD5 input was captured
-from instrumented WASM using synthetic identity. No endpoint is trusted merely
-because it appears in either response. Session type defaults to `qodercli` and
-task ID to `common` for this integration's supported global account flow.
+Endpoint discovery (1.1.101) is GET `center.qoder.sh/jarv/api/v1/endpoints/enterprise/encoded`
+with raw bearer and `x-gw-user-id`; on **any** failure the CLI falls back to the anonymous
+GET `/jarv/api/v1/endpoints/public/encoded`, whose failure propagates. Both answer
+body-encoded JSON; `inferNodes` are `{url,type,region}` and the public answer never
+elects a `type: "enterprise"` node. An enterprise answer that elects no trusted node also
+falls back to the public election (the gateway's choice; whether the CLI counts it as a
+failure is not captured). A node's `region` is sent as `X-Qoder-Region` to that
+origin. No endpoint is trusted merely because it appears in either response. Session type
+defaults to `qodercli` and task ID to `common` for this integration's supported global
+account flow. (1.1.82's v5/v3 `region/endpoints` election is under [History](#history).)
 
 Live login, refresh, model listing and inference are **not verified**. Endpoint selection,
 model-list response decoding, and server enforcement of UMID remain implementation gates.
@@ -58,8 +60,9 @@ durable fixtures must be self-contained, synthetic, and copied into the tests.
 
 ## Authentication
 
-Website `https://qoder.com`, OpenAPI `https://openapi.qoder.sh`.
-Authorize at `/device/selectAccounts` with `challenge`, `challenge_method=S256`, UUID
+Website `https://qoder.com`, OpenAPI `https://api.qoder.sh` (1.1.101; was `openapi.qoder.sh`).
+Authorize at `/device/selectAccounts` with a leading `sourceType=CLI`, then `challenge`,
+`challenge_method=S256`, UUID
 `nonce`, synthetic `machine_id`, production public client ID
 `e883ade2-e6e3-4d6d-adf7-f92ceff5fdcb` and optional machine token only when legitimately available.
 Poll GET `/api/v1/deviceToken/poll?nonce=...&verifier=...&challenge_method=S256`.
@@ -96,9 +99,10 @@ the synchronous codec deterministic and avoids randomized RSA encryption on ever
 ## Inference
 
 Model-list/endpoint discovery at connect and refresh resolves a trusted inference origin.
-Accept HTTPS exact Qoder inference origins only (initial candidates `api1.qoder.sh`,
-`api2.qoder.sh`, `api3.qoder.sh`); reject userinfo, arbitrary ports, path/query/hash or hostile
-suffixes. Discovery shapes must be established from CLI code before implementing the parser.
+Accept HTTPS exact Qoder inference origins only (`api.qoder.sh`, the 1.1.101 host, plus
+1.1.82's `api1`/`api2`/`api3.qoder.sh` so older bundles keep working); reject userinfo,
+arbitrary ports, path/query/hash or hostile suffixes. The bundle carries the elected node's
+optional `region`; `providerData.inferenceRegion` seeds it with the last-good origin. Discovery shapes must be established from CLI code before implementing the parser.
 No HTTP in codec.buildRequest. Persist validated origin and inference model metadata in
 the encrypted bundle, and only normalized public catalog metadata in providerData. The
 bundle is authoritative for inference, not a potentially pre-refresh metadata snapshot.
@@ -123,14 +127,56 @@ base64 auth JSON, wrapped key, Unix timestamp seconds, encoded body and path
 Auth JSON fields: version v1, UUID requestId, info encryptUserInfo, cosyVersion, ideVersion "".
 Use requestStartedAt and requestId supplied to codec; deterministic documented fallbacks
 when absent, with no clock/randomness in buildRequest. CLI profile version override
-`OMNI_QODER_CLI_VERSION`, default `1.1.82`; mark profile constructed from shipped code,
-not captured network traffic. No real device headers or hostname.
+`OMNI_QODER_CLI_VERSION`, default `1.1.101`; the header shape is captured (below). No real
+device headers or hostname.
 
 Decode direct OpenAI-like SSE and `{statusCodeValue,body}` envelopes. Handle DONE,
 notification records and NOT_EXCEED_QUOTA as control frames. EXCEED_QUOTA must not be
 treated as success; map to an existing retryable quota/rate error. Reject malformed JSON,
 business-error payloads and truncated streams visibly. Keep usage uncached/cache-read
 arithmetic disjoint. Tests pin error behavior before and after first output.
+
+### CLI 1.1.101 capture (2026-11-28)
+
+`@qoder-ai/qodercli` 1.1.101 (published 2026-11-28) and 1.1.82 were both run under node 22
+through a local TLS-terminating recorder (port 18770, scratch CA, `HTTPS_PROXY`), with a
+synthetic device login answered locally; nothing was forwarded upstream. Captured: login
+(poll, userinfo, enterprise + public discovery, model listing), a forced token refresh and
+one `-p` chat turn. The embedded auth WASM of each version (1.1.82: 298606 bytes; 1.1.101:
+298161 bytes) was also driven directly with synthetic inputs: identical URL, headers, body
+encoding and MD5 signature apart from the version; the RSA wrapping key is unchanged.
+1.1.101 adds `InferBody.business.{product,type}` overriding the `Cosy-Business-*` headers
+(this integration sends no `business`, so the headers stay `cli`/`agent`).
+
+What moved from 1.1.82 to 1.1.101, all now mirrored:
+- Hosts: openapi and inference consolidate on `https://api.qoder.sh`; every built-in origin
+  request carries `X-Qoder-Region: 2` (US/SG/JP are regions `1`/`2`/`3` of that host).
+- Authorize URL gains a leading `sourceType=CLI`.
+- Discovery moved to `/jarv/api/v1/endpoints/{enterprise,public}/encoded` (above).
+- `User-Agent: qoder/<v>` is gone; openapi and discovery calls carry the pipeline identity
+  `Cosy-Version`, `Cosy-ClientType: 5`, `Cosy-MachineOS: <arch>_<platform>`, openapi calls
+  an uppercase-UUID `X-Request-ID`, and undici appends `accept: */*` (when unset),
+  `accept-language: *`, `sec-fetch-mode: cors`, `user-agent: undici`.
+- Model listing drops `?Encode=1`; signing still covers `/api/v2/model/list` and an empty body.
+- Chat head: region, then the WASM's sorted headers (`Accept`, `Authorization`,
+  `Cache-Control: no-cache`, `Content-Type`, `Cosy-*`, `Login-Version`, `X-Model-Key`,
+  `X-Model-Source`), then `Cosy-MachineOS`; no `Cosy-ClientIp` (listing only).
+- Body: user and system turns carry their parts as an array of `{type:"text",text}` (1.1.82
+  joined text-only turns into a string); assistant text stays one string.
+
+Unchanged: envelope field order, `source`/`version`/`agent_id`/`session_type`/`task_id`
+values, client ID, AES/RSA/MD5 scheme, body alphabet, poll and refresh bodies, model-list
+response shape, SSE vocabulary.
+
+Deliberately not reproduced: `Cosy-MachineHostname` (real hostname), UMID headers,
+`traceparent`. undici's `accept-encoding: br, gzip, deflate` (node 22's value for `https:`)
+is sent after `user-agent` wherever the CLI sets none, as captured; the shared transport
+decodes the answer (`http/decode.rs`). The model listing's own `Accept-Encoding: identity`
+keeps undici from adding it there. Known divergences that predate 1.1.101 and were left as they are:
+the CLI also sends top-level `system` as a part array and repeats it as a leading system
+message, sends a `business` record and `max_tokens`/`context_length` always, and emits
+`Cosy-Organization-Id` for organization accounts. Live provider behaviour remains
+unverified.
 
 ## Account-derived catalog (builder's integration choice)
 
@@ -173,3 +219,16 @@ Mutation-check URL, signing path, token rotation, system placement and tool corr
 Exact file-local helper decomposition, presentation hue, fixture arrangement and safe
 catalog row caps are builder decisions. Transport-protocol facts are not guesses: finish
 the outstanding static analysis or report the blocker before representing them as supported.
+
+## History
+
+- 2026-11-04, 1.1.82 (static analysis + instrumented WASM): discovery was GET
+  `/algo/api/v5/service/region/endpoints` (bearer, `x-gw-user-id`, `Cosy-MachineId`,
+  `Cosy-MachineToken`; `inferNodes` `{url,type}`), falling back on 401/403 to the anonymous
+  `/algo/api/v3/service/region/endpoints` (`Appcode: cosy`, UTC `Date`,
+  `Signature = md5("cosy&d2FyLCB3YXIgbmV2ZXIgY2hhbmdlcw==&" + Date)`; `inferNodes` URL
+  strings). OpenAPI was `openapi.qoder.sh`, inference `api1`–`api3.qoder.sh`, the listing
+  carried `?Encode=1`, and the profile sent `User-Agent: qoder/1.1.82` with a constructed
+  header order. The 2026-11-28 capture of 1.1.82 showed `qoder/1.1.82` on userinfo and
+  refresh only (poll, discovery, listing and chat carried undici's `user-agent`) and the
+  Cosy headers in the WASM's sorted order, so that constructed order was already off.

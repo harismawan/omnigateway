@@ -1,5 +1,7 @@
 //! Claude CLI identity captured once by gateway startup.
-use std::{collections::HashMap, sync::OnceLock};
+use std::{borrow::Cow, collections::HashMap, sync::OnceLock};
+
+use crate::{header_order, http::HeaderPair};
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 /// Call before serving requests. Library consumers initialize on first use.
@@ -65,79 +67,134 @@ mod tests {
     }
 }
 
-pub fn headers(extra: Vec<(String, String)>) -> Vec<(String, String)> {
-    let version = env("OMNI_ANTHROPIC_CLI_VERSION", "2.1.296");
-    let os = match std::env::consts::OS {
-        "linux" => "Linux",
-        "macos" => "MacOS",
-        "windows" => "Windows",
-        _ => "Unknown",
-    };
-    let arch = match std::env::consts::ARCH {
-        "x86_64" => "x64",
-        "aarch64" => "arm64",
-        "x86" => "ia32",
-        other => other,
-    };
-    let mut base: Vec<(String, String)> = vec![
-        (
-            "User-Agent",
-            env(
-                "OMNI_UA_ANTHROPIC",
-                &format!("claude-cli/{version} (external, cli)"),
-            ),
-        ),
-        ("x-app", "cli".into()),
-        ("anthropic-dangerous-direct-browser-access", "true".into()),
-        ("X-Stainless-Lang", "js".into()),
-        (
-            "X-Stainless-Package-Version",
-            env("OMNI_ANTHROPIC_STAINLESS_PACKAGE_VERSION", "0.128.0"),
-        ),
-        ("X-Stainless-OS", env("OMNI_ANTHROPIC_STAINLESS_OS", os)),
-        (
-            "X-Stainless-Arch",
-            env("OMNI_ANTHROPIC_STAINLESS_ARCH", arch),
-        ),
-        ("X-Stainless-Runtime", "node".into()),
-        (
-            "X-Stainless-Runtime-Version",
-            env("OMNI_ANTHROPIC_STAINLESS_RUNTIME_VERSION", "v26.3.0"),
-        ),
-        ("X-Stainless-Retry-Count", "0".into()),
-        ("Accept", "application/json".into()),
-    ]
-    .into_iter()
-    .map(|(k, v)| (k.into(), v))
-    .collect();
-    for pair in extra {
-        if let Some(i) = base
+/// The Claude Code 2.1.332 interactive TUI's own headers, in its wire order.
+///
+/// Captured 2026-11-28 from the real client against a local recorder
+/// (`scripts/claude-capture/`, fixture
+/// `tests/fixtures/claude-code-2.1.332.json`), API-key and OAuth legs, in the
+/// shape it sends to api.anthropic.com. These are the values every request
+/// shares; the codec adds the per-request ones in their captured positions:
+/// `Accept: application/json` (also while streaming), `X-Stainless-Timeout`,
+/// the session family (`X-Claude-Code-Session-Id`, `x-claude-1p-request-class`,
+/// `x-claude-code-prompt-id`, `x-claude-code-request-class`,
+/// `x-claude-code-sandy-plover`, `x-client-request-id`; see `identity.rs`) and
+/// Bun's `Connection`, `Host`, `Accept-Encoding`, before the writer's
+/// `Content-Length`. Not sent: `x-claude-code-prev-tool-durations`, the
+/// client's own timing of the tools of the turn before (`Read=17`), which the
+/// gateway cannot observe; it stays in the order so the position is recorded.
+pub fn headers(extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
+    let table = base();
+    let mut base = Vec::with_capacity(table.len() + extra.len());
+    base.extend(
+        table
             .iter()
-            .position(|(k, _)| k.eq_ignore_ascii_case(&pair.0))
-        {
-            base[i] = pair;
-        } else {
-            base.push(pair);
-        }
-    }
-    let default = "Accept,Authorization,Content-Type,User-Agent,X-Stainless-Arch,X-Stainless-Lang,X-Stainless-OS,X-Stainless-Package-Version,X-Stainless-Retry-Count,X-Stainless-Runtime,X-Stainless-Runtime-Version,X-Stainless-Timeout,anthropic-beta,anthropic-dangerous-direct-browser-access,anthropic-version,x-api-key,x-app,Connection,Host,Accept-Encoding,Content-Length";
-    let raw = raw_env("OMNI_ORDER_ANTHROPIC").map_or("", String::as_str);
-    let parts: Vec<_> = raw
-        .split(',')
-        .map(omni_ir::js::trim)
-        .filter(|s| safe(s))
-        .collect();
-    let order: Vec<_> = if parts.is_empty() {
-        default.split(',').collect()
+            .map(|(k, v)| (Cow::Borrowed(*k), Cow::Borrowed(v.as_str()))),
+    );
+    header_order::merge(&mut base, extra);
+    let order = override_order();
+    if order.is_empty() {
+        header_order::by(base, DEFAULT_ORDER)
     } else {
-        parts
-    };
-    let mut out = Vec::new();
-    for name in order {
-        if let Some(i) = base.iter().position(|(k, _)| k.eq_ignore_ascii_case(name)) {
-            out.push(base.remove(i));
-        }
+        header_order::by(base, order)
     }
-    out.extend(base);
-    out
 }
+
+/// The CLI version the user agent and the billing line claim.
+pub(crate) fn cli_version() -> &'static str {
+    static VERSION: OnceLock<String> = OnceLock::new();
+    VERSION.get_or_init(|| {
+        env(
+            "OMNI_ANTHROPIC_CLI_VERSION",
+            omni_crypto::cch::DEFAULT_CLI_VERSION,
+        )
+    })
+}
+
+/// The shared headers in their captured base order, before the codec's.
+fn base() -> &'static [(&'static str, String)] {
+    static BASE: OnceLock<Vec<(&'static str, String)>> = OnceLock::new();
+    BASE.get_or_init(|| {
+        let version = cli_version();
+        let os = match std::env::consts::OS {
+            "linux" => "Linux",
+            "macos" => "MacOS",
+            "windows" => "Windows",
+            _ => "Unknown",
+        };
+        let arch = match std::env::consts::ARCH {
+            "x86_64" => "x64",
+            "aarch64" => "arm64",
+            "x86" => "ia32",
+            other => other,
+        };
+        [
+            (
+                "User-Agent",
+                env(
+                    "OMNI_UA_ANTHROPIC",
+                    &format!("claude-cli/{version} (external, cli)"),
+                ),
+            ),
+            ("x-app", "cli".into()),
+            ("anthropic-dangerous-direct-browser-access", "true".into()),
+            ("X-Stainless-Lang", "js".into()),
+            (
+                "X-Stainless-Package-Version",
+                env("OMNI_ANTHROPIC_STAINLESS_PACKAGE_VERSION", "0.128.0"),
+            ),
+            ("X-Stainless-OS", env("OMNI_ANTHROPIC_STAINLESS_OS", os)),
+            (
+                "X-Stainless-Arch",
+                env("OMNI_ANTHROPIC_STAINLESS_ARCH", arch),
+            ),
+            ("X-Stainless-Runtime", "node".into()),
+            (
+                "X-Stainless-Runtime-Version",
+                env("OMNI_ANTHROPIC_STAINLESS_RUNTIME_VERSION", "v26.12.1"),
+            ),
+            ("X-Stainless-Retry-Count", "0".into()),
+            ("Accept", "application/json".into()),
+        ]
+        .into()
+    })
+}
+
+/// `OMNI_ORDER_ANTHROPIC`, replacing [`DEFAULT_ORDER`] when it names any.
+fn override_order() -> &'static [String] {
+    static ORDER: OnceLock<Vec<String>> = OnceLock::new();
+    ORDER.get_or_init(|| {
+        header_order::names(raw_env("OMNI_ORDER_ANTHROPIC").map(String::as_str), safe)
+    })
+}
+
+/// The captured wire order; unlisted names follow in base order.
+const DEFAULT_ORDER: &[&str] = &[
+    "Accept",
+    "Authorization",
+    "Content-Type",
+    "User-Agent",
+    "X-Claude-Code-Session-Id",
+    "X-Stainless-Arch",
+    "X-Stainless-Lang",
+    "X-Stainless-OS",
+    "X-Stainless-Package-Version",
+    "X-Stainless-Retry-Count",
+    "X-Stainless-Runtime",
+    "X-Stainless-Runtime-Version",
+    "X-Stainless-Timeout",
+    "anthropic-beta",
+    "anthropic-dangerous-direct-browser-access",
+    "anthropic-version",
+    "x-api-key",
+    "x-app",
+    "x-claude-1p-request-class",
+    "x-claude-code-prev-tool-durations",
+    "x-claude-code-prompt-id",
+    "x-claude-code-request-class",
+    "x-claude-code-sandy-plover",
+    "x-client-request-id",
+    "Connection",
+    "Host",
+    "Accept-Encoding",
+    "Content-Length",
+];

@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use omni_gateway::refresh::Refresher;
+use omni_gateway::oauth::refresh::Refresher;
 
 #[test]
 fn refresher_is_a_shared_service() {
@@ -217,14 +217,15 @@ fn deep_token_host_subprocess() {
     );
 }
 struct Unavailable;
-impl omni_gateway::refresh::RefreshLock for Unavailable {
+impl omni_gateway::oauth::refresh::RefreshLock for Unavailable {
     fn acquire(
         &self,
         _: String,
     ) -> std::pin::Pin<
         Box<
-            dyn std::future::Future<Output = Option<Box<dyn omni_gateway::refresh::RefreshGuard>>>
-                + Send
+            dyn std::future::Future<
+                    Output = Option<Box<dyn omni_gateway::oauth::refresh::RefreshGuard>>,
+                > + Send
                 + '_,
         >,
     > {
@@ -354,6 +355,56 @@ async fn openai_expired_refresh_retains_identity_and_extra_metadata() {
     assert_eq!(stored.secrets.refresh_token.as_deref(), Some("rotation"));
     assert_eq!(stored.token_version, 1);
     assert_eq!(http.calls.load(Ordering::SeqCst), 1);
+}
+
+/// The Anthropic session-family ids are keyed by `providerData.idSalt`
+/// (`anthropic/identity.rs`), so the salt must outlive the access token: the
+/// first refresh of a legacy credential mints one beside what is stored, and
+/// every later refresh keeps it.
+#[tokio::test]
+async fn anthropic_refresh_mints_an_id_salt_once_and_keeps_it() {
+    let (_dir, service, http, _) = fixture(200).await;
+    if let Store::Sqlite { store, .. } = service.store.as_ref() {
+        store
+            .lock()
+            .unwrap()
+            .connection()
+            .execute(
+                "UPDATE credentials SET provider_data='{\"extra\":{\"keep\":true}}'",
+                [],
+            )
+            .unwrap();
+    }
+    let stored = |service: Arc<Refresher>| async move {
+        service
+            .store
+            .credential(&service.key, "c")
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let before = stored(service.clone()).await;
+    service.refresh(&before).await.unwrap();
+    let first = stored(service.clone()).await;
+    let salt = first.provider_data["idSalt"].as_str().unwrap().to_owned();
+    assert_eq!(salt.len(), 64);
+    assert!(
+        salt.bytes()
+            .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
+    );
+    assert_eq!(
+        first.provider_data["extra"],
+        serde_json::json!({"keep":true})
+    );
+    assert_eq!(first.token_version, 1);
+    service.refresh(&first).await.unwrap();
+    let second = stored(service.clone()).await;
+    assert_eq!(second.token_version, 2);
+    assert_eq!(http.calls.load(Ordering::SeqCst), 2);
+    assert_eq!(
+        second.provider_data,
+        serde_json::json!({"extra":{"keep":true},"idSalt":salt})
+    );
 }
 
 #[tokio::test]

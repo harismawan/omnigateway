@@ -12,6 +12,7 @@ use omni_ir::{
 };
 use serde_json::{Map, Value};
 pub struct AnthropicCodec;
+const HOST: &str = "api.anthropic.com";
 impl ProviderCodec for AnthropicCodec {
     type State = ToolCloak;
     fn classify_error(
@@ -69,7 +70,9 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         review,
         input.auto_cache_enabled == Some(true),
     )?;
-    if !review {
+    let turn =
+        (!review).then(|| super::identity::turn(req, input.credentials, input.request_id, &cloak));
+    if let Some(turn) = &turn {
         let first = req
             .messages
             .iter()
@@ -84,12 +87,18 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
                 })
             })
             .unwrap_or("");
+        let fields = format!(
+            " cc_prompt_id={}; cc_turn_origin=human; cc_prompt_index={n}; cc_turn_index={n};",
+            turn.prompt_id,
+            n = turn.prompt_index
+        );
         let system = Value::Array(apply_system(
             body["system"]
                 .as_array()
                 .map(Vec::as_slice)
                 .unwrap_or_default(),
             first,
+            &fields,
         ));
         omni_ir::deep::replace(&mut body["system"], system);
     }
@@ -104,17 +113,39 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         ("Content-Type".into(), "application/json".into()),
         (
             "anthropic-version".into(),
-            header("anthropic-version").unwrap_or("2023-06-01").into(),
+            header("anthropic-version").map_or("2023-06-01".into(), |v| v.to_owned().into()),
         ),
-        ("Accept".into(), "text/event-stream".into()),
+        // The client asks for JSON even while streaming; `stream: true` alone
+        // makes the answer SSE, and the decoder reads it whatever the header.
+        ("Accept".into(), "application/json".into()),
+        // The client's `API_TIMEOUT_MS` in whole seconds: 600 unless the user
+        // sets it (300000 gives 300), so the default install's value.
+        ("X-Stainless-Timeout".into(), "600".into()),
     ];
+    if let Some(turn) = turn {
+        protocol.extend([
+            ("X-Claude-Code-Session-Id".into(), turn.session_id.into()),
+            ("x-claude-1p-request-class".into(), "main".into()),
+            ("x-claude-code-prompt-id".into(), turn.prompt_id.into()),
+            ("x-claude-code-request-class".into(), "main".into()),
+            ("x-claude-code-sandy-plover".into(), turn.tools_used.into()),
+            ("x-client-request-id".into(), turn.client_request_id.into()),
+        ]);
+    }
+    // Bun's transport headers, in its order; the writer appends
+    // `Content-Length` after them. `http::decode` undoes every coding named.
+    protocol.extend([
+        ("Connection".into(), "keep-alive".into()),
+        ("Host".into(), HOST.into()),
+        ("Accept-Encoding".into(), "gzip, deflate, br, zstd".into()),
+    ]);
     for (k, v) in client.into_iter().flatten() {
         if k.starts_with("anthropic-")
             && k != "anthropic-version"
             && k != "anthropic-beta"
             && let Some(v) = v.as_str()
         {
-            protocol.push((k.clone(), v.into()));
+            protocol.push((k.clone().into(), v.to_owned().into()));
         }
     }
     let mut betas = Vec::new();
@@ -128,12 +159,12 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         notes.push("anthropic:context-1m-dropped".into());
     }
     if let Some(token) = &input.credentials.access_token {
-        protocol.push(("Authorization".into(), format!("Bearer {token}")));
+        protocol.push(("Authorization".into(), format!("Bearer {token}").into()));
         if !betas.iter().any(|b| b == "oauth-2025-04-20") {
             betas.push("oauth-2025-04-20".into());
         }
     } else if let Some(key) = &input.credentials.api_key {
-        protocol.push(("x-api-key".into(), key.clone()));
+        protocol.push(("x-api-key".into(), key.clone().into()));
     } else {
         return Err(GatewayError::new(
             ErrorCode::Auth,
@@ -161,33 +192,12 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         } else {
             betas.join(",")
         };
-        protocol.push(("anthropic-beta".into(), value));
+        protocol.push(("anthropic-beta".into(), value.into()));
     }
-    let mut body = body
-        .as_object()
-        .map(omni_ir::deep::clone_map)
-        .expect("body");
-    let mut ordered = Map::new();
-    for key in [
-        "model",
-        "messages",
-        "system",
-        "tools",
-        "tool_choice",
-        "metadata",
-        "max_tokens",
-        "temperature",
-        "thinking",
-        "context_management",
-        "output_config",
-        "stream",
-    ] {
-        if let Some(v) = body.shift_remove(key) {
-            omni_ir::deep::insert(&mut ordered, key.into(), v);
-        }
-    }
-    ordered.extend(body);
-    let json = omni_ir::jsjson::to_string(&Value::Object(ordered));
+    let json = match body.as_object() {
+        Some(body) => write_body(body),
+        None => omni_ir::jsjson::to_string(&body),
+    };
     let json = if review {
         json
     } else {
@@ -196,7 +206,7 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
     let count = (!cloak.to_wire.is_empty()).then_some(cloak.to_wire.len() as u32);
     Ok(CodecRequest {
         request: CodecHttpRequest {
-            url: "https://api.anthropic.com/v1/messages".into(),
+            url: format!("https://{HOST}/v1/messages?beta=true"),
             method: "POST".into(),
             headers: super::profile::headers(protocol),
             body: json,
@@ -206,4 +216,57 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         degradations: notes,
         cloaked_tools: count,
     })
+}
+
+/// The body's leading keys, in the client's order.
+const KEY_ORDER: [&str; 12] = [
+    "model",
+    "messages",
+    "system",
+    "tools",
+    "tool_choice",
+    "metadata",
+    "max_tokens",
+    "temperature",
+    "thinking",
+    "context_management",
+    "output_config",
+    "stream",
+];
+
+/// `JSON.stringify` of `body` rebuilt as [`KEY_ORDER`]'s keys followed by the
+/// rest in their order, written straight from `body`. As in any JS object,
+/// array-index keys (a vendor bag's `"0"`) still enumerate first, ascending.
+fn write_body(body: &Map<String, Value>) -> String {
+    use omni_ir::jsjson::{array_index, write_str, write_value};
+    let mut indexed: Vec<(u32, &str, &Value)> = body
+        .iter()
+        .filter_map(|(k, v)| array_index(k).map(|i| (i, k.as_str(), v)))
+        .collect();
+    indexed.sort_unstable_by_key(|(i, _, _)| *i);
+    let listed = KEY_ORDER
+        .iter()
+        .filter_map(|&k| body.get(k).map(|v| (k, v)));
+    let rest = body
+        .iter()
+        .map(|(k, v)| (k.as_str(), v))
+        .filter(|(k, _)| !KEY_ORDER.contains(k) && array_index(k).is_none());
+    let mut out = String::with_capacity(256);
+    out.push('{');
+    for (n, (k, v)) in indexed
+        .into_iter()
+        .map(|(_, k, v)| (k, v))
+        .chain(listed)
+        .chain(rest)
+        .enumerate()
+    {
+        if n > 0 {
+            out.push(',');
+        }
+        write_str(k, &mut out);
+        out.push(':');
+        write_value(v, &mut out);
+    }
+    out.push('}');
+    out
 }

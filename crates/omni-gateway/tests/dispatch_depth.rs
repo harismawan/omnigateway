@@ -2,14 +2,14 @@ mod common;
 
 async fn server_stream(
     f: &common::Fixture,
-    deps: Arc<omni_gateway::dispatch::Deps>,
+    deps: Arc<omni_gateway::inference::dispatch::Deps>,
     body: String,
     mode: &str,
     gated: Arc<std::sync::atomic::AtomicBool>,
     closed: tokio::sync::oneshot::Receiver<()>,
 ) {
-    omni_gateway::clock::init_request_ids().expect("boot request IDs");
-    use omni_gateway::{admin_auth, admin_routes, server};
+    omni_gateway::runtime::clock::init_request_ids().expect("boot request IDs");
+    use omni_gateway::{api::admin, api::auth, http::server};
     use omni_gateway_core::{
         ratelimit::RateLimiter,
         snapshot::{MissConfig, MissResolver},
@@ -17,19 +17,19 @@ async fn server_stream(
     use std::{sync::Mutex, time::Duration};
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
     let store = || omni_store::SqliteStore::open(&f.path, 0).expect("store");
-    let now: admin_auth::Clock = Arc::new(|| 0);
+    let now: auth::Clock = Arc::new(|| 0);
     let app = Arc::new(server::App {
-        quota: omni_control::quota_runtime::Quota::new(Arc::new(
-            omni_gateway::quota::GatewayHost {
+        quota: omni_control::quota::runtime::Quota::new(Arc::new(
+            omni_gateway::runtime::quota::GatewayHost {
                 completed: None,
                 holder: None,
                 refresh: deps.refresher.clone(),
-                control: admin_routes::ControlStore::new(store()),
+                control: admin::ControlStore::new(store()),
             },
         )),
         database_swap: tokio::sync::Mutex::new(()),
-        quiesce: Arc::new(omni_gateway::quiesce::Quiesce::default()),
-        lifecycle: omni_gateway::lifecycle::Lifecycle::default(),
+        quiesce: Arc::new(omni_gateway::http::quiesce::Quiesce::default()),
+        lifecycle: omni_gateway::runtime::lifecycle::Lifecycle::default(),
         version: "0.0.0-dev".into(),
         cluster: false,
         redis: None,
@@ -49,16 +49,16 @@ async fn server_stream(
         bench_flush_timeout: Duration::from_secs(1),
         metrics_token: None,
         static_root: None,
-        admin: admin_auth::AdminAuth::new(
+        admin: auth::AdminAuth::new(
             store(),
-            Arc::new(admin_auth::MemoryKv::new(now.clone())),
+            Arc::new(auth::MemoryKv::new(now.clone())),
             now,
-            admin_auth::SESSION_TTL_MS,
+            auth::SESSION_TTL_MS,
         ),
         base_url_https: false,
-        control: admin_routes::ControlStore::new(store()),
+        control: admin::ControlStore::new(store()),
         credential_key: common::key(),
-        connect: Arc::new(omni_gateway::connect::ConnectFlows::default()),
+        connect: Arc::new(omni_gateway::oauth::connect::ConnectFlows::default()),
         body_logging_allowed: false,
         day_offset_minutes: 0,
         reported_catalog_problems: Mutex::default(),
@@ -348,7 +348,7 @@ fn run_case(name: &'static str, anthropic: bool, mode: &'static str) {
                             if wire.len() >= end + 4 + size { break; }
                         }
                     }
-                    let path = if openai { "/v1/responses" } else if anthropic { "/v1/messages" } else { "/v1/chat/completions" };
+                    let path = if openai { "/v1/responses" } else if anthropic { "/v1/messages?beta=true" } else { "/v1/chat/completions" };
                     assert!(wire.starts_with(format!("POST {path} HTTP/1.1\r\n").as_bytes()), "codec destination");
                     assert!(wire.split(|b| *b != b'[').any(|w| w.len() == 39_980), "full deep payload reached HTTP");
                     if mode == "error" || (mode == "retry" && attempt == 0) {
@@ -415,7 +415,7 @@ fn run_case(name: &'static str, anthropic: bool, mode: &'static str) {
                     ).expect("api key");
                 }
                 let h = common::harness(&fixture, vec![]);
-                let deps = Arc::new(omni_gateway::dispatch::Deps {
+                let deps = Arc::new(omni_gateway::inference::dispatch::Deps {
                     http: Arc::new(Local { client: Client::new(), origin }),
                     ..Arc::try_unwrap(h.deps).unwrap_or_else(|_| panic!("sole deps"))
                 });
@@ -432,7 +432,7 @@ fn run_case(name: &'static str, anthropic: bool, mode: &'static str) {
                 }
                 let mut mint = || "toolu_test".to_owned();
                 let request = omni_dialects::ingress::ingest(omni_dialects::ingress::Surface::OpenAi, &body, &omni_dialects::ingress::Headers::new(), &mut omni_dialects::ingress::IngressOptions { new_tool_use_id: &mut mint }).expect("ingest").request;
-                let mut d = omni_gateway::dispatch::dispatch(deps.clone(), omni_gateway::dispatch::Request { request, request_id: "deep".into(), api_key_id: Some("k1".into()), route_started_at: 0 });
+                let mut d = omni_gateway::inference::dispatch::dispatch(deps.clone(), omni_gateway::inference::dispatch::Request { request, request_id: "deep".into(), api_key_id: Some("k1".into()), route_started_at: 0 });
                 let mut events = Vec::new();
                 if mode == "error" {
                     let mut failed = false;

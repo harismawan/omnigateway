@@ -148,7 +148,8 @@ fn rsa_wrapping_decrypts_to_the_actual_aes_key_with_pkcs1_v15_padding() {
 
 #[test]
 fn inference_origins_reject_credentials_ports_paths_and_hostile_suffixes() {
-    for host in ["api1", "api2", "api3"] {
+    // 1.1.101's consolidated host and 1.1.82's per-region hosts.
+    for host in ["api", "api1", "api2", "api3"] {
         let value = JsValue::from(&json!(format!("https://{host}.qoder.sh/")));
         assert_eq!(
             trusted_inference_origin(&value).as_deref(),
@@ -169,6 +170,8 @@ fn inference_origins_reject_credentials_ports_paths_and_hostile_suffixes() {
         json!("https://api1.qoder.sh\n"),
         json!("https://api1.qoder.sh/../"),
         json!("https://api1.qoder.sh?"),
+        json!("https://openapi.qoder.sh"),
+        json!("https://center.qoder.sh"),
     ] {
         assert_eq!(
             trusted_inference_origin(&JsValue::from(&bad)),

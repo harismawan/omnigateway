@@ -15,7 +15,7 @@ use omni_ir::request::ChatRequest;
 use omni_ir::stream::StreamEvent;
 use serde_json::{Map, Value};
 
-use crate::http::{BodyEncoding, Headers};
+use crate::http::{BodyEncoding, HeaderPair, Headers};
 use crate::sse::SseMessage;
 
 // A bounded-depth iterator stack, rather than a pending node per sibling.
@@ -153,7 +153,7 @@ impl std::fmt::Debug for CodecInput<'_> {
 pub struct CodecHttpRequest {
     pub url: String,
     pub method: String,
-    pub headers: Vec<(String, String)>,
+    pub headers: Vec<HeaderPair>,
     pub body: String,
     pub body_encoding: Option<BodyEncoding>,
 }
@@ -239,6 +239,13 @@ pub trait StreamDecoder: Send {
 
     /// The body ended without the decoder stopping.
     fn finish(&mut self, out: &mut VecDeque<StreamEvent>);
+
+    /// What only reading the stream could reveal the request lost, in
+    /// `request_logs` vocabulary (an estimated usage, say). Asked once the
+    /// stream has ended; the build-time notes are `CodecRequest::degradations`.
+    fn degradations(&self) -> Vec<String> {
+        Vec::new()
+    }
 }
 
 /// `ProviderCodec`.

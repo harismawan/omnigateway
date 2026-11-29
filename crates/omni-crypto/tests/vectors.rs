@@ -44,3 +44,44 @@ fn xxhash64_matches_bun_on_every_length() {
         );
     }
 }
+
+/// The `cch` token against the 2.1.332 runtime itself: each body in
+/// `tests/data/cch.json` was posted through the native binary's own `fetch`
+/// and the bytes it sent recorded (`scripts/claude-capture/cch-oracle.ts`).
+/// `null` is a body the runtime left unchanged.
+#[test]
+fn cch_matches_the_claude_code_runtime() {
+    use omni_crypto::cch;
+    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/data/cch.json");
+    let data: Value =
+        serde_json::from_str(&std::fs::read_to_string(path).expect("cch vectors")).expect("json");
+    let vectors = data["vectors"].as_array().expect("vectors");
+    assert_eq!(vectors.len(), 39);
+    for v in vectors {
+        let body = v["body"].as_str().expect("body");
+        let signed = cch::sign_anthropic_body(body);
+        let case = v["case"].as_str().expect("case");
+        match v["token"].as_str() {
+            None => {
+                assert_eq!(signed, body, "{case}");
+                assert_eq!(cch::unseal_anthropic_body(body), None, "{case}");
+            }
+            Some(token) => {
+                assert_eq!(cch::compute(body), token, "{case}");
+                assert_eq!(signed.len(), body.len(), "{case}");
+                assert_eq!(signed, place(body, token), "{case}");
+                assert_eq!(
+                    cch::unseal_anthropic_body(&signed).as_deref(),
+                    Some(body),
+                    "{case}"
+                );
+            }
+        }
+    }
+    /// The body with the placeholder after its first `"system":[` replaced.
+    fn place(body: &str, token: &str) -> String {
+        let system = body.find("\"system\":[").expect("system");
+        let at = system + body[system..].find("cch=00000").expect("placeholder") + 4;
+        format!("{}{token}{}", &body[..at], &body[at + 5..])
+    }
+}

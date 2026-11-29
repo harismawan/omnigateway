@@ -58,34 +58,55 @@ flow's `origins` stay one host.~~
 **Wrong, and measured wrong — see "What the live probe found" below.** Inference
 is on `daily-cloudcode-pa.googleapis.com`. At that probe the bootstrap and quota
 RPCs answered on `cloudcode-pa.googleapis.com` (historical; they now follow the
-2026-11-21 capture, below).
+App capture, below).
 
 ## Current inference fingerprint
 
-Captured 2026-11-21 from the official **Antigravity App 2.34.0**, Linux x86_64,
-Hub UI, for an agent turn on `gemini-pro-agent`. See the
+Captured 2026-11-28 from the official **Antigravity App 2.36.0**, Linux x86_64,
+Hub UI (archive SHA-256 `6fe418f0…608fb6`, GCS CRC32C verified), for an agent
+turn on `gemini-pro-agent`, and from the **CLI 1.5.19** (`linux_amd64`, manifest
+SHA-512 verified). See the
 [capture procedure](../../../scripts/antigravity-capture/README.md) and
-[sanitized fixture](../../../packages/providers/test/fixtures/antigravity-2.34.0.json).
-The CLI 1.5.13 sent the same ordered envelope and header names, but a different
-UA. The App also made a `checkpoint` request; the gateway only sends agent turns.
+[sanitized fixture](../../../crates/omni-providers/tests/fixtures/antigravity-2.36.0.json).
+The CLI sent the same ordered envelope and header names, but its own UA
+(`antigravity/cli/1.5.19 (…; cl=1031513713; auth_method=consumer)`). The App
+also made a `checkpoint` request; the gateway only sends agent turns.
 
 | Field | App wire |
 | --- | --- |
-| User-Agent | `antigravity/hub/2.34.0 (aidev_client; os_type=linux; arch=amd64; cl=1026637980)` |
-| HTTP/1.1 header order | `Host`, `User-Agent`, `Transfer-Encoding`, `Authorization`, `Content-Type`, `Accept-Encoding` |
-| Framing and media type | `Transfer-Encoding: chunked`, `Content-Type: application/json`; no `Content-Length` or `Accept` |
+| User-Agent | `antigravity/hub/2.36.0 (aidev_client; os_type=linux; arch=amd64; cl=1031268331)` |
+| HTTP/1.1 header order | `Host`, `User-Agent`, `Content-Length`, `Authorization`, `Content-Type`, `Accept-Encoding` |
+| Framing and media type | `Content-Length`, `Content-Type: application/json`; no `Transfer-Encoding` or `Accept` |
+| Body bytes | one space after every structural comma, none after a colon, no other whitespace |
 | Envelope order | `project`, `requestId`, `request`, `model`, `userAgent`, `requestType` |
-| Envelope identity | `userAgent: antigravity`, `requestType: agent`, `requestId: agent/<uuid-v4>/<13 decimal digits>/<uuid-v4>/1` |
+| Envelope identity | `userAgent: antigravity`, `requestType: agent`, `requestId: agent/<cascade uuid>/<Unix ms>/<trajectory uuid>/<last_step_index + 1>` |
 
-The gateway deliberately sends `agent/<gateway id>` instead. The two recorded
-first turns do not establish how the extra segments are derived. The gateway
-also keeps its translation and does not copy the App's tools, labels or session
-IDs or advertise the captured `Accept-Encoding: gzip`: the response readers
-do not decompress it. The shared HTTP transport emits `Connection: keep-alive`.
-Only Antigravity omits the transport's automatic length for plain chunking.
-This is an HTTP/1.1 trace from a stub, not evidence of backend acceptance or
-HTTP/2 framing. `OMNI_ANTIGRAVITY_IDE_VERSION`, `OMNI_UA_ANTIGRAVITY` and
-`OMNI_ORDER_ANTIGRAVITY` still override the version, complete UA and header order.
+**What moved since 2.34.0** (recorded 2026-11-21; see History): the UA version
+and build (`cl=1026637980` → `cl=1031268331`), and the agent turn's framing —
+2.34 sent it `Transfer-Encoding: chunked` in the order `Host, User-Agent,
+Transfer-Encoding, Authorization, Content-Type, Accept-Encoding`; 2.36 sends a
+`Content-Length` in the bootstrap order, so every Cloud Code RPC now shares one
+header list (`profile::cloud_code_headers`). The body spacing is Go
+`protojson`'s single-line output, which seeds that space from a hash of its
+binary (`google.golang.org/protobuf/internal/detrand`, present in the shipped
+`language_server`): it held on every Cloud Code body from both 2.36.0 and
+1.5.19, but a later build may drop it, so it moves only with a capture.
+Whether 2.34.0 spaced its bodies was not recorded. The envelope, its order and
+the request keys are unchanged.
+
+The gateway deliberately sends `agent/<gateway id>` instead of the App's
+`requestId`. Two turns of one conversation now show its parts: the first UUID
+is `labels.cascade_id` (stable across turns), then Unix milliseconds, then
+`labels.trajectory_id`, then `labels.last_step_index + 1`. The gateway has no
+such conversation state, so it keeps its own id. It also keeps its translation
+and does not copy the App's tools, labels or session IDs. It sends the
+captured `Accept-Encoding: gzip` (Go's transport adds it), and the shared HTTP
+transport decodes the answer (`http/decode.rs`); until 2026-11-28 the header
+was withheld because the transport did not decompress. The transport also
+emits `Connection: keep-alive`, which no capture showed. This is an HTTP/1.1 trace from a stub, not evidence of backend
+acceptance or HTTP/2 framing. `OMNI_ANTIGRAVITY_IDE_VERSION`,
+`OMNI_UA_ANTIGRAVITY` and `OMNI_ORDER_ANTIGRAVITY` still override the Hub
+version, complete Hub UA and header order.
 
 **Compatibility risk:** omniroute reported that Google refused a non-Mac
 identity. This offline capture neither confirms nor disproves that secondhand
@@ -94,30 +115,48 @@ the old UA, set `OMNI_UA_ANTIGRAVITY='antigravity/ide/2.12.2 darwin/arm64'`.
 That restores only the UA, not the previous header order, framing or envelope.
 
 **Bootstrap and quota follow the same capture** *(owner decision,
-2026-11-21)*. The App 2.34 recording supplied the bootstrap fingerprint:
-`loadCodeAssist` and `onboardUser` on `daily-cloudcode-pa`, the Hub UA, no
-`Accept` or `X-Goog-Api-Client`, order `Host, User-Agent, Content-Length,
-Authorization, Content-Type, Accept-Encoding` (`Accept-Encoding: gzip` not
-adopted, as for inference), and `onboardUser` with
-`{"tierId":…,"metadata":{"ideType":"ANTIGRAVITY"}}` — the App spelling; the old
-`tier_id` came from omniroute. The builders supply `Host` and `Content-Length`
-themselves, since the transports would otherwise append them after the ordered
-list; the order is pinned on the socket in both transports' tests. The **quota
-RPC** (`retrieveUserQuotaSummary`) was seen only from the CLI 1.5.13, on
-`daily-cloudcode-pa`; no App quota summary was recorded. Sending it with the
-App's bootstrap profile is a **gateway choice**, not an observed App request.
-Two deliberate wire differences remain on these RPCs: no `Accept-Encoding:
-gzip`, and the shared transport's trailing `Connection: keep-alive`, which the
-capture did not show. Both builders list all five headers in the captured order
-before sorting, so a partial `OMNI_ORDER_ANTIGRAVITY` reorders them identically
-on both runtimes. Token exchange and userinfo were not
-captured and keep the omniroute identity. **Live acceptance is not yet
-measured**: the earlier live probe found bootstrap and quota working on
-`cloudcode-pa`; whether `daily-cloudcode-pa` accepts them for every tier is the
-next live check. Builders: TS `antigravityBootstrapRequest` (order
-`antigravityBootstrapOrder`), Rust `oauth::code_assist_request` /
-`profile::bootstrap_headers`; pins: `packages/control/test/oauth/antigravity.test.ts`,
-`crates/omni-providers/tests/antigravity_bootstrap.rs`.
+2026-11-21, carried to 2.36.0)*. The App 2.36.0 recording supplied the
+bootstrap fingerprint: `loadCodeAssist` and `onboardUser` on
+`daily-cloudcode-pa`, the Hub UA, no `Accept` or `X-Goog-Api-Client`, the order
+above, and `onboardUser` with `{"tierId":…, "metadata":{"ideType":"ANTIGRAVITY"}}`
+(App spelling and spacing; the old `tier_id` came from omniroute; the
+onboarding run used `CAPTURE_UNONBOARDED=1`). The builders supply `Host` and
+`Content-Length` themselves, since the transports would otherwise append them
+after the ordered list; the order is pinned on the socket in
+`http_client.rs`. The **quota RPC** (`retrieveUserQuotaSummary`,
+`{"project":…}`) was again seen only from the CLI (1.5.19), on
+`daily-cloudcode-pa` with the same header order; no App quota summary was
+recorded. Sending it with the App's profile is a **gateway choice**, not an
+observed App request. One deliberate wire difference remains on these RPCs:
+the transport's trailing `Connection: keep-alive`. The builder lists all six
+headers (`Accept-Encoding: gzip` included) in the captured order before sorting, so a
+partial `OMNI_ORDER_ANTIGRAVITY` leaves the rest in captured order. **Live
+acceptance is not yet measured**: the earlier live probe found bootstrap and
+quota working on `cloudcode-pa`; whether `daily-cloudcode-pa` accepts them for
+every tier is the next live check. Builders: Rust `oauth::code_assist_request`
+/ `profile::cloud_code_headers` / `profile::go_json_spacing`; pins:
+`crates/omni-providers/tests/antigravity_bootstrap.rs`, `antigravity_codec.rs`.
+
+**Token grants and userinfo now follow the capture too** (2026-11-28). They
+kept omniroute's `antigravity/ide/2.12.2 darwin/arm64` identity (with `Accept:
+text/event-stream`) only because 2.34.0's recording held none. The 2.36.0 App
+refreshed an expired synthetic token and read `GET /oauth2/v2/userinfo`; the
+CLI 1.5.19 did the authorization-code exchange from a pasted code. All of them
+are Go's default client: `User-Agent: Go-http-client/1.1`, no `Accept`, order
+`Host, User-Agent, [Content-Length], [Authorization], Content-Type,
+Accept-Encoding`, and a form whose keys are sorted (`url.Values.Encode`) — the
+refresh `client_id, client_secret, grant_type, refresh_token`, the exchange
+`client_id, client_secret, code, code_verifier, grant_type, redirect_uri`,
+escaped as `url.QueryEscape` does. `Accept-Encoding: gzip` is sent on them
+too, where Go adds it. Both used the client id and secret this
+provider already carries. The App's own code exchange was not recorded (its
+login runs through a browser), so the exchange shape is the CLI's. Builders:
+`profile::google_headers`, `oauth::token_request`, `oauth::email_request`; the
+UA there is not overridable, since `OMNI_UA_ANTIGRAVITY` is the Hub identity.
+Pins: `antigravity_bootstrap.rs` (`refresh_wears_…`, `exchange_sorts_…`,
+`userinfo_reads_v2_…`). The CLI's authorize URL (`o/oauth2/auth`, extra
+`aicode` and `openid` scopes) is the browser's request, not a gateway wire, and
+is not adopted.
 
 ## OAuth
 
@@ -126,7 +165,7 @@ next live check. Builders: TS `antigravityBootstrapRequest` (order
 
 - authorize `https://accounts.google.com/o/oauth2/v2/auth`
 - token `https://oauth2.googleapis.com/token`
-- userinfo `https://www.googleapis.com/oauth2/v1/userinfo`
+- userinfo `https://www.googleapis.com/oauth2/v2/userinfo` (the App 2.36.0 and CLI 1.5.19 path; `v1?alt=json` before 2026-11-28)
 - redirect: `https://antigravity.google/oauth-callback`, Antigravity's own hosted
   callback, with the paste-the-URL fallback every provider here uses. It was a
   loopback first; see History for why that could not stay and what it drags with
@@ -931,3 +970,27 @@ credential that turns each refusal into a minute of `NO_CANDIDATES` — 236 of
 them against 51 real 429s on the reporting key. Measured separately: the account
 admits exactly **10 concurrent** requests on this model, `200`×10 and
 `RATE_LIMIT_EXCEEDED` for the rest at bursts of 12, 30 and 60.
+
+### The App 2.34.0 fingerprint (2026-11-21), superseded by 2.36.0
+
+The first App recording, App 2.34.0 Linux x86_64 Hub (archive SHA-256
+`478c68f8…9836db`) and CLI 1.5.13, set the profile until 2026-11-28:
+
+| Field | App 2.34.0 wire |
+| --- | --- |
+| User-Agent | `antigravity/hub/2.34.0 (aidev_client; os_type=linux; arch=amd64; cl=1026637980)` |
+| Agent-turn header order | `Host`, `User-Agent`, `Transfer-Encoding`, `Authorization`, `Content-Type`, `Accept-Encoding` |
+| Agent-turn framing | `Transfer-Encoding: chunked`; no `Content-Length` or `Accept` |
+| Bootstrap order | `Host`, `User-Agent`, `Content-Length`, `Authorization`, `Content-Type`, `Accept-Encoding` |
+
+Envelope order and identity were as today. The two first turns recorded then
+did not show how the `requestId` segments were derived; 2.36.0's two-turn
+recording did. Body spacing was not recorded. The chunked agent turn needed the
+shared transport's one provider exception (`http/wire.rs`: no automatic
+`Content-Length` beside an explicit `Transfer-Encoding: chunked`); since 2.36.0
+the codec sends no such header.
+
+The 2.36.0 recording was made on RHEL 10, which ships no Xvfb and on which
+`--ozone-platform=headless` crashed the App: it ran under `weston
+--backend=headless` with `--ozone-platform=wayland`, driven over
+`--remote-debugging-port` from inside the namespace.

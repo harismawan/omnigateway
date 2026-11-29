@@ -1,0 +1,200 @@
+{
+  "source": "Claude Code 2.1.332 native binary (claude-code-linux-x64, build 2026-11-24T19:09:44Z): each synthetic body was posted through the binary's own fetch (preloaded script, anthropic-version header, path /v1/messages?beta=true, loopback-only network namespace) and the bytes it put on the wire recorded. token is the five hex digits the runtime wrote over cch=00000, or null where it left the body unchanged. Recorded 2026-11-28.",
+  "vectors": [
+    {
+      "case": "gateway first turn",
+      "body": "{\"model\":\"claude-opus-5-5\",\"messages\":[{\"role\":\"user\",\"content\":[{\"type\":\"text\",\"text\":\"say hi\"}]}],\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000; cc_prompt_id=00000000-0000-4000-8000-000000000000; cc_turn_origin=human; cc_prompt_index=1; cc_turn_index=1;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"max_tokens\":128000,\"stream\":true}",
+      "token": "d3873"
+    },
+    {
+      "case": "model value excluded",
+      "body": "{\"model\":\"claude-haiku-4-5\",\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}]}",
+      "token": "78edf"
+    },
+    {
+      "case": "max_tokens excluded with its trailing comma",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"max_tokens\":64000,\"stream\":true}",
+      "token": "8e651"
+    },
+    {
+      "case": "max_tokens last: leading comma excluded",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"stream\":true,\"max_tokens\":7}",
+      "token": "8e651"
+    },
+    {
+      "case": "max_tokens without digits kept",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"max_tokens\":\"8\"}",
+      "token": "f544d"
+    },
+    {
+      "case": "fallbacks array with nested brackets and escapes",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"fallbacks\":[{\"model\":\"a\",\"x\":[\"]\",{\"q\":\"\\\\\\\"]\"}]}],\"stream\":true}",
+      "token": "8e651"
+    },
+    {
+      "case": "fallback_credit_token excluded",
+      "body": "{\"fallback_credit_token\":\"tok_1,2\",\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}]}",
+      "token": "4dd98"
+    },
+    {
+      "case": "earliest span first",
+      "body": "{\"max_tokens\":1,\"fallbacks\":[],\"fallback_credit_token\":\"t\",\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"model\":\"m\"}",
+      "token": "b0cc7"
+    },
+    {
+      "case": "model key in a tool schema",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"tools\":[{\"name\":\"t\",\"input_schema\":{\"properties\":{\"model\":{\"type\":\"string\"}},\"default\":{\"model\":\"zz\"}}}]}",
+      "token": "ec841"
+    },
+    {
+      "case": "unterminated model string",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"model\":\"open",
+      "token": "c28bd"
+    },
+    {
+      "case": "first system key in messages, placeholder in its window",
+      "body": "{\"messages\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"n\",\"input\":{\"system\":[\"x\"]}}]}],\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}]}",
+      "token": "35a62"
+    },
+    {
+      "case": "first system key in messages, placeholder past its window: not signed",
+      "body": "{\"messages\":[{\"role\":\"assistant\",\"content\":[{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"n\",\"input\":{\"system\":[\"pppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppppp\"]}}]}],\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}]}",
+      "token": null
+    },
+    {
+      "case": "placeholder beyond 300 bytes: not signed",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa cch=00000;\"}]}",
+      "token": null
+    },
+    {
+      "case": "placeholder text in messages before system stays",
+      "body": "{\"messages\":[{\"role\":\"user\",\"content\":\"cch=00000;\"}],\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}]}",
+      "token": "1ce4d"
+    },
+    {
+      "case": "empty-ish",
+      "body": "{\"system\":[{\"text\":\"cch=00000;\"}]}",
+      "token": "5081e"
+    },
+    {
+      "case": "random 0",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"model\":\"claude-opus-5-5\",\"model\":\"x\\\"y\",\"fallback_credit_token\":\"tok_123\",\"messages\":[{\"role\":\"user\",\"content\":\"max_tokens\"}]}",
+      "token": "6edac"
+    },
+    {
+      "case": "random 1",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"model\":\"x\\\"y\",\"max_tokens\":\"7\",\"fallbacks\":[[\"x]\",{\"q\":\"\\\\\"}],\"z\"]}",
+      "token": "13a80"
+    },
+    {
+      "case": "random 2",
+      "body": "{\"stream\":true, \"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}], \"fallback_credit_token\":\"tok_123\"}",
+      "token": "befce"
+    },
+    {
+      "case": "random 3",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}], \"model\":\"\", \"messages\":[{\"role\":\"user\",\"content\":\"hi\"}]}",
+      "token": "a8493"
+    },
+    {
+      "case": "random 4",
+      "body": "{\"max_tokens\":64000, \"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}]}",
+      "token": "96b43"
+    },
+    {
+      "case": "random 5",
+      "body": "{\"fallbacks\":[{\"model\":\"a\",\"max_tokens\":5}], \"stream\":true, \"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}], \"max_tokens\":12a}",
+      "token": "698ef"
+    },
+    {
+      "case": "random 6",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"max_tokens\":1,\"max_tokens\":64000,\"model\":\"claude-opus-5-5\"}",
+      "token": "b0cc7"
+    },
+    {
+      "case": "random 7",
+      "body": "{\"fallbacks\":[], \"stream\":true, \"model\":\"x\\\"y\", \"model\":\"\", \"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}], \"messages\":[{\"role\":\"user\",\"content\":\"say \\\"model\\\":\\\"x\\\"\"}]}",
+      "token": "abe6e"
+    },
+    {
+      "case": "random 8",
+      "body": "{\"max_tokens\":1,\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"stream\":true,\"max_tokens\":1}",
+      "token": "8e651"
+    },
+    {
+      "case": "random 9",
+      "body": "{\"messages\":[{\"role\":\"user\",\"content\":\"max_tokens\"}],\"fallback_credit_token\":\"a,b\",\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"fallback_credit_token\":\"tok_123\",\"model\":\"\"}",
+      "token": "34441"
+    },
+    {
+      "case": "random 10",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}], \"fallback_credit_token\":\"tok_123\", \"fallback_credit_token\":\"\", \"stream\":true, \"model\":\"x\\\"y\", \"fallback_credit_token\":\"\"}",
+      "token": "0128b"
+    },
+    {
+      "case": "random 11",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"messages\":[{\"role\":\"user\",\"content\":\"hi\"}],\"fallbacks\":[[\"x]\",{\"q\":\"\\\\\"}],\"z\"],\"fallback_credit_token\":\"\",\"fallbacks\":[\"a\\\"]b\"]}",
+      "token": "ad5a3"
+    },
+    {
+      "case": "random 12",
+      "body": "{\"max_tokens\":12a,\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}]}",
+      "token": "e53ce"
+    },
+    {
+      "case": "random 13",
+      "body": "{\"model\":\"m\", \"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}]}",
+      "token": "08b4a"
+    },
+    {
+      "case": "random 14",
+      "body": "{\"fallbacks\":[{\"model\":\"a\",\"max_tokens\":5}],\"stream\":true,\"model\":\"\",\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"stream\":true}",
+      "token": "62e33"
+    },
+    {
+      "case": "random 15",
+      "body": "{\"stream\":true, \"messages\":[{\"role\":\"user\",\"content\":\"max_tokens\"}], \"fallback_credit_token\":\"a,b\", \"model\":\"claude-opus-5-5\", \"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}]}",
+      "token": "c0651"
+    },
+    {
+      "case": "random 16",
+      "body": "{\"fallback_credit_token\":\"\",\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"stream\":true}",
+      "token": "8e651"
+    },
+    {
+      "case": "random 17",
+      "body": "{\"model\":\"claude-opus-5-5\",\"messages\":[{\"role\":\"user\",\"content\":\"max_tokens\"}],\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}]}",
+      "token": "1ca06"
+    },
+    {
+      "case": "random 18",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}], \"fallback_credit_token\":\"a,b\", \"fallback_credit_token\":\"a,b\", \"messages\":[{\"role\":\"user\",\"content\":\"max_tokens\"}], \"fallback_credit_token\":\"tok_123\"}",
+      "token": "0c6f8"
+    },
+    {
+      "case": "random 19",
+      "body": "{\"max_tokens\":64000,\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}],\"max_tokens\":12a}",
+      "token": "7d269"
+    },
+    {
+      "case": "random 20",
+      "body": "{\"stream\":true, \"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}], \"stream\":true, \"max_tokens\":, \"fallbacks\":[{\"model\":\"a\",\"max_tokens\":5}]}",
+      "token": "45fc3"
+    },
+    {
+      "case": "random 21",
+      "body": "{\"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}], \"stream\":true}",
+      "token": "39e5e"
+    },
+    {
+      "case": "random 22",
+      "body": "{\"max_tokens\":12a, \"fallbacks\":[[\"x]\",{\"q\":\"\\\\\"}],\"z\"], \"fallback_credit_token\":\"tok_123\", \"max_tokens\":12a, \"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}]}",
+      "token": "d8c73"
+    },
+    {
+      "case": "random 23",
+      "body": "{\"stream\":true, \"system\":[{\"type\":\"text\",\"text\":\"x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=00000;\"},{\"type\":\"text\",\"text\":\"You are Claude Code, Anthropic's official CLI for Claude.\"}], \"model\":\"m\", \"fallback_credit_token\":\"\"}",
+      "token": "bcfa6"
+    }
+  ]
+}

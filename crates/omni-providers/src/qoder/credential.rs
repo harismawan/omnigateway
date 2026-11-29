@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use omni_ir::jsjson::{JsValue, parse_js};
 
-use super::endpoint::trusted_inference_origin;
+use super::endpoint::{trusted_inference_origin, trusted_region};
 use super::model_catalog::QoderModel;
 
 /// `QoderCredentialBundle`.
@@ -20,6 +20,9 @@ pub struct Bundle {
     pub key: String,
     pub issued_at: f64,
     pub origin: String,
+    /// The elected node's `X-Qoder-Region`, absent for a bundle minted before
+    /// CLI 1.1.101's region-tagged discovery (and for a node that named none).
+    pub region: Option<String>,
     pub models: Vec<QoderModel>,
 }
 
@@ -49,9 +52,10 @@ fn safe_positive_integer(value: Option<&JsValue>) -> Option<f64> {
     }
 }
 
-/// `parseCredential`: version 1, a trusted origin, a positive safe-integer
-/// `issuedAt`, five header-safe secret strings and at most 500 well-formed
-/// model rows. Anything else is one error, never a partial bundle.
+/// `parseCredential`: version 1, a trusted origin, an optional region token, a
+/// positive safe-integer `issuedAt`, five header-safe secret strings and at
+/// most 500 well-formed model rows. Anything else is one error, never a
+/// partial bundle.
 pub fn parse(value: &str) -> Result<Bundle, InvalidCredential> {
     let b = parse_js(value).map_err(|_| InvalidCredential)?;
     if !b.is_object() {
@@ -62,6 +66,13 @@ pub fn parse(value: &str) -> Result<Bundle, InvalidCredential> {
     }
     let Some(origin) = b.get("origin").and_then(trusted_inference_origin) else {
         return Err(InvalidCredential);
+    };
+    let region = match b.get("region") {
+        None | Some(JsValue::Undefined) => None,
+        Some(JsValue::String(s)) => {
+            Some(trusted_region(&String::from_utf16_lossy(s)).ok_or(InvalidCredential)?)
+        }
+        Some(_) => return Err(InvalidCredential),
     };
     let Some(issued_at) = safe_positive_integer(b.get("issuedAt")) else {
         return Err(InvalidCredential);
@@ -125,6 +136,7 @@ pub fn parse(value: &str) -> Result<Bundle, InvalidCredential> {
         key,
         issued_at,
         origin,
+        region,
         models,
     })
 }

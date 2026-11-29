@@ -31,6 +31,14 @@ codegen-units = 1
 panic = "abort"
 strip = "symbols"
 
+# `cch` signs every Anthropic request body; its cost tests
+# (`crates/omni-crypto/tests/cch_cost.rs`) compare it with a hash of the same
+# bytes, which only means something when both are optimised as they ship.
+[profile.dev.package.omni-crypto]
+opt-level = 3
+[profile.dev.package.memchr]
+opt-level = 3
+
 # `cargo build --profile profiling`: release code with symbols, for samply.
 [profile.profiling]
 inherits = "release"

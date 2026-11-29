@@ -11,7 +11,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use omni_gateway::telemetry::{Metric, Registry};
+use omni_gateway::observability::telemetry::{Metric, Registry};
 
 /// Every histogram series in `text`: (labels, finite buckets, +Inf, sum, count).
 fn histograms(text: &str, name: &str) -> Vec<(String, Vec<u64>, u64, f64, u64)> {

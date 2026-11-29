@@ -126,11 +126,6 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "set of lossless Text names",
     ),
     (
-        "omni-providers/src/anthropic/profile.rs",
-        "base[i] = pair;",
-        "Vec of header string pairs, not JSON",
-    ),
-    (
         "omni-providers/src/anthropic/decode.rs",
         "self.native.insert(index);",
         "non-JSON collection: scalar indices, strings, or shallow typed entries",

@@ -1,13 +1,17 @@
 //! The wire Muse puts on the socket, pinned against literals carried over
 //! from `museCodec.test.ts`.
 //!
-//! Muse arrived on the codec contract, so the literals are written from the
-//! dialect rather than quoted from a capture, and the two cache keys are
-//! computed **outside** this repository: `sha256` of the stated JSON,
-//! truncated to 32 characters. A test that derived them the way the encoder
-//! does would agree with any encoder, including one that had started keying
-//! on something that moves.
+//! The header and body shapes are 1.4.25's (`muse_fingerprint.rs` holds them
+//! against the capture); the values here are the gateway's own. The cache
+//! seeds and the session ids derived from them are computed **outside** this
+//! repository: the seed is `sha256` of the stated JSON truncated to 32
+//! characters, the session the codex-style keyed thread id
+//! (`omni_crypto::codex::thread_id_from(keyed(api key, seed))`), written out in
+//! Python. A test that derived them the way the encoder does would agree with
+//! any encoder, including one that had started keying on something that
+//! moves.
 
+use omni_providers::http::HeaderPair;
 use std::future::Future;
 use std::pin::Pin;
 use std::sync::Mutex;
@@ -27,15 +31,25 @@ use serde_json::{Map, Value, json};
 
 const URL: &str = "https://api.meta.ai/v1/responses";
 
-/// `sha256('{"instructions":"","firstInput":{…}}')`, first 32 hex characters.
-const KEY: &str = "af75e45150ba5505736d80ccdd119119";
-/// `sha256('{"conversation":"conv-7"}')`, likewise.
-const CONVERSATION_KEY: &str = "1f539b57dc35d78bb9f3b30497db4581";
+/// `sha256('{"instructions":"","firstInput":{"type":"message","role":"user","content":"hi"}}')`,
+/// first 32 hex characters: the seed, never sent itself.
+const KEY: &str = "7971ddaa0eabf4d8c3a19e5c1d3ca3e4";
+/// The session [`KEY`] becomes under the API key `meta-key`.
+const SESSION: &str = "019ad7d1-3c88-74e2-b6d4-ac7da1f4c158";
+/// The same seed under the API key `other-key`.
+const OTHER_SESSION: &str = "019eea8a-da5c-725b-8660-fa33db903c26";
+/// The same seed under `providerData.idSalt` `"a" * 64`.
+const SALTED_SESSION: &str = "019f75c8-1ab2-7305-902a-d00e2ad5ea4f";
+/// The session `sha256('{"conversation":"conv-7"}')` (first 32 hex characters)
+/// becomes under `meta-key`.
+const CONVERSATION_SESSION: &str = "019a669c-30d7-7024-8816-52523d1ca3be";
+/// The session the client's own key `client-chosen` becomes under `meta-key`.
+const CLIENT_SESSION: &str = "019de112-fec2-7092-9006-52b90b6cac65";
 
 const BODY: &str = concat!(
-    r#"{"model":"muse-spark-1.3","stream":true,"input":[{"type":"message","role":"user","#,
-    r#""content":[{"type":"input_text","text":"hi"}]}],"store":false,"#,
-    r#""prompt_cache_key":"af75e45150ba5505736d80ccdd119119"}"#
+    r#"{"model":"muse-spark-1.3","input":[{"type":"message","role":"user","content":"hi"}],"#,
+    r#""store":false,"include":["reasoning.encrypted_content"],"#,
+    r#""prompt_cache_key":"tbh:main:019ad7d1-3c88-74e2-b6d4-ac7da1f4c158","stream":true}"#
 );
 
 fn request(shape: Value) -> ChatRequest {
@@ -95,15 +109,15 @@ fn build(req: &ChatRequest, creds: &Credentials) -> CodecRequest<bool> {
         .expect("build request")
 }
 
-fn names(headers: &[(String, String)]) -> Vec<&str> {
-    headers.iter().map(|(n, _)| n.as_str()).collect()
+fn names(headers: &[HeaderPair]) -> Vec<&str> {
+    headers.iter().map(|(n, _)| n.as_ref()).collect()
 }
 
-fn header_of<'a>(headers: &'a [(String, String)], name: &str) -> Option<&'a str> {
+fn header_of<'a>(headers: &'a [HeaderPair], name: &str) -> Option<&'a str> {
     headers
         .iter()
         .find(|(n, _)| n.eq_ignore_ascii_case(name))
-        .map(|(_, v)| v.as_str())
+        .map(|(_, v)| v.as_ref())
 }
 
 /// Records each request and answers with one scripted response.
@@ -177,19 +191,66 @@ fn a_minted_key_goes_to_the_model_api_front_door_as_a_bearer() {
     assert_eq!(
         names(&sent.headers),
         [
-            "Content-Type",
-            "Authorization",
+            "authorization",
+            "x-client-id",
+            "x-tbh-session-id",
             "x-meta-ai-gateway-session-id",
-            "x-api-version",
-            "Accept",
-            "User-Agent",
+            "x-tbh-thread-id",
+            "x-tbh-root-session-id",
+            "x-tbh-agent-role",
+            "accept",
+            "content-type",
+            "user-agent",
+            "accept-encoding",
+            "host",
+            "content-length",
         ]
     );
     assert_eq!(
         header_of(&sent.headers, "Authorization"),
         Some("Bearer meta-key")
     );
-    assert_eq!(header_of(&sent.headers, "x-api-version"), Some("1.0.0"));
+    assert_eq!(header_of(&sent.headers, "host"), Some("api.meta.ai"));
+    assert_eq!(
+        header_of(&sent.headers, "content-length"),
+        Some(BODY.len().to_string().as_str())
+    );
+    // 1.4.25 sends `x-api-version` on the key mint alone.
+    assert_eq!(header_of(&sent.headers, "x-api-version"), None);
+}
+
+#[test]
+fn only_the_login_leg_states_contributor_mode() {
+    let api_key = build(&base(), &creds(json!({"apiKey": "meta-key"})));
+    assert_eq!(
+        header_of(&api_key.request.headers, "x-tbh-contributor-mode"),
+        None
+    );
+    let login = build(
+        &base(),
+        &creds(json!({"accessToken": "oauth-tok", "apiKey": "meta-key"})),
+    );
+    assert_eq!(
+        header_of(&login.request.headers, "x-tbh-contributor-mode"),
+        Some("0")
+    );
+    // A contributor model says so; the value is read from the binary, not
+    // measured.
+    let contributor = MuseCodec
+        .build_request(&CodecInput {
+            request: &base(),
+            model: "muse-spark-1.3-contributor",
+            credentials: &creds(json!({"accessToken": "oauth-tok", "apiKey": "meta-key"})),
+            request_id: None,
+            auto_cache_enabled: None,
+            max_output_tokens: None,
+            request_started_at: None,
+        })
+        .expect("build request");
+    assert_eq!(
+        header_of(&contributor.request.headers, "x-tbh-contributor-mode"),
+        Some("1")
+    );
 }
 
 #[test]
@@ -243,19 +304,57 @@ async fn an_oauth_credential_whose_mint_never_ran_is_refused_here_not_upstream()
 }
 
 #[test]
-fn the_session_header_and_the_bodys_cache_key_are_one_value() {
-    // Derived at different layers, so the two can drift apart — and a backend
+fn the_session_headers_and_the_bodys_cache_key_name_one_session() {
+    // Derived at different layers, so they can drift apart — and a backend
     // handed two names for one session caches under neither.
     let built = build(&base(), &creds(json!({"apiKey": "meta-key"})));
-    assert_eq!(
-        header_of(&built.request.headers, "x-meta-ai-gateway-session-id"),
-        Some(KEY)
-    );
+    for name in [
+        "x-tbh-session-id",
+        "x-meta-ai-gateway-session-id",
+        "x-tbh-thread-id",
+        "x-tbh-root-session-id",
+    ] {
+        assert_eq!(
+            header_of(&built.request.headers, name),
+            Some(SESSION),
+            "{name}"
+        );
+    }
     assert!(
         built
             .request
             .body
-            .contains(&format!("\"prompt_cache_key\":\"{KEY}\""))
+            .contains(&format!("\"prompt_cache_key\":\"tbh:main:{SESSION}\""))
+    );
+    // The seed itself never leaves.
+    assert!(!built.request.body.contains(KEY));
+}
+
+#[test]
+fn the_session_is_keyed_per_credential() {
+    // One opening on two accounts must not be one session upstream.
+    let other = build(&base(), &creds(json!({"apiKey": "other-key"})));
+    assert_eq!(
+        header_of(&other.request.headers, "x-tbh-session-id"),
+        Some(OTHER_SESSION)
+    );
+    // A stored salt wins over the key, so a re-minted key keeps the session.
+    let salted = build(
+        &base(),
+        &creds(json!({"apiKey": "meta-key", "providerData": {"idSalt": "a".repeat(64)}})),
+    );
+    assert_eq!(
+        header_of(&salted.request.headers, "x-tbh-session-id"),
+        Some(SALTED_SESSION)
+    );
+    // A malformed salt is not one.
+    let malformed = build(
+        &base(),
+        &creds(json!({"apiKey": "meta-key", "providerData": {"idSalt": "short"}})),
+    );
+    assert_eq!(
+        header_of(&malformed.request.headers, "x-tbh-session-id"),
+        Some(SESSION)
     );
 }
 
@@ -265,14 +364,11 @@ fn a_clients_own_conversation_id_decides_the_key_hashed_rather_than_forwarded() 
     let built = build(&req, &creds(json!({"apiKey": "meta-key"})));
     assert_eq!(
         header_of(&built.request.headers, "x-meta-ai-gateway-session-id"),
-        Some(CONVERSATION_KEY)
+        Some(CONVERSATION_SESSION)
     );
-    assert!(
-        built
-            .request
-            .body
-            .contains(&format!("\"prompt_cache_key\":\"{CONVERSATION_KEY}\""))
-    );
+    assert!(built.request.body.contains(&format!(
+        "\"prompt_cache_key\":\"tbh:main:{CONVERSATION_SESSION}\""
+    )));
     // `conversationId` reaches us from Anthropic's `metadata.user_id`, which
     // on Claude Code carries a device id and an account uuid. It must not
     // appear.
@@ -298,7 +394,7 @@ fn the_vendor_bag_cannot_put_back_a_cache_key_the_encoder_rejected() {
         built
             .request
             .body
-            .contains(&format!("\"prompt_cache_key\":\"{KEY}\""))
+            .contains(&format!("\"prompt_cache_key\":\"tbh:main:{SESSION}\""))
     );
 }
 
@@ -319,15 +415,23 @@ fn a_clients_own_cache_key_is_taken_from_the_dialects_bag() {
         json!({"vendor": {"openai": {"prompt_cache_key": "client-chosen"}}}),
     ));
     let built = build(&req, &creds(json!({"apiKey": "meta-key"})));
-    assert!(
-        built
-            .request
-            .body
-            .contains("\"prompt_cache_key\":\"client-chosen\"")
-    );
+    assert!(built.request.body.contains(&format!(
+        "\"prompt_cache_key\":\"tbh:main:{CLIENT_SESSION}\""
+    )));
     assert_eq!(
         header_of(&built.request.headers, "x-meta-ai-gateway-session-id"),
-        Some("client-chosen")
+        Some(CLIENT_SESSION)
+    );
+    assert!(!built.request.body.contains("client-chosen"));
+    // A key that is already a UUID is the client's session and passes
+    // through, lowercased as the client writes its own.
+    let req = request(base_with(json!({"vendor": {"openai": {
+        "prompt_cache_key": "0191E2A4-0000-7000-8000-00000000000A"
+    }}})));
+    let built = build(&req, &creds(json!({"apiKey": "meta-key"})));
+    assert_eq!(
+        header_of(&built.request.headers, "x-tbh-session-id"),
+        Some("0191e2a4-0000-7000-8000-00000000000a")
     );
 }
 
@@ -338,6 +442,52 @@ fn a_muse_bag_is_ignored_so_a_stray_one_cannot_smuggle_fields_onto_the_wire() {
     ));
     let built = build(&req, &creds(json!({"apiKey": "meta-key"})));
     assert!(!built.request.body.contains("service_tier"));
+}
+
+#[test]
+fn the_body_always_asks_for_encrypted_reasoning_but_only_the_client_turns_replay_on() {
+    // 1.4.25 sends `include` on every request; whether the items go back to
+    // the client as native blocks is the client's own `include`, never the
+    // body's.
+    let plain = build(&base(), &creds(json!({"apiKey": "meta-key"})));
+    assert!(
+        plain
+            .request
+            .body
+            .contains(r#""include":["reasoning.encrypted_content"]"#)
+    );
+    assert!(!plain.decode_state);
+    let asked = request(base_with(
+        json!({"vendor": {"openai": {"include": ["reasoning.encrypted_content"]}}}),
+    ));
+    assert!(build(&asked, &creds(json!({"apiKey": "meta-key"}))).decode_state);
+}
+
+#[test]
+fn only_a_single_text_part_is_flattened_to_a_string() {
+    // An image turn keeps the parts array; so does a turn of two texts.
+    let req = request(json!({
+        "model": "pool",
+        "messages": [
+            {"role": "user", "content": [
+                {"type": "text", "text": "look"},
+                {"type": "image", "mediaType": "image/png", "data": "AAAA"}
+            ]},
+            {"role": "assistant", "content": [{"type": "text", "text": "seen"}]},
+            {"role": "user", "content": [
+                {"type": "text", "text": "a"}, {"type": "text", "text": "b"}
+            ]}
+        ],
+        "stream": true
+    }));
+    let built = build(&req, &creds(json!({"apiKey": "meta-key"})));
+    let body: Value = serde_json::from_str(&built.request.body).expect("body");
+    assert!(body["input"][0]["content"].is_array());
+    assert_eq!(body["input"][1]["content"], json!("seen"));
+    assert_eq!(
+        body["input"][2]["content"],
+        json!([{"type": "input_text", "text": "a"}, {"type": "input_text", "text": "b"}])
+    );
 }
 
 #[tokio::test]
@@ -655,4 +805,18 @@ fn a_base_url_meta_really_could_have_published_is_honoured() {
         );
         assert_eq!(built.request.url, url, "{base_url}");
     }
+}
+
+/// With no input item the cache seed still carries `firstInput: null`.
+#[test]
+fn an_empty_input_hashes_a_null_first_input() {
+    let req: ChatRequest = serde_json::from_value(json!({
+        "model": "m",
+        "stream": true,
+        "system": [{"type": "text", "text": "only \"system\""}],
+        "messages": []
+    }))
+    .expect("request");
+    let encoded = omni_providers::muse::wire::to_muse_wire(&req, "muse-spark-1.3");
+    assert_eq!(encoded.cache_key, "cbbc413092fe0e742364b60922ad81ee");
 }

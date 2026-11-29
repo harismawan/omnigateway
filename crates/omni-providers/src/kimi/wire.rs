@@ -130,12 +130,16 @@ pub fn to_chat_wire(req: &ChatRequest, model: &str) -> Encoded {
         }
         let role = message.role.as_str();
         if !tool_calls.is_empty() {
-            let content = if text.is_empty() {
-                Value::Null
-            } else {
-                json!(text.join("\n"))
-            };
-            messages.push(json!({"role": role, "content": content, "tool_calls": tool_calls}));
+            // Kimi Code CLI 2.8.1 deletes `content` from a tool-calling
+            // assistant turn with no text (`applyKimiMessageExtras`, captured
+            // 2026-11-28) rather than sending `null`.
+            let mut turn = Map::new();
+            omni_ir::deep::insert(&mut turn, "role".into(), json!(role));
+            if !text.is_empty() {
+                omni_ir::deep::insert(&mut turn, "content".into(), json!(text.join("\n")));
+            }
+            omni_ir::deep::insert(&mut turn, "tool_calls".into(), Value::Array(tool_calls));
+            messages.push(Value::Object(turn));
         } else if !text.is_empty() {
             messages.push(json!({"role": role, "content": text.join("\n")}));
         }
@@ -153,8 +157,10 @@ pub fn to_chat_wire(req: &ChatRequest, model: &str) -> Encoded {
         "stream_options".into(),
         json!({"include_usage": true}),
     );
+    // The CLI's kimi protocol names the cap `max_completion_tokens`
+    // (`kimiOpenAIProtocol.maxOutputTokens`), never `max_tokens`.
     if let Some(v) = req.max_tokens {
-        omni_ir::deep::insert(&mut body, "max_tokens".into(), num(v));
+        omni_ir::deep::insert(&mut body, "max_completion_tokens".into(), num(v));
     }
     if let Some(v) = req.temperature {
         omni_ir::deep::insert(&mut body, "temperature".into(), num(v));

@@ -38,7 +38,7 @@ export function durationFor(windowType: WindowType, windowMs: number | null): nu
  * it by a whole window. Applied when comparing, never when parsing.
  *
  * Mirrors the `abs(resets_at-?)<=60000` dedupe in
- * `crates/omni-control/src/quota_ops.rs` (and its Postgres twin in
+ * `crates/omni-control/src/quota/ops.rs` (and its Postgres twin in
  * `crates/omni-store/src/pg/quota.rs`); the chart and storage must agree on
  * what one window is.
  */
@@ -77,7 +77,7 @@ export type QuotaVerdict = "stale" | "unknown" | "ok" | "empty";
  * inferable rate are two ways to have none. A ceiling of zero or below is one
  * nobody stated.
  *
- * Mirrors the verdict branch in `crates/omni-cli/src/quota.rs` (`omni quota`).
+ * Mirrors the verdict branch in `crates/omni-cli/src/commands/quota.rs` (`omni quota`).
  */
 export function quotaVerdict(
   window: Pick<QuotaWindow, "observedAt" | "limit">,
@@ -153,8 +153,8 @@ export function servesTarget(target: TargetAddress, account: ServingAccount): bo
 /**
  * The log levels in rank order, as the gateway's own output names them.
  *
- * Mirrors `rank` in `crates/omni-cli/src/console.rs` (and the level list in
- * `crates/omni-gateway/src/console.rs`).
+ * Mirrors `rank` in `crates/omni-cli/src/service/console.rs` (and the level list in
+ * `crates/omni-gateway/src/observability/console.rs`).
  */
 export const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
 
@@ -164,7 +164,7 @@ export type LogLevel = keyof typeof LEVELS;
 /**
  * The longest usage policy a key may carry, in characters after trimming.
  *
- * Mirrors the `> 4000` checks in `crates/omni-control/src/keys.rs`, which has
+ * Mirrors the `> 4000` checks in `crates/omni-control/src/keys/mod.rs`, which has
  * no named constant for it.
  */
 export const GUARDRAIL_POLICY_MAX_CHARS = 4_000;

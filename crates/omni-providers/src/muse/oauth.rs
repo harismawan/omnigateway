@@ -11,7 +11,9 @@
 //! Every constant here is read out of Muse's own shipped client: the
 //! endpoints, client id and grant type from the launcher shell script served
 //! at `api.meta.ai/muse-launcher.sh`, and the mint path and its response shape
-//! from the release binary. Meta publishes no reference for any of it.
+//! from the release binary. Meta publishes no reference for any of it. The
+//! request shapes — headers, order, the mint's body — are the 1.4.25 login
+//! capture's (`profile.rs`, `tests/fixtures/muse-code-1.4.25.json`).
 use crate::oauth::{
     AuthRequest, AuthorizeStart, DeviceError, FlowResult, PendingFlow, token_error,
 };
@@ -139,19 +141,26 @@ pub fn refresh_token_result(status: u16, text: &str) -> Result<Token, GatewayErr
 /// sends the identical request: minting is a read of the account's existing
 /// key, not an issue of a new one (measured — two mints seconds apart returned
 /// a byte-identical `api_key`).
+///
+/// Shaped as 1.4.25 sends it after a login: `{"onboard":false}`, the bearer,
+/// and `x-api-version` — the one call that still carries it.
 pub fn mint_request(access: &str) -> AuthRequest {
+    // An object, never `""`: an empty body is refused outright — measured
+    // against the live endpoint, which answers 400 "Request body is required
+    // but was empty or null" and mints nothing.
+    let body = r#"{"onboard":false}"#;
+    let mut extra = vec![
+        ("authorization".into(), format!("Bearer {access}").into()),
+        ("x-api-version".into(), super::profile::api_version().into()),
+        ("content-type".into(), "application/json".into()),
+    ];
+    extra.extend(super::profile::host_of(MINT_URL).map(|h| ("host".into(), h.into())));
+    extra.push(("content-length".into(), body.len().to_string().into()));
     AuthRequest {
         url: MINT_URL.into(),
         method: "POST".into(),
-        headers: super::profile::headers(vec![
-            ("Content-Type".into(), "application/json".into()),
-            ("Authorization".into(), format!("Bearer {access}")),
-            ("Accept".into(), "application/json".into()),
-        ]),
-        // `"{}"`, not `""`. An empty body is refused outright — measured
-        // against the live endpoint, which answers 400 "Request body is
-        // required but was empty or null" and mints nothing.
-        body: "{}".into(),
+        headers: super::profile::auth_headers(extra),
+        body: body.into(),
     }
 }
 
@@ -312,27 +321,26 @@ pub fn parse_usage(value: &Value, now: f64) -> Vec<Value> {
 }
 
 /// The form POST both auth endpoints take. `client_id` appends last, matching
-/// the TS `new URLSearchParams({ ...body, client_id })` key order. No
-/// client_secret: a public client has none. The profile carries
-/// `x-api-version`, which the client sends on these calls too.
+/// the TS `new URLSearchParams({ ...body, client_id })` key order, which is
+/// also 1.4.25's. No client_secret: a public client has none. Headers as
+/// captured: `accept: */*` and no `x-api-version` on these calls. The refresh
+/// grant is sent the same way, unmeasured: 1.4.25 never refreshed in capture.
 fn post_request(url: &str, pairs: &[(&str, &str)]) -> AuthRequest {
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .extend_pairs(pairs.iter().copied())
+        .append_pair("client_id", CLIENT_ID)
+        .finish();
+    let mut extra = vec![(
+        "content-type".into(),
+        "application/x-www-form-urlencoded".into(),
+    )];
+    extra.extend(super::profile::host_of(url).map(|h| ("host".into(), h.into())));
+    extra.push(("content-length".into(), body.len().to_string().into()));
     AuthRequest {
         url: url.into(),
         method: "POST".into(),
-        headers: super::profile::headers(vec![
-            (
-                "Content-Type".into(),
-                "application/x-www-form-urlencoded".into(),
-            ),
-            // These endpoints answer JSON; the profile asks for SSE because
-            // every inference request does, and asking for it here would be
-            // a lie upstream is entitled to act on.
-            ("Accept".into(), "application/json".into()),
-        ]),
-        body: url::form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(pairs.iter().copied())
-            .append_pair("client_id", CLIENT_ID)
-            .finish(),
+        headers: super::profile::auth_headers(extra),
+        body,
     }
 }
 

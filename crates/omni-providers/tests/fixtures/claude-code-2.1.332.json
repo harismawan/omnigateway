@@ -1,0 +1,121 @@
+{
+  "source": "Claude Code 2.1.332 (npm @anthropic-ai/claude-code-linux-x64, build 2026-11-24T19:09:44Z), local captures on 2026-11-28 with scripts/claude-capture: interactive TUI, synthetic claude.ai login (OAuth leg) and synthetic API key (API-key leg), _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1 so the client sends its api.anthropic.com shape to the local recorder (and once against api.anthropic.com itself, DNS pointed at a TLS recorder), network namespace with loopback only. Turns: first prompt \"say hi\", a second and third prompt, and a prompt answered with one Read tool call. `claude auth login --claudeai` with a synthetic code, and a token refresh, against the TLS recorder. Header names in wire order and casing; ids, tokens, prompts, tools and paths removed. notSent holds captured headers the gateway deliberately omits.",
+  "requestLine": "POST /v1/messages?beta=true HTTP/1.1",
+  "headerNames": [
+    "Accept",
+    "Authorization",
+    "Content-Type",
+    "User-Agent",
+    "X-Claude-Code-Session-Id",
+    "X-Stainless-Arch",
+    "X-Stainless-Lang",
+    "X-Stainless-OS",
+    "X-Stainless-Package-Version",
+    "X-Stainless-Retry-Count",
+    "X-Stainless-Runtime",
+    "X-Stainless-Runtime-Version",
+    "X-Stainless-Timeout",
+    "anthropic-beta",
+    "anthropic-dangerous-direct-browser-access",
+    "anthropic-version",
+    "x-api-key",
+    "x-app",
+    "x-claude-1p-request-class",
+    "x-claude-code-prev-tool-durations",
+    "x-claude-code-prompt-id",
+    "x-claude-code-request-class",
+    "x-claude-code-sandy-plover",
+    "x-client-request-id",
+    "Connection",
+    "Host",
+    "Accept-Encoding",
+    "Content-Length"
+  ],
+  "headerValues": {
+    "Accept": "application/json",
+    "Content-Type": "application/json",
+    "User-Agent": "claude-cli/2.1.332 (external, cli)",
+    "X-Stainless-Lang": "js",
+    "X-Stainless-Package-Version": "0.128.0",
+    "X-Stainless-Retry-Count": "0",
+    "X-Stainless-Runtime": "node",
+    "X-Stainless-Runtime-Version": "v26.12.1",
+    "X-Stainless-Timeout": "600",
+    "anthropic-dangerous-direct-browser-access": "true",
+    "anthropic-version": "2023-06-01",
+    "x-app": "cli",
+    "x-claude-1p-request-class": "main",
+    "x-claude-code-request-class": "main",
+    "Connection": "keep-alive",
+    "Host": "api.anthropic.com",
+    "Accept-Encoding": "gzip, deflate, br, zstd"
+  },
+  "uuidHeaders": ["X-Claude-Code-Session-Id", "x-claude-code-prompt-id", "x-client-request-id"],
+  "sandyPlover": {
+    "firstTurn": "[]",
+    "afterRead": "[{\"name\":\"Read\"}]"
+  },
+  "notSent": {
+    "x-claude-code-prev-tool-durations": "Read=<ms>"
+  },
+  "bodyKeys": [
+    "model",
+    "messages",
+    "system",
+    "tools",
+    "metadata",
+    "max_tokens",
+    "thinking",
+    "context_management",
+    "safeguards",
+    "output_config",
+    "diagnostics",
+    "stream"
+  ],
+  "firstUserText": "say hi",
+  "billing": "x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=<5 hex>; cc_prompt_id=<prompt uuid>; cc_turn_origin=human; cc_prompt_index=1; cc_turn_index=1;",
+  "toolLoopBilling": "x-anthropic-billing-header: cc_version=2.1.332.28c; cc_entrypoint=cli; cch=<5 hex>; cc_prev_req=<request-id of the reply before>; cc_prompt_id=<the same prompt uuid>; cc_turn_origin=human; cc_prompt_index=1; cc_turn_index=1;",
+  "secondPromptBilling": "x-anthropic-billing-header: cc_version=2.1.332.0b8; cc_entrypoint=cli; cch=<5 hex>; cc_prev_req=<request-id of the reply before>; cc_prompt_id=<new prompt uuid>; cc_turn_origin=human; cc_prompt_index=2; cc_turn_index=2;",
+  "notReproduced": {
+    "cc_prev_req": "the server's request-id of the previous reply; the codec is pure and keeps no response state",
+    "metadata.user_id": "{\"device_id\":<64 hex>,\"account_uuid\":<uuid or empty>,\"session_id\":<the X-Claude-Code-Session-Id>}; forwarded only when the client sends one",
+    "diagnostics": "{\"previous_message_id\":null|<previous message id>}; forwarded only when the client sends one"
+  },
+  "system1": "You are Claude Code, Anthropic's official CLI for Claude.",
+  "oauth": {
+    "authorizeUrl": "https://claude.com/cai/oauth/authorize?code=true&client_id=9d1c250a-e61b-44d9-88ed-5944d1962f5e&response_type=code&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback&scope=org%3Acreate_api_key+user%3Aprofile+user%3Ainference+user%3Asessions%3Aclaude_code+user%3Amcp_servers+user%3Afile_upload+user%3Aplugins+user%3Aprivacy_consents%3Awrite+org%3Adesktop_config&code_challenge=<challenge>&code_challenge_method=S256&state=<state>",
+    "tokenRequestLine": "POST /v1/oauth/token HTTP/1.1",
+    "tokenHost": "platform.claude.com",
+    "tokenHeaderNames": [
+      "Accept",
+      "Content-Type",
+      "User-Agent",
+      "Content-Length",
+      "Accept-Encoding",
+      "Host",
+      "Connection"
+    ],
+    "tokenHeaderValues": {
+      "Accept": "application/json, text/plain, */*",
+      "Content-Type": "application/json",
+      "User-Agent": "axios/1.15.2",
+      "Accept-Encoding": "gzip, compress, deflate, br",
+      "Host": "platform.claude.com",
+      "Connection": "keep-alive"
+    },
+    "exchangeBodyKeys": [
+      "grant_type",
+      "code",
+      "redirect_uri",
+      "client_id",
+      "code_verifier",
+      "state"
+    ],
+    "refreshBody": {
+      "grant_type": "refresh_token",
+      "refresh_token": "<refresh token>",
+      "client_id": "9d1c250a-e61b-44d9-88ed-5944d1962f5e",
+      "scope": "user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins"
+    }
+  }
+}

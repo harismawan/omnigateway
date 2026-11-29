@@ -1,0 +1,90 @@
+{
+  "client": "@moonshot-ai/kimi-code 2.8.1 (npm), node v26.13.1, Linux x64",
+  "capturedAt": "2026-11-28",
+  "archiveSha256": "7e33abab6740bd0eeea9acc04fc050925be0406173683017f41332c1b5a0f10a",
+  "method": "KIMI_CODE_BASE_URL and KIMI_CODE_OAUTH_HOST pointed at a local HTTP/1.1 recorder; synthetic device-flow login, then `kimi -p`; refresh forced by expiring the stored token. Values below are placeholders; names, casing, order and body keys are as recorded.",
+  "acceptEncoding": "accept-encoding is undici's, last but one on every leg. The recorder was plain HTTP, so undici wrote its http value `gzip, deflate`; on the https hosts the gateway calls, node v26.13.1's undici writes `br, gzip, deflate, zstd`, which the gateway sends (the transport decodes all four).",
+  "residual": "X-Msh-Client-Metadata (chat only, after X-Msh-Device-Id) is not sent: per-turn ids the gateway cannot name.",
+  "deviceAuthorization": {
+    "requestLine": "POST /api/oauth/device_authorization HTTP/1.1",
+    "headers": [
+      ["host", "<host>"],
+      ["connection", "keep-alive"],
+      ["User-Agent", "kimi-code-cli/2.8.1"],
+      ["X-Msh-Platform", "kimi_code_cli"],
+      ["X-Msh-Version", "2.8.1"],
+      ["X-Msh-Device-Name", "<os.hostname()>"],
+      ["X-Msh-Device-Model", "<os.type() os.release() os.arch()>"],
+      ["X-Msh-Os-Version", "<os.release()>"],
+      ["X-Msh-Device-Id", "<uuid-v4>"],
+      ["Content-Type", "application/x-www-form-urlencoded"],
+      ["Accept", "application/json"],
+      ["accept-language", "*"],
+      ["sec-fetch-mode", "cors"],
+      ["accept-encoding", "gzip, deflate"],
+      ["content-length", "<n>"]
+    ],
+    "body": "client_id=17e5f671-d194-4dfb-9706-5516cb48c098"
+  },
+  "deviceToken": {
+    "requestLine": "POST /api/oauth/token HTTP/1.1",
+    "headersAs": "deviceAuthorization",
+    "body": "client_id=17e5f671-d194-4dfb-9706-5516cb48c098&device_code=<device_code>&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code"
+  },
+  "refresh": {
+    "requestLine": "POST /api/oauth/token HTTP/1.1",
+    "headersAs": "deviceAuthorization",
+    "body": "client_id=17e5f671-d194-4dfb-9706-5516cb48c098&grant_type=refresh_token&refresh_token=<refresh_token>"
+  },
+  "chat": {
+    "requestLine": "POST /coding/v1/chat/completions HTTP/1.1",
+    "headers": [
+      ["host", "<host>"],
+      ["connection", "keep-alive"],
+      ["Accept", "application/json"],
+      ["X-Stainless-Retry-Count", "0"],
+      ["X-Stainless-Lang", "js"],
+      ["X-Stainless-Package-Version", "6.34.0"],
+      ["X-Stainless-OS", "<Linux>"],
+      ["X-Stainless-Arch", "<x64>"],
+      ["X-Stainless-Runtime", "node"],
+      ["X-Stainless-Runtime-Version", "<v26.13.1>"],
+      ["authorization", "Bearer <token>"],
+      ["User-Agent", "kimi-code-cli/2.8.1"],
+      ["X-Msh-Platform", "kimi_code_cli"],
+      ["X-Msh-Version", "2.8.1"],
+      ["X-Msh-Device-Name", "<os.hostname()>"],
+      ["X-Msh-Device-Model", "<os.type() os.release() os.arch()>"],
+      ["X-Msh-Os-Version", "<os.release()>"],
+      ["X-Msh-Device-Id", "<uuid-v4>"],
+      [
+        "X-Msh-Client-Metadata",
+        "{\"agent_role\":\"main\",\"turn_trigger\":\"user\",\"step_reason\":\"turn_start\",\"user_input_id\":\"msg_<ulid>\"}"
+      ],
+      ["content-type", "application/json"],
+      ["accept-language", "*"],
+      ["sec-fetch-mode", "cors"],
+      ["accept-encoding", "gzip, deflate"],
+      ["content-length", "<n>"]
+    ],
+    "bodyKeys": [
+      "model",
+      "messages",
+      "tools",
+      "prompt_cache_key",
+      "thinking",
+      "max_completion_tokens",
+      "stream",
+      "stream_options"
+    ],
+    "bodyValues": {
+      "model": "kimi-for-coding",
+      "prompt_cache_key": "session_<uuid-v4>",
+      "thinking": { "type": "enabled", "keep": "all" },
+      "stream": true,
+      "stream_options": { "include_usage": true }
+    },
+    "toolCallTurn": "{\"role\":\"assistant\",\"tool_calls\":[...],\"reasoning_content\":\"...\"}",
+    "secondStepMetadataStepReason": "tool_results"
+  }
+}

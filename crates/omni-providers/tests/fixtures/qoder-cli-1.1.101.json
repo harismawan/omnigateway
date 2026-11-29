@@ -1,0 +1,171 @@
+{
+  "client": "@qoder-ai/qodercli 1.1.101 (npm), node v22.21.1 (undici), Linux x64",
+  "capturedAt": "2026-11-28",
+  "archiveSha256": "253c296ae05d8ff904c07d08ed89e410c87fe7e8d5674edc3de9114beb2f304a",
+  "source": "HTTPS_PROXY pointed at a local TLS-terminating recorder (scratch CA) answering a synthetic device login; `qodercli login`, `qodercli -p`, and a refresh forced by a 30 s token. Nothing was forwarded upstream. Header NAMES in wire order and casing only: values, ids, tokens and the hostname are not kept.",
+  "notSent": {
+    "Cosy-MachineHostname": "real machine hostname",
+    "content-length": "written by the gateway HTTP client itself"
+  },
+  "requests": {
+    "poll": {
+      "method": "GET",
+      "url": "https://api.qoder.sh/api/v1/deviceToken/poll",
+      "headers": [
+        "host",
+        "connection",
+        "X-Qoder-Region",
+        "Cosy-Version",
+        "Cosy-ClientType",
+        "Cosy-MachineOS",
+        "X-Request-ID",
+        "accept",
+        "accept-language",
+        "sec-fetch-mode",
+        "user-agent",
+        "accept-encoding"
+      ]
+    },
+    "userinfo": {
+      "method": "GET",
+      "url": "https://api.qoder.sh/api/v1/userinfo",
+      "headers": [
+        "host",
+        "connection",
+        "X-Qoder-Region",
+        "Authorization",
+        "Cosy-Version",
+        "Cosy-ClientType",
+        "Cosy-MachineOS",
+        "X-Request-ID",
+        "accept",
+        "accept-language",
+        "sec-fetch-mode",
+        "user-agent",
+        "accept-encoding"
+      ]
+    },
+    "refresh": {
+      "method": "POST",
+      "url": "https://api.qoder.sh/api/v1/deviceToken/refresh",
+      "headers": [
+        "host",
+        "connection",
+        "Content-Type",
+        "X-Qoder-Region",
+        "Cosy-Version",
+        "Cosy-ClientType",
+        "Cosy-MachineOS",
+        "X-Request-ID",
+        "accept",
+        "accept-language",
+        "sec-fetch-mode",
+        "user-agent",
+        "accept-encoding",
+        "content-length"
+      ]
+    },
+    "enterpriseEndpoints": {
+      "method": "GET",
+      "url": "https://center.qoder.sh/jarv/api/v1/endpoints/enterprise/encoded",
+      "headers": [
+        "host",
+        "connection",
+        "x-gw-user-id",
+        "X-Qoder-Region",
+        "Authorization",
+        "Cosy-Version",
+        "Cosy-ClientType",
+        "Cosy-MachineOS",
+        "accept",
+        "accept-language",
+        "sec-fetch-mode",
+        "user-agent",
+        "accept-encoding"
+      ]
+    },
+    "publicEndpoints": {
+      "method": "GET",
+      "url": "https://center.qoder.sh/jarv/api/v1/endpoints/public/encoded",
+      "headers": [
+        "host",
+        "connection",
+        "X-Qoder-Region",
+        "Cosy-Version",
+        "Cosy-ClientType",
+        "Cosy-MachineOS",
+        "accept",
+        "accept-language",
+        "sec-fetch-mode",
+        "user-agent",
+        "accept-encoding"
+      ]
+    },
+    "modelList": {
+      "method": "GET",
+      "url": "https://api.qoder.sh/algo/api/v2/model/list",
+      "headers": [
+        "host",
+        "connection",
+        "Accept",
+        "Accept-Encoding",
+        "Authorization",
+        "Content-Type",
+        "Cosy-Business-Product",
+        "Cosy-Business-Type",
+        "Cosy-ClientIp",
+        "Cosy-ClientType",
+        "Cosy-Data-Policy",
+        "Cosy-Date",
+        "Cosy-Key",
+        "Cosy-MachineId",
+        "Cosy-MachineToken",
+        "Cosy-MachineType",
+        "Cosy-Scene",
+        "Cosy-User",
+        "Cosy-Version",
+        "Login-Version",
+        "X-Qoder-Region",
+        "Cosy-MachineOS",
+        "accept-language",
+        "sec-fetch-mode",
+        "user-agent"
+      ]
+    },
+    "chat": {
+      "method": "POST",
+      "url": "https://api.qoder.sh/algo/api/v2/service/pro/sse/agent_chat_generation?FetchKeys=llm_model_result&AgentId=agent_common&Encode=1",
+      "headers": [
+        "host",
+        "connection",
+        "X-Qoder-Region",
+        "Accept",
+        "Authorization",
+        "Cache-Control",
+        "Content-Type",
+        "Cosy-Business-Product",
+        "Cosy-Business-Type",
+        "Cosy-ClientType",
+        "Cosy-Data-Policy",
+        "Cosy-Date",
+        "Cosy-Key",
+        "Cosy-MachineId",
+        "Cosy-MachineToken",
+        "Cosy-MachineType",
+        "Cosy-Scene",
+        "Cosy-User",
+        "Cosy-Version",
+        "Login-Version",
+        "X-Model-Key",
+        "X-Model-Source",
+        "Cosy-MachineOS",
+        "Cosy-MachineHostname",
+        "accept-language",
+        "sec-fetch-mode",
+        "user-agent",
+        "accept-encoding",
+        "content-length"
+      ]
+    }
+  }
+}

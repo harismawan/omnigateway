@@ -119,7 +119,7 @@ pub fn parse_command(args: &[String], command: &str) -> Result<ParsedCommand, St
             .split_once('=')
             .map_or((&token[2..], None), |(k, v)| (k, Some(v)));
         match name {
-            name if crate::observability::string_option(command, name) => {
+            name if crate::commands::observability::string_option(command, name) => {
                 let value = if let Some(v) = inline {
                     v.to_owned()
                 } else {
@@ -213,7 +213,7 @@ pub fn parse_command(args: &[String], command: &str) -> Result<ParsedCommand, St
                 flags.insert(name.into(), value);
             }
             name if matches!(name, "json" | "no-color" | "yes" | "help" | "version")
-                || crate::observability::bool_option(command, name)
+                || crate::commands::observability::bool_option(command, name)
                 || (command == "credentials-health" && name == "all")
                 || (command == "status" && name == "system")
                 || (command == "health" && name == "env-only")

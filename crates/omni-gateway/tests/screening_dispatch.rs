@@ -3,7 +3,7 @@ mod common;
 
 use common::*;
 use futures_util::StreamExt as _;
-use omni_gateway::dispatch::{DispatchOptions, Request, dispatch_with_options};
+use omni_gateway::inference::dispatch::{DispatchOptions, Request, dispatch_with_options};
 use omni_ir::error::ErrorCode;
 use omni_ir::stream::StreamEvent;
 

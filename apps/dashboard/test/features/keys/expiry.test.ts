@@ -77,7 +77,7 @@ test("something that is not a date is reported rather than sent as NaN", () => {
 /**
  * A stored instant outside `Date`'s ±8.64e15 range.
  *
- * `key_expiry` in `crates/omni-control/src/body_schema.rs` refuses it, so it
+ * `key_expiry` in `crates/omni-control/src/keys/schema.rs` refuses it, so it
  * can only arrive from a restored or hand-edited row — the same way
  * `crates/omni-store/src/models.rs` reads targets back unvalidated. Blank
  * rather than a throw, because this runs in a `useState` initialiser and a

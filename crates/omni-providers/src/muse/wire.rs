@@ -76,16 +76,22 @@ fn supplied_key(req: &ChatRequest) -> Option<String> {
 /// `metadata.user_id`, a client identifier the operator never chose to
 /// disclose, so forwarding it raw is the habit not to form.
 fn cache_key(req: &ChatRequest, instructions: &str, first_input: Option<&Value>) -> String {
-    let stable = match req.conversation_id.as_deref() {
-        Some(id) if !id.is_empty() => json!({"conversation": id}),
-        _ => json!({
-            "instructions": instructions,
-            "firstInput": first_input.map(omni_ir::deep::clone).unwrap_or(Value::Null),
-        }),
+    let preimage = match req.conversation_id.as_deref() {
+        Some(id) if !id.is_empty() => jsjson::to_string(&json!({"conversation": id})),
+        _ => {
+            // `{"instructions":…,"firstInput":…}` written from the borrowed
+            // values, `null` for an absent input.
+            let mut out = String::with_capacity(128);
+            out.push_str("{\"instructions\":");
+            jsjson::write_str(instructions, &mut out);
+            out.push_str(",\"firstInput\":");
+            jsjson::write_value(first_input.unwrap_or(&Value::Null), &mut out);
+            out.push('}');
+            out
+        }
     };
-    let preimage = jsjson::to_string(&stable);
     let hash = Sha256::digest(preimage.as_bytes());
-    hash.iter().map(|b| format!("{b:02x}")).collect::<String>()[..32].to_owned()
+    omni_crypto::hex_lower(&hash[..16])
 }
 
 /// Answers any tool call the history left unanswered.
@@ -177,12 +183,26 @@ pub fn to_muse_wire(req: &ChatRequest, model: &str) -> Encoded {
             message.role.as_str()
         };
 
+        // A message that is one text part goes as a bare string, which is
+        // how 1.4.25 writes every text turn, user and assistant alike; only
+        // a turn with images, files or several parts needs the array.
         let flush = |parts: &mut Vec<Value>, input: &mut Vec<Value>| {
             if !parts.is_empty() {
+                let mut content = Value::Array(std::mem::take(parts));
+                if let Value::Array(items) = &content
+                    && let [only] = items.as_slice()
+                    && matches!(
+                        only.get("type").and_then(Value::as_str),
+                        Some("input_text" | "output_text")
+                    )
+                    && let Some(text) = only.get("text").and_then(Value::as_str)
+                {
+                    content = json!(text);
+                }
                 input.push(json!({
                     "type": "message",
                     "role": role,
-                    "content": std::mem::take(parts),
+                    "content": content,
                 }));
             }
         };
@@ -374,6 +394,16 @@ pub fn to_muse_wire(req: &ChatRequest, model: &str) -> Encoded {
         _ => {}
     }
 
+    // On every request, as 1.4.25 sends it, whether or not the client asked:
+    // replaying reasoning needs it, and the codec decides from the client's
+    // own `include` whether the items go back to it (`codec.rs`). Before the
+    // vendor merge, so a client's own list replaces it.
+    omni_ir::deep::insert(
+        &mut body,
+        "include".into(),
+        json!(["reasoning.encrypted_content"]),
+    );
+
     let key = supplied_key(req).unwrap_or_else(|| {
         cache_key(
             req,
@@ -398,7 +428,8 @@ pub fn to_muse_wire(req: &ChatRequest, model: &str) -> Encoded {
     // the merge copies the client's bag verbatim, including a
     // `prompt_cache_key` that `supplied_key` already rejected — an empty
     // string, a number — so assigning first would let the merge put the
-    // rejected value back.
+    // rejected value back. The codec then replaces it with the session-shaped
+    // key 1.4.25 sends, derived from this one (`codec.rs` `session_id`).
     omni_ir::deep::insert(&mut body, "prompt_cache_key".into(), json!(key));
     Encoded {
         body,

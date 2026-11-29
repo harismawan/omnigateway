@@ -150,9 +150,20 @@ pub fn to_qoder_wire(input: &CodecInput<'_>, bundle: &Bundle) -> Encoded {
                 .any(|v| v.get("type").and_then(Value::as_str) == Some("image_url"));
             let mut m = Map::new();
             omni_ir::deep::insert(&mut m, "role".into(), json!(message.role.as_str()));
+            // CLI 1.1.101 (`IKs`/`Ild`): user and system turns carry their
+            // parts as an array (1.1.82 joined text-only turns into a string),
+            // a vision turn repeats them under `contents`, an empty turn is
+            // `""`; the assistant's text stays one concatenated string.
             if has_image {
                 omni_ir::deep::insert(&mut m, "content".into(), Value::Array(content.clone()));
                 omni_ir::deep::insert(&mut m, "contents".into(), Value::Array(content));
+            } else if message.role != Role::Assistant {
+                let parts = if content.is_empty() {
+                    json!("")
+                } else {
+                    Value::Array(content)
+                };
+                omni_ir::deep::insert(&mut m, "content".into(), parts);
             } else {
                 let text = content
                     .iter()

@@ -4,6 +4,11 @@
 //! Kimi ties the session to the fingerprint `start` mints, so the device
 //! identity rides on every auth call and is frozen onto the credential's
 //! `providerData` at exchange time.
+//!
+//! Bodies are Kimi Code CLI 2.8.1's `postForm` calls (`packages/oauth/src/
+//! oauth.ts` in the shipped bundle), captured against a local recorder on
+//! 2026-11-28: `client_id` leads every form, and no form carries a
+//! `device_id` — the identity travels in the `X-Msh-Device-*` headers alone.
 use super::device::{self, KimiDevice};
 use crate::oauth::{
     AuthRequest, AuthorizeStart, DeviceError, FlowResult, PendingFlow, token_error,
@@ -13,8 +18,11 @@ use omni_ir::{
     jsjson::{JsValue, parse_js},
 };
 
-/// Public client ID of the Kimi CLI.
+/// Public client ID of Kimi Code CLI (`KIMI_CODE_FLOW_CONFIG.clientId`,
+/// unchanged through 2.8.1).
 const CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
+const AUTH_HOST: &str = "auth.kimi.com";
+const API_HOST: &str = "api.kimi.com";
 const DEVICE_CODE_URL: &str = "https://auth.kimi.com/api/oauth/device_authorization";
 const TOKEN_URL: &str = "https://auth.kimi.com/api/oauth/token";
 const USAGE_URL: &str = "https://api.kimi.com/coding/v1/usages";
@@ -125,9 +133,8 @@ pub fn exchange_request(pending: &PendingFlow) -> Result<(AuthRequest, KimiDevic
     let request = post_request(
         TOKEN_URL,
         &[
-            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
             ("device_code", device_code),
-            ("device_id", &device.device_id),
+            ("grant_type", "urn:ietf:params:oauth:grant-type:device_code"),
         ],
         &device,
     );
@@ -152,11 +159,7 @@ pub fn poll_result(
 pub fn refresh_request(token: &str, device: &KimiDevice) -> AuthRequest {
     post_request(
         TOKEN_URL,
-        &[
-            ("grant_type", "refresh_token"),
-            ("refresh_token", token),
-            ("device_id", &device.device_id),
-        ],
+        &[("grant_type", "refresh_token"), ("refresh_token", token)],
         device,
     )
 }
@@ -173,19 +176,21 @@ pub fn token_result(
     Ok(to_result(token, device, fallback, now))
 }
 
-/// The usage probe carries the device identity the credential was minted
-/// with: kimi ties a session to it, and a probe from an unknown device is
-/// answered differently. The host applies the 15 second timeout.
-pub fn usage_request(access: &str, device: &KimiDevice) -> AuthRequest {
-    let mut extra = vec![
-        ("Authorization".into(), format!("Bearer {access}")),
-        ("Accept".into(), "application/json".into()),
-    ];
-    extra.extend(device.headers());
+/// The usage probe as 2.8.1's `fetchManagedUsage` sends it: `Authorization`
+/// and `Accept` over a bare `fetch`, with no device identity and node's own
+/// `user-agent`. The device is accepted so the call site stays the one quota
+/// host and is unused on the wire: the client does not send it here, and the
+/// earlier claim that kimi answers an identity-less probe differently was
+/// never measured. The host applies the 15 second timeout.
+pub fn usage_request(access: &str, _device: &KimiDevice) -> AuthRequest {
     AuthRequest {
         url: USAGE_URL.into(),
         method: "GET".into(),
-        headers: super::profile::headers(extra),
+        headers: super::profile::headers(
+            super::profile::Leg::Usage,
+            API_HOST,
+            vec![("Authorization".into(), format!("Bearer {access}").into())],
+        ),
         body: String::new(),
     }
 }
@@ -197,25 +202,25 @@ fn device_for_begin(device_id: &str) -> KimiDevice {
     }
 }
 
-/// The form post every kimi endpoint takes. `client_id` appends last, matching
-/// the TS `new URLSearchParams({ ...body, client_id })` key order.
+/// The form post every kimi endpoint takes. `client_id` leads, matching the
+/// client's `new URLSearchParams({ client_id, ... })` key order; the length
+/// is supplied so it lands last, where undici writes it.
 fn post_request(url: &str, pairs: &[(&str, &str)], device: &KimiDevice) -> AuthRequest {
-    let mut extra = vec![
-        (
-            "Content-Type".into(),
-            "application/x-www-form-urlencoded".into(),
-        ),
-        ("Accept".into(), "application/json".into()),
-    ];
+    let body = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("client_id", CLIENT_ID)
+        .extend_pairs(pairs.iter().copied())
+        .finish();
+    let mut extra = vec![(
+        "Content-Type".into(),
+        "application/x-www-form-urlencoded".into(),
+    )];
     extra.extend(device.headers());
+    extra.push(("content-length".into(), body.len().to_string().into()));
     AuthRequest {
         url: url.into(),
         method: "POST".into(),
-        headers: super::profile::headers(extra),
-        body: url::form_urlencoded::Serializer::new(String::new())
-            .extend_pairs(pairs.iter().copied())
-            .append_pair("client_id", CLIENT_ID)
-            .finish(),
+        headers: super::profile::headers(super::profile::Leg::Auth, AUTH_HOST, extra),
+        body,
     }
 }
 

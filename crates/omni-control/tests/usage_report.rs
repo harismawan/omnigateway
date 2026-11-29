@@ -5,7 +5,7 @@
 use omni_store::SqliteStore;
 
 fn report(store: &SqliteStore, query: &str) -> String {
-    omni_control::reports::usage(store, query, 2e12).expect("usage report")
+    omni_control::logs::reports::usage(store, query, 2e12).expect("usage report")
 }
 
 fn store() -> (tempfile::TempDir, SqliteStore) {
@@ -80,5 +80,5 @@ fn a_failed_read_leaves_no_partial_report() {
                ('o1',1,'r',200,1,9223372036854775807),('o2',2,'r',200,1,9223372036854775807)",
         )
         .expect("seed");
-    assert!(omni_control::reports::usage(&store, "", 2e12).is_err());
+    assert!(omni_control::logs::reports::usage(&store, "", 2e12).is_err());
 }

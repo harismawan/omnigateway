@@ -99,7 +99,10 @@ export type Credential = {
   /** Milliseconds since epoch, or null when the token does not expire. */
   expiresAt: number | null;
   accountEmail: string | null;
-  /** Provider-specific durable state, e.g. a custom account's `endpointId`. */
+  /**
+   * Provider-specific durable state, e.g. a custom account's `endpointId`. Secret keys
+   * (`SECRET_PROVIDER_DATA_KEYS`, e.g. `idSalt`) are removed server-side and never arrive.
+   */
   providerData: Record<string, unknown>;
   /** Why `enabled` is false. Null whenever the credential is enabled. */
   disabledReason: DisabledReason | null;
@@ -346,7 +349,7 @@ export type ApiErrorBody = { error: { code: ErrorCode | string; message: string 
 /**
  * A request row as `/api/client/logs` returns it.
  *
- * Hand-mirrored from `client_projection` in `crates/omni-control/src/logs.rs`
+ * Hand-mirrored from `client_projection` in `crates/omni-control/src/logs/mod.rs`
  * (pinned by `test/api/rustMirrors.test.ts`). It is an enumerated projection there rather than `RequestLog`
  * minus three keys, so it is enumerated here too: typing this as the store's own
  * row is what let a component read `rtkFilters` off a payload that has never
@@ -426,7 +429,7 @@ export type StatusResponse = {
  * fractions because that is what the bars and the chart render, **not** because
  * the ceiling behind them is withheld: exact ratios and `exhaustsAt` both give
  * it back, which was accepted rather than rounded away. Built by
- * `crates/omni-control/src/client_quota.rs`; key set pinned by
+ * `crates/omni-control/src/quota/client.rs`; key set pinned by
  * `test/api/rustMirrors.test.ts`.
  */
 export type AccountQuota = {

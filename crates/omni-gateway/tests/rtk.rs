@@ -7,10 +7,10 @@ mod common;
 
 use common::*;
 use futures_util::StreamExt as _;
-use omni_gateway::dispatch::{
+use omni_gateway::inference::dispatch::{
     DispatchOptions, Dispatched, Request, dispatch, dispatch_with_options,
 };
-use omni_gateway::finish::Finisher;
+use omni_gateway::inference::finish::Finisher;
 use omni_ir::request::{ChatRequest, ContentBlock};
 use omni_ir::stream::StreamEvent;
 use omni_rtk::{RtkConfig, transform_request};
@@ -88,7 +88,7 @@ fn finisher(h: &Harness, d: &Dispatched) -> Finisher {
         "req_rtk".into(),
         1_000,
         "openai",
-        omni_gateway::clock::now_ms,
+        omni_gateway::runtime::clock::now_ms,
     );
     fin.outcome = Some(d.log.clone());
     fin.streaming();
@@ -227,7 +227,7 @@ async fn request_transforms_off_leaves_the_request_untouched_with_rtk_on() {
 /// dispatch after it is compressed.
 #[tokio::test]
 async fn a_guardrail_classifier_sees_the_original_tool_result_with_rtk_on() {
-    omni_gateway::clock::init_request_ids().expect("RNG");
+    omni_gateway::runtime::clock::init_request_ids().expect("RNG");
     let (text, report) = expected();
     let f = fixture(&["c0"]);
     set_setting(&f.path, "rtkEnabled", "true");
@@ -243,7 +243,7 @@ async fn a_guardrail_classifier_sees_the_original_tool_result_with_rtk_on() {
             .collect(),
     );
     let h = harness(&f, vec![allow, sse_ok(1)]);
-    let mut d = omni_gateway::screening::screen_first(
+    let mut d = omni_gateway::inference::screening::screen_first(
         h.deps.clone(),
         req(true),
         Some("no secrets".into()),

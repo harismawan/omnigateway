@@ -1,3 +1,4 @@
+use crate::http::HeaderPair;
 use omni_ir::{
     deep, jsjson,
     request::{
@@ -43,7 +44,7 @@ type Encoded = (
     Map<String, Value>,
     Vec<String>,
     String,
-    Vec<(String, String)>,
+    Vec<HeaderPair>,
     deep::Owned,
 );
 pub(crate) fn encode_mode(

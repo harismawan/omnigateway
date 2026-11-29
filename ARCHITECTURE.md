@@ -102,6 +102,16 @@ without a gateway, a store, or a clock (`crates/omni-ratelimit/tests/`).
 not call the running server: it opens the SQLite file itself, which is why it works with the
 gateway down. Postgres fleets are administered over HTTP.
 
+The three front-end crates group their modules by area. `omni-gateway/src`: `api/` (the `/api`
+router, admin, client and database routes, session auth), `http/` (server, connection budget,
+static files, quiesce), `inference/` (dispatch, screening, pricing, load), `push/` (the WebSocket
+protocol, transport and frame codec), `oauth/`, `runtime/` (loops, routing bus, cluster, lifecycle,
+database swap, clock) and `observability/`. `omni-control/src` keeps cross-cutting operations at
+the root and groups `keys/`, `models/`, `quota/`, `database/`, `settings/`, `logs/` and
+`support/`. `omni-cli/src`: `commands/` and `service/` (process supervision).
+`crates/omni-gateway/tests/layout.rs` fails when a module lands in a crate root outside its
+allowlist.
+
 The console has no build-time edge to any crate. Provider names, colours, order and models reach
 it over `GET /api/catalog`, built from `crates/omni-control/data/provider-catalog.json` — the
 only source of the built-in catalog. Constants the console copies from Rust are held to their
@@ -113,18 +123,18 @@ owners by `apps/dashboard/test/api/rustMirrors.test.ts`, which reads Rust source
 ## What a request actually does
 
 `POST /v1/messages`, `POST /v1/chat/completions` and `POST /v1/responses` go through one
-handler, `proxy` in `crates/omni-gateway/src/server.rs`; the dialect is a parameter.
+handler, `proxy` in `crates/omni-gateway/src/http/server.rs`; the dialect is a parameter.
 
 ```mermaid
 sequenceDiagram
   autonumber
   actor Client
-  participant Route as server.rs proxy
+  participant Route as http/server.rs proxy
   participant Snap as gateway-core snapshot
   participant In as omni-dialects ingress
   participant Lim as limiter
-  participant Scr as screening.rs
-  participant Disp as dispatch.rs
+  participant Scr as inference/screening.rs
+  participant Disp as inference/dispatch.rs
   participant Router as omni-router
   participant Prov as omni-providers codec
   participant Out as egress
@@ -156,16 +166,16 @@ decrypted), health, quota and settings are one `Arc<GatewaySnapshot>` behind an 
 looked up by one guarded store read (`miss.rs`: negative cache, read budget).
 
 The log row opens on the first routed attempt (`LogEvent::Begin`) and closes exactly once: a
-`Finisher` (`finish.rs`) sends `Finish`, and if dropped unsent — the client hung up — sends the
-499 row instead. Persistence is the batched writer's (see [Storage](#storage)).
+`Finisher` (`inference/finish.rs`) sends `Finish`, and if dropped unsent — the client hung up —
+sends the 499 row instead. Persistence is the batched writer's (see [Storage](#storage)).
 
-**Usage policies** (`screening.rs`). A key with a `guardrail_policy` has each inference request
-judged after admission, inside the event sequence the encoder consumes (`screen_first`): a
-streaming route sends its head at once, keepalives cover the classifier, a refusal is an
-in-stream error. The classifier is an ordinary dispatch with its own request id and row, with
+**Usage policies** (`inference/screening.rs`). A key with a `guardrail_policy` has each inference
+request judged after admission, inside the event sequence the encoder consumes (`screen_first`): a
+streaming route sends its head at once, keepalives cover the classifier, a refusal is an in-stream
+error. The classifier is an ordinary dispatch with its own request id and row, with
 `request_transforms: false`. Only a bare `ALLOW` from a finished reply admits; deny, timeout,
-unreadable reply and unset `guardrailModel` all refuse. Verdicts are cached per process for an
-hour (`VERDICT_TTL_MS`).
+unreadable reply and unset `guardrailModel` all refuse. Verdicts are cached per process for an hour
+(`VERDICT_TTL_MS`).
 
 **Confidential routing** (same file). With the key's `smart_routing` flag and the global
 `smartRouterEnabled`, every text the request carries is segmented and classified against
@@ -179,8 +189,8 @@ closed, never falls back external. Smart routing runs before the guardrail.
 
 ## Observability
 
-`crates/omni-gateway/src/telemetry.rs` (Prometheus registry and renderer) and `otlp.rs` (span
-encoder, bounded queue, exporter). Three constraints shape it:
+`crates/omni-gateway/src/observability/telemetry.rs` (Prometheus registry and renderer) and
+`otlp.rs` (span encoder, bounded queue, exporter). Three constraints shape it:
 
 1. `/metrics` reads no store and calls no coordinator; every exported value is process-local. It
    exists only when `OMNI_METRICS_TOKEN` is set and requires exactly `Bearer <token>`.
@@ -293,8 +303,9 @@ carry an endpoint id.
 
 ## Dispatch
 
-`crates/omni-gateway/src/dispatch.rs` is where the side effects the router refuses live: deadline,
-retries, failover, token refresh, health writes, pricing (`price.rs`), load accounting (`load.rs`).
+`crates/omni-gateway/src/inference/dispatch.rs` is where the side effects the router refuses live:
+deadline, retries, failover, token refresh, health writes, pricing (`price.rs`), load accounting
+(`load.rs`).
 
 **A success writes health only when it would change something routing decides on.**
 `success_would_change` (`omni-router/src/breaker.rs`) reads the snapshot row before the attempt
@@ -369,12 +380,24 @@ Assist envelope (`v1internal:streamGenerateContent`, a Gemini request carrying t
 Cloud Code project id). The project id is minted during OAuth and lives on
 `credential.providerData`; the codec refuses a request that would send it blank. Inference uses
 `daily-cloudcode-pa.googleapis.com` — the plain host answers `429 RESOURCE_EXHAUSTED` for an
-account with quota left, which reads as an account problem rather than a URL one. The bootstrap
-shape follows the App 2.34 capture (`tests/fixtures/antigravity-2.34.0.json`).
+account with quota left, which reads as an account problem rather than a URL one. Inference,
+bootstrap and quota share the App 2.36.0 capture's header list and Go JSON spacing
+(`tests/fixtures/antigravity-2.36.0.json`); Google token grants and userinfo wear Go's default
+client, as the App and CLI sent them.
 
-The OpenAI OAuth leg is the Codex surface and wears Codex 0.170.0's captured fingerprint
-(`tests/fixtures/codex-0.170.0.json`, `openai_fingerprint_literals.rs`); it moves only with a new
-capture (`scripts/codex-capture/README.md`). `custom` is the operator-supplied OpenAI-compatible
+The OpenAI OAuth leg is the Codex surface and wears Codex 0.172.0's captured fingerprint
+(`tests/fixtures/codex-0.172.0.json`, `openai_fingerprint_literals.rs`); it moves only with a new
+capture (`scripts/codex-capture/README.md`). The Anthropic leg wears Claude Code 2.1.332's
+interactive-TUI fingerprint (`tests/fixtures/claude-code-2.1.332.json`,
+`anthropic_fingerprint_literals.rs`): request line, headers, the billing line with its prompt
+fields, and a per-conversation session family constructed in `anthropic/identity.rs` and keyed by
+the credential's stored `providerData.idSalt` (so it survives a token refresh). The codec
+serializes the body last and `omni_crypto::cch::sign_anthropic_body` writes the `cch` token over it
+as the client's runtime would (pinned against the 2.1.332 binary by
+`omni-crypto/tests/data/cch.json`); the one later rewrite, the guardrail judge's surrogate restore,
+re-signs through `omni_providers::adapter::rewrite_sealed_body`. It moves only with a new capture
+(`scripts/claude-capture/README.md`). `custom` is the
+operator-supplied OpenAI-compatible
 provider: the credential names the origin and protocol (chat or responses), which travels in
 decode state because the response cannot reveal it.
 
@@ -398,6 +421,21 @@ the given order and casing — providers recognise first-party clients by them �
 host, path, status, duration. `CONNECT_ATTEMPT_TIMEOUT` is 3 s per address, above Linux's one
 second initial SYN retransmit: a shorter budget turns a dropped SYN on a lossy path into a
 connect failure that reads as a provider outage. Pin: `crates/omni-providers/tests/http_client.rs`.
+
+The same client decodes response bodies, so a profile can send the `Accept-Encoding` its real
+client sends. `http/decode.rs` undoes `Content-Encoding` — `gzip`, `deflate` (zlib, or raw
+deflate when the header is not zlib), `br`, `zstd`, stacked lists last-applied first — between the
+framing and the body reader, and strips `content-encoding`/`content-length` from the headers codecs
+see. It is incremental: each wire chunk is decoded as it arrives, so an SSE stream the upstream
+flushes per event reaches the parser per event. One pull yields at most 32 KiB, and a layer holds
+at most 64 KiB it cannot consume plus one piece from below, so a bomb — stacked ones included — is
+never held whole. Buffered reads (`ResponseBody::text`) cap both decoded and wire bytes at 1 MiB.
+An unknown coding anywhere in the list turns decoding off, as in undici: body and headers pass
+through as received, so an error status keeps its classification and a mislabelled body still
+reads. A truncated or corrupt body, or trailing data, fails the read (`HttpError::ContentDecoding`,
+filed `INTERNAL`); bytes after a finished `deflate`/`br` stream fail at once, not at the end of
+the body. The connection is pooled only after a clean end.
+Pin: `crates/omni-providers/tests/http_decompress.rs`.
 
 The catalog supplies defaults — pricing and context limits — when a target is created. The
 router prices from the saved target, so editing the catalog affects new targets only. Catalog
@@ -458,19 +496,20 @@ per `token_version`. Gateway API keys are stored as hashes only. OAuth expiry is
 number (`Option<f64>`) in SQLite; Postgres keeps BIGINT and refuses a non-finite value without
 touching the previous token version.
 
-**Reading `request_logs` back is one keyset-paged query** (`omni-store/src/logs.rs`,
-`pg/logs.rs`), ordered `(at DESC, id DESC)`, cursor exclusive (`omni-control/src/logs.rs`, base64url),
-fetch `limit + 1`. Filters and scope apply before the limit. Filters split by where the value came
-from: ids, provider, state — and the scoped `apiKeyId` above all — compare with `=`; the four a
-person types (`model`, `requestedModel`, `resolvedModel`, `errorCode`) are case-insensitive escaped
+**Reading `request_logs` back is one keyset-paged query** (`omni-store/src/logs.rs`, `pg/logs.rs`),
+ordered `(at DESC, id DESC)`, cursor exclusive (`omni-control/src/logs/mod.rs`, base64url), fetch
+`limit + 1`. Filters and scope apply before the limit. Filters split by where the value came from:
+ids, provider, state — and the scoped `apiKeyId` above all — compare with `=`; the four a person
+types (`model`, `requestedModel`, `resolvedModel`, `errorCode`) are case-insensitive escaped
 substrings (`LIKE` on SQLite, `ILIKE` on Postgres, `ESCAPE '\'`). Migration 017 moved those columns
 into the keyset index so the scan tests index entries.
 
 ### Body capture forensics
 
 Capture needs `OMNI_BODY_LOGGING_ALLOWED` at boot and `settings.bodyLoggingEnabled` at runtime, and
-a key with `body_logging_opt_out` is never captured (checked in `server.rs` before any capture work;
-`body_capture.rs`). Headers are never captured: the capture API is never handed a header list.
+a key with `body_logging_opt_out` is never captured (checked in `http/server.rs` before any capture
+work; `inference/body_capture.rs`). Headers are never captured: the capture API is never handed a
+header list.
 
 Masking (`omni-store/src/bodies.rs`) is best-effort and applied before write: bearer tokens,
 prefixed keys, well-known vendor prefixes, long opaque tokens. It is deliberately not extensible
@@ -481,17 +520,18 @@ The envelope is `OGBA`, version, codec, claimed length, then AES-256-GCM (`pg/bo
 SQLite writes the same bytes to a file, `bodies/sqlite.rs`). The row holds a `sha256` over the
 stored envelope, so truncation is detectable without the key. Writers emit raw; readers accept
 raw, gzip and legacy `enc:v1:` hex, bounded by `MAX_ENVELOPE_BYTES` before reading. Reading back
-is `omni-control/src/bodies.rs`, behind `GET /api/requests/:id/body` (admin only) and
+is `omni-control/src/logs/bodies.rs`, behind `GET /api/requests/:id/body` (admin only) and
 `omni bodies`. A missing, swept or undecryptable artifact is a state to report, not an error.
 
 ### Replacing the database while it is open
 
 SQLite only; Postgres refuses snapshot, vacuum, restore and the latch (`pg_dump` is the backup).
 
-A snapshot is `VACUUM INTO` a file in `snapshots/` beside the database (`omni-control/src/database.rs`):
-consistent against a live gateway, no `-wal`/`-shm`, and `request_bodies/` excluded so a download is
-never a prompt corpus. Retention — `keepLatest` and `maxAgeDays`, newest always kept — prunes on
-write and on the hourly sweep; the forced snapshot taken on the way into a restore is exempt.
+A snapshot is `VACUUM INTO` a file in `snapshots/` beside the database
+(`omni-control/src/database/mod.rs`): consistent against a live gateway, no `-wal`/`-shm`, and
+`request_bodies/` excluded so a download is never a prompt corpus. Retention — `keepLatest` and
+`maxAgeDays`, newest always kept — prunes on write and on the hourly sweep; the forced snapshot
+taken on the way into a restore is exempt.
 
 Restoring replaces the file every owner reads, inside the process reading it.
 
@@ -501,8 +541,8 @@ checkpointer, routing refresher and miss resolver, auth/control, OAuth — is re
 (`lifecycle::exclusive`), so no connection to the old file survives it. Export pages and
 maintenance hold transient-access leases.
 
-**The quiesce latch gates `/v1/*` only** (`quiesce.rs`). Client requests are refused with 503 in
-their dialect; `/api/*` and `/health` stay live, because the console is how the operator watches
+**The quiesce latch gates `/v1/*` only** (`http/quiesce.rs`). Client requests are refused with 503
+in their dialect; `/api/*` and `/health` stay live, because the console is how the operator watches
 the restore and the load balancer must keep its health check. Admission belongs to the response
 lifetime, streams included; the latch drains up to 10 s and stays shut for the swap.
 
@@ -526,10 +566,10 @@ failure during the swap leaves the latch shut: the file it would serve from is i
 The latch is reopened only by the call that shut it, and a successful restore — the documented way
 out of a failed one — reopens it unconditionally.
 
-**Nothing sits between the swap and the password comparison**: by then the swap has succeeded, and
-a step that threw in front of the comparison would skip ending sessions while the restored password
-is live. The rollup rebuild therefore runs last and guarded. Pins: `database.rs` tests
-`swap_exact_sequence_keeps_forced_undo_without_retention`,
+**Nothing sits between the swap and the password comparison**: by then the swap has succeeded, and a
+step that threw in front of the comparison would skip ending sessions while the restored password is
+live. The rollup rebuild therefore runs last and guarded. Pins: `omni-control/src/database/mod.rs`
+tests `swap_exact_sequence_keeps_forced_undo_without_retention`,
 `failures_preserve_frozen_half_swap_states_and_sequences`.
 
 `omni db restore` refuses while a gateway runs against the installation, no override: a second
@@ -540,9 +580,9 @@ process cannot quiesce the gateway's owners.
 ```mermaid
 flowchart LR
   boot([boot]) --> sweep["recover pending rows<br/><i>own node, or a dead node's</i>"]
-  boot --> oauth["<b>OAuth refresh</b> every 60s<br/><i>refresh.rs</i>"]
-  boot --> quota["<b>Quota poller</b><br/>quotaPollIntervalMs (0 disables)<br/><i>quota.rs</i>"]
-  boot --> maint["<b>Maintenance</b><br/>heartbeat 10s · sweep 1h under lease<br/><i>maintenance.rs</i>"]
+  boot --> oauth["<b>OAuth refresh</b> every 60s<br/><i>oauth/refresh.rs</i>"]
+  boot --> quota["<b>Quota poller</b><br/>quotaPollIntervalMs (0 disables)<br/><i>runtime/quota.rs</i>"]
+  boot --> maint["<b>Maintenance</b><br/>heartbeat 10s · sweep 1h under lease<br/><i>runtime/maintenance.rs</i>"]
   boot --> snap["<b>Snapshot refresher</b> 500ms<br/>+ limiter preseeder"]
   boot --> writer["<b>Writer</b><br/>batches · checkpoints"]
   maint --> mj["recover pending · prune request_logs, usage_rollup,<br/>quota_samples, usage_daily (400d), bodies (+100k cap)<br/>sweep artifact orphans · prune snapshots · sweep staging"]
@@ -552,7 +592,7 @@ OAuth refresh renews inside its lead window and disables an expired credential w
 token (`expiredNoRefresh`). Refresh is coalesced locally and, in a fleet, under a shared lock with a
 re-read and a versioned CAS write (`updateSecrets` semantics), so a rotated token is never lost to a
 race. The quota poller and the operator's refresh (`POST /api/credentials/quota/refresh`,
-`omni quota refresh`) go through one `Quota` per process (`omni-control/src/quota_runtime.rs`); a
+`omni quota refresh`) go through one `Quota` per process (`omni-control/src/quota/runtime.rs`); a
 failed probe keeps the old snapshot and never disables a credential; a 429 cools only probing.
 Details: [Rust quota runtime](docs/rust-quota-runtime.md).
 
@@ -568,7 +608,8 @@ would read to `Restart=on-failure` as a crash.
 Socket connections close with `1001` and a restart reason, which the console's reconnect path
 expects; `4401` would tell it to stop trying.
 
-Restart is not shutdown, and what it takes depends on the supervisor (`lifecycle.rs` `describe`):
+Restart is not shutdown, and what it takes depends on the supervisor (`runtime/lifecycle.rs`
+`describe`):
 
 ```mermaid
 flowchart TD
@@ -593,8 +634,8 @@ it answers again — its one exception to `/api/*` only.
 
 ## Push transport
 
-One multiplexed WebSocket, `/api/stream` (`stream_transport.rs` over the bounded RFC 6455 codec
-in `stream_codec.rs`; pure contracts in `stream.rs`). Polling stays beside it permanently: a proxy
+One multiplexed WebSocket, `/api/stream` (`push/transport.rs` over the bounded RFC 6455 codec in
+`push/codec.rs`; pure contracts in `push/protocol.rs`). Polling stays beside it permanently: a proxy
 that eats `Upgrade` is an ordinary deployment.
 
 | Class | Carries | Guarantee |
@@ -606,11 +647,11 @@ that eats `Upgrade` is an ordinary deployment.
 a topic to query keys by **prefix** (`apps/dashboard/src/session/invalidation.ts`). A topic names a
 resource and covers every branch reading it — `res:usage` and `res:logs` cover the console's
 `["usage",…]` and the client's `["client","usage",…]`. A client principal may hold only those two
-(`stream.rs` `authorised`); `plugin:*` topics are always refused.
+(`push/protocol.rs` `authorised`); `plugin:*` topics are always refused.
 
 Emitters must cover **every** change to what a topic names, because push replaces polling. The
 writer's `LogObserver::committed` emits one `res:logs` per row event and, per finish, `res:usage`
-too; admin mutations emit their resource (`admin_routes.rs`); the quota poller emits on pass
+too; admin mutations emit their resource (`api/admin.rs`); the quota poller emits on pass
 completion; a database swap invalidates everything, on success only.
 
 Coalescing is mandatory, leading **and** trailing: floor 1 s for `res:usage`/`res:logs`, 5 s for
@@ -627,7 +668,7 @@ The latch does not gate `/api/stream`; sockets stay open across a swap.
 
 ```mermaid
 flowchart LR
-  browser(["browser"]) -- "/api/* + session cookie" --> api["api.rs · admin_routes.rs<br/><i>guard, then one omni-control call</i>"]
+  browser(["browser"]) -- "/api/* + session cookie" --> api["api/mod.rs · api/admin.rs<br/><i>guard, then one omni-control call</i>"]
   api --> control["omni-control"]
   term(["terminal"]) --> omni["omni<br/><i>no HTTP for local SQLite</i>"]
   omni --> control
@@ -637,12 +678,12 @@ flowchart LR
 ```
 
 The console is a React SPA served as static files from the gateway's own origin
-(`static_files.rs`: `OMNI_STATIC_DIR`, else `public/` beside the executable, else the checkout's
-`apps/dashboard/dist`; paths normalised and `canonicalize`-contained). It may import nothing from
-the gateway: types are mirrored in `src/api/types.ts`, single-copy helpers in `src/lib/domain.ts`.
-Three principals share one cookie — `admin`, `viewer` (read-only, optional password) and `client`
-(one API key's own surface at `/client`). `apps/dashboard/tooling/build.ts` bundles React normally;
-there is no import map and no shared runtime.
+(`http/static_files.rs`: `OMNI_STATIC_DIR`, else `public/` beside the executable, else the
+checkout's `apps/dashboard/dist`; paths normalised and `canonicalize`-contained). It may import
+nothing from the gateway: types are mirrored in `src/api/types.ts`, single-copy helpers in
+`src/lib/domain.ts`. Three principals share one cookie — `admin`, `viewer` (read-only, optional
+password) and `client` (one API key's own surface at `/client`). `apps/dashboard/tooling/build.ts`
+bundles React normally; there is no import map and no shared runtime.
 
 `omni` resolves an installation root (`--root` > `OMNI_ROOT` > cwd > `~/.config/omnigateway`),
 merges that root's `.env` explicitly — the gateway itself reads no `.env` — and runs
@@ -698,7 +739,7 @@ fails. Pins: `crates/omni-coord/tests/faults.rs`, `crates/omni-cluster-limit/tes
 | --- | --- | --- |
 | `1m` window, concurrency | one `ADMIT` script per limited request (`omni-cluster-limit`) | yes |
 | `5h`/`1w` | Redis bucket hashes, seeded in the background under `omni:lock:seed:<bucket>`; debits batched with the row's commit id so a seeded row is never counted twice | yes, at the grain |
-| routing load | local registry + fleet picture published/read every 100 ms (`load.rs`) | ~one interval stale |
+| routing load | local registry + fleet picture published/read every 100 ms (`inference/load.rs`) | ~one interval stale |
 | OAuth refresh | local coalescing + shared lock + re-read + versioned CAS | yes |
 | sessions, pending OAuth, probe claims | `kv` / gauges with TTL | yes |
 | maintenance sweep | under `lease("maintenance")` | one holder |
@@ -711,8 +752,8 @@ timer, capped at `MAX_RENEWED_MS` (a day) so a leaked slot still lapses. Probe s
 renewed. Unseeded long windows admit while the seed lands (deliberate).
 
 Committed key, credential, quota and health changes publish row identities on the `routing`
-topic (`routing.rs`); the receiver reads current primary state and patches its snapshot, and a
-500 ms version poll repairs missed publications. PG inference reserves bounded writer capacity
+topic (`runtime/routing.rs`); the receiver reads current primary state and patches its snapshot,
+and a 500 ms version poll repairs missed publications. PG inference reserves bounded writer capacity
 before admission (4 s deadline, which also revalidates the key and screening settings against the
 primary); a full queue returns the surface's overload response without dispatch. Under pressure
 only optional `Begin`/`Route` events are shed, so an overloaded
@@ -722,7 +763,7 @@ coordinator. A lineage change needs the [offline bucket sweep](docs/rust-cluster
 
 Console reads address a process: `stream:console` merges every replica's lines,
 `stream:console:<nodeId>` is one; `GET /api/nodes` lists the live ones; `node=all` shares one
-deadline across remote replies (`console.rs`).
+deadline across remote replies (`observability/console.rs`).
 
 Design: `docs/superpowers/specs/2026-09-02-horizontal-scaling-design.md`.
 

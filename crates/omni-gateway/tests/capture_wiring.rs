@@ -2,7 +2,7 @@
 use std::sync::Arc;
 mod common;
 
-use omni_gateway::body_capture::Collector;
+use omni_gateway::inference::body_capture::Collector;
 use omni_providers::http::{
     Headers, HttpClient, HttpError, HttpRequest, HttpResponse, ResponseBody,
 };
@@ -59,9 +59,9 @@ async fn dispatch_termination_releases_held_capture_and_writer() {
             addr,
             omni_providers::http::Client::new(),
         ))));
-        let mut d = omni_gateway::dispatch::dispatch(
+        let mut d = omni_gateway::inference::dispatch::dispatch(
             deps,
-            omni_gateway::dispatch::Request {
+            omni_gateway::inference::dispatch::Request {
                 request: common::chat("m1", true),
                 request_id: mode.into(),
                 api_key_id: None,

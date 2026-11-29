@@ -29,11 +29,11 @@ fn exchange_preserves_wire_order_and_checks_pasted_state() {
     let sent = exchange_request(" auth-code #s", &p).expect("exchange");
     assert_eq!(
         sent.body,
-        r#"{"grant_type":"authorization_code","code":"auth-code","redirect_uri":"r","code_verifier":"v","state":"s","client_id":"9d1c250a-e61b-44d9-88ed-5944d1962f5e"}"#
+        r#"{"grant_type":"authorization_code","code":"auth-code","redirect_uri":"r","client_id":"9d1c250a-e61b-44d9-88ed-5944d1962f5e","code_verifier":"v","state":"s"}"#
     );
     assert_eq!(
         sent.headers[0],
-        ("Accept".into(), "application/json".into())
+        ("Accept".into(), "application/json, text/plain, */*".into())
     );
     assert_eq!(
         sent.headers[1],
@@ -46,7 +46,7 @@ fn exchange_preserves_wire_order_and_checks_pasted_state() {
     let s = start("v", "c", "s");
     assert!(
         s.authorize_url
-            .contains("scope=org%3Acreate_api_key+user%3Aprofile+user%3Ainference")
+            .contains("scope=org%3Acreate_api_key+user%3Aprofile+user%3Ainference+")
     );
     assert_eq!(
         s.pending.redirect_uri,
@@ -58,13 +58,14 @@ fn exchange_preserves_wire_order_and_checks_pasted_state() {
 fn refresh_rotates_or_preserves_and_errors_do_not_leak() {
     assert_eq!(
         refresh_request("old").body,
-        r#"{"grant_type":"refresh_token","refresh_token":"old","client_id":"9d1c250a-e61b-44d9-88ed-5944d1962f5e"}"#
+        r#"{"grant_type":"refresh_token","refresh_token":"old","client_id":"9d1c250a-e61b-44d9-88ed-5944d1962f5e","scope":"user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload user:plugins"}"#
     );
     let result = token_result(
         200,
         r#"{"access_token":"new","expires_in":60}"#,
         Some("old"),
         1000.0,
+        &serde_json::Value::Null,
     )
     .expect("tokens");
     assert_eq!(
@@ -79,6 +80,7 @@ fn refresh_rotates_or_preserves_and_errors_do_not_leak() {
         r#"{"access_token":"new","refresh_token":"rotated"}"#,
         Some("old"),
         0.0,
+        &serde_json::Value::Null,
     )
     .expect("tokens");
     assert_eq!(
@@ -103,11 +105,60 @@ fn refresh_rotates_or_preserves_and_errors_do_not_leak() {
         );
     }
     assert_eq!(
-        token_result(200, "{}", None, 0.0)
+        token_result(200, "{}", None, 0.0, &serde_json::Value::Null)
             .err()
             .expect("missing")
             .code,
         ErrorCode::Auth
+    );
+}
+
+/// The session-family ids' key (`anthropic/identity.rs`) outlives the access
+/// token: a stored salt rides through every exchange and refresh, and one is
+/// minted where none (or no valid one) is stored.
+#[test]
+fn token_result_keeps_a_stored_id_salt_and_mints_one_when_absent() {
+    let ok = r#"{"access_token":"new","refresh_token":"r"}"#;
+    let salt = |prior: &serde_json::Value| {
+        token_result(200, ok, Some("old"), 0.0, prior)
+            .expect("tokens")
+            .provider_data
+            .get("idSalt")
+            .and_then(serde_json::Value::as_str)
+            .expect("idSalt")
+            .to_owned()
+    };
+    let stored = "0123456789abcdef".repeat(4);
+    assert_eq!(
+        salt(&serde_json::json!({"idSalt":stored,"other":1})),
+        stored
+    );
+    let is_salt = |s: &str| {
+        s.len() == 64
+            && s.bytes()
+                .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b))
+    };
+    for prior in [
+        serde_json::Value::Null,
+        serde_json::json!({}),
+        serde_json::json!({"idSalt":"short"}),
+        serde_json::json!({"idSalt":stored.to_uppercase()}),
+        serde_json::json!({"idSalt":7}),
+    ] {
+        let minted = salt(&prior);
+        assert!(is_salt(&minted), "{prior}: {minted}");
+        assert_ne!(minted, stored);
+        assert_ne!(minted, salt(&prior), "{prior}: minted twice alike");
+    }
+    // Only the salt: the host merges it into what is stored.
+    let result =
+        token_result(200, ok, None, 0.0, &serde_json::json!({"idSalt":stored})).expect("exchange");
+    assert_eq!(
+        result.provider_data,
+        serde_json::json!({"idSalt":stored})
+            .as_object()
+            .cloned()
+            .unwrap_or_default()
     );
 }
 

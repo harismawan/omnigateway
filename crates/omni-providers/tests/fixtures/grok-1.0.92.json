@@ -1,0 +1,172 @@
+{
+  "client": "@xai-official/grok 1.0.92 (npm latest; native grok-linux-x64, `grok 1.0.92 (b06756fd6256)`), Linux x64",
+  "capturedAt": "2026-11-28",
+  "packageSha256": {
+    "@xai-official/grok-1.0.92.tgz": "14a0b923d2f72c87c7e80523cc2f50f08fa3ac321fd1551259d9a769ff4147ac",
+    "@xai-official/grok-linux-x64-1.0.92.tgz": "e1bffe06ede232bf995617662ec7050ef90371bd974d1a631954b9636f8f6098"
+  },
+  "method": "Run headless (`grok -p`) in a loopback-only network namespace against a local HTTP/1.1 recorder: GROK_CLI_CHAT_PROXY_BASE_URL and GROK_XAI_API_BASE_URL pointed at it; [grok_com_config.oauth2] issuer pointed at a fake OIDC issuer for a synthetic loopback PKCE login (refresh forced by a short expires_in); XAI_API_KEY synthetic for the API-key leg. Values below are placeholders where they are ids, tokens or lengths; names, casing, order and body keys are as recorded.",
+  "residual": "Not sent by the gateway: traceparent (provider HTTP carries no trace header). accept-encoding is sent (the transport decodes the answer). The transport adds connection: keep-alive, which the client did not send. HTTP/2 against the real TLS proxy is not measured.",
+  "inferenceOAuth": {
+    "requestLine": "POST /v1/responses HTTP/1.1",
+    "headers": [
+      ["content-type", "application/json"],
+      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["x-grok-client-mode", "headless"],
+      ["x-xai-token-auth", "xai-grok-cli"],
+      ["x-authenticateresponse", "authenticate-response"],
+      ["x-grok-client-version", "1.0.92"],
+      ["x-grok-client-identifier", "grok-shell"],
+      ["x-grok-conv-group-id", "<uuid-v5>"],
+      ["authorization", "Bearer <token>"],
+      ["traceparent", "00-<trace-id>-<span-id>-01"],
+      ["x-grok-conv-id", "<uuid-v7>"],
+      ["x-grok-req-id", "<uuid-v4>"],
+      ["x-grok-model-override", "grok-4.6"],
+      ["x-grok-session-id", "<uuid-v7>"],
+      ["x-grok-agent-id", "<uuid-v5>"],
+      ["x-grok-turn-idx", "1"],
+      ["accept", "text/event-stream"],
+      ["x-grok-doom-loop-check", "1024"],
+      ["x-grok-exact-repetition-check", "64"],
+      ["accept-encoding", "gzip, br, zstd, deflate"],
+      ["host", "<host>"],
+      ["content-length", "<n>"]
+    ],
+    "bodyKeys": [
+      "include",
+      "input",
+      "model",
+      "prompt_cache_key",
+      "reasoning",
+      "store",
+      "stream",
+      "tools"
+    ],
+    "functionCallKeys": ["type", "arguments", "call_id", "name"]
+  },
+  "inferenceApiKey": {
+    "requestLine": "POST /v1/responses HTTP/1.1",
+    "headers": [
+      ["content-type", "application/json"],
+      ["authorization", "Bearer <token>"],
+      ["x-grok-client-mode", "headless"],
+      ["x-xai-token-auth", "xai-grok-cli"],
+      ["x-authenticateresponse", "authenticate-response"],
+      ["x-grok-client-version", "1.0.92"],
+      ["x-grok-client-identifier", "grok-shell"],
+      ["x-grok-conv-group-id", "<uuid-v5>"],
+      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["traceparent", "00-<trace-id>-<span-id>-01"],
+      ["x-grok-conv-id", "<uuid-v7>"],
+      ["x-grok-req-id", "<uuid-v4>"],
+      ["x-grok-model-override", "grok-4.6"],
+      ["x-grok-session-id", "<uuid-v7>"],
+      ["x-grok-agent-id", "<uuid-v5>"],
+      ["x-grok-turn-idx", "1"],
+      ["accept", "text/event-stream"],
+      ["x-grok-doom-loop-check", "1024"],
+      ["x-grok-exact-repetition-check", "64"],
+      ["accept-encoding", "gzip, br, zstd, deflate"],
+      ["host", "<host>"],
+      ["content-length", "<n>"]
+    ],
+    "bodyKeys": [
+      "include",
+      "input",
+      "model",
+      "prompt_cache_key",
+      "reasoning",
+      "store",
+      "stream",
+      "tools"
+    ]
+  },
+  "titleHelper": {
+    "requestLine": "POST /v1/responses HTTP/1.1",
+    "headers": [
+      ["content-type", "application/json"],
+      ["authorization", "Bearer <token>"],
+      ["x-grok-client-mode", "headless"],
+      ["x-xai-token-auth", "xai-grok-cli"],
+      ["x-authenticateresponse", "authenticate-response"],
+      ["x-grok-client-version", "1.0.92"],
+      ["x-grok-client-identifier", "grok-shell"],
+      ["x-grok-conv-group-id", "<uuid-v5>"],
+      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["x-grok-conv-id", ""],
+      ["x-grok-req-id", ""],
+      ["x-grok-model-override", "grok-4.6"],
+      ["x-grok-session-id", ""],
+      ["x-grok-agent-id", ""],
+      ["accept", "text/event-stream"],
+      ["accept-encoding", "gzip, br, zstd, deflate"],
+      ["host", "<host>"],
+      ["content-length", "<n>"]
+    ],
+    "bodyKeys": [
+      "include",
+      "input",
+      "max_output_tokens",
+      "model",
+      "reasoning",
+      "store",
+      "stream",
+      "tool_choice",
+      "tools",
+      "temperature"
+    ]
+  },
+  "discovery": {
+    "requestLine": "GET /.well-known/openid-configuration HTTP/1.1",
+    "headers": [
+      ["accept", "*/*"],
+      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["accept-encoding", "gzip, br, zstd, deflate"],
+      ["host", "<host>"]
+    ]
+  },
+  "codeExchange": {
+    "requestLine": "POST /oauth2/token HTTP/1.1",
+    "headers": [
+      ["x-grok-client-version", "1.0.92"],
+      ["content-type", "application/x-www-form-urlencoded"],
+      ["accept", "*/*"],
+      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["accept-encoding", "gzip, br, zstd, deflate"],
+      ["host", "<host>"],
+      ["content-length", "<n>"]
+    ],
+    "formKeys": ["grant_type", "code", "redirect_uri", "client_id", "code_verifier"]
+  },
+  "refresh": {
+    "requestLine": "POST /oauth2/token HTTP/1.1",
+    "headers": [
+      ["content-type", "application/x-www-form-urlencoded"],
+      ["accept", "*/*"],
+      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["accept-encoding", "gzip, br, zstd, deflate"],
+      ["host", "<host>"],
+      ["content-length", "<n>"]
+    ],
+    "formKeys": ["grant_type", "refresh_token", "client_id"]
+  },
+  "authorizeQueryKeys": [
+    "response_type",
+    "client_id",
+    "redirect_uri",
+    "scope",
+    "code_challenge",
+    "code_challenge_method",
+    "state",
+    "nonce",
+    "referrer"
+  ],
+  "authorize": {
+    "client_id": "b1a00492-073a-47ea-816f-4c329264a828",
+    "scope": "openid profile email offline_access grok-cli:access api:access conversations:read conversations:write workspaces:read workspaces:write",
+    "referrer": "grok-build",
+    "state": "<uuid-v7>",
+    "nonce": "<uuid-v7>"
+  }
+}

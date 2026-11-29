@@ -15,7 +15,7 @@ use omni_ir::stream::StreamEvent;
 use crate::codec::{
     CodecErrorInput, CodecInput, Credentials, DecodeError, Flow, ProviderCodec, StreamDecoder,
 };
-use crate::http::{BodyEncoding, HttpClient, HttpError, HttpRequest, ResponseBody};
+use crate::http::{BodyEncoding, HeaderPair, HttpClient, HttpError, HttpRequest, ResponseBody};
 use crate::http_error::{http_error, now_ms};
 use crate::sse::{SseMessage, SseParser};
 
@@ -109,6 +109,18 @@ fn rebound(id: &str, error: GatewayError) -> GatewayError {
     out
 }
 
+/// Applies `rewrite` to a body a codec built for `provider` (a transport-seam
+/// rewrite, after the codec and before the wire) and re-applies any seal the
+/// provider's codec put over the old bytes, so the body sent carries a seal
+/// over its own bytes. Anthropic re-signs `cch` (`anthropic/body.rs`
+/// `reseal`); a provider without a body seal gets the rewrite alone.
+pub fn rewrite_sealed_body(provider: &str, body: &mut String, rewrite: impl FnOnce(&mut String)) {
+    match provider {
+        "anthropic" => crate::anthropic::body::reseal(body, rewrite),
+        _ => rewrite(body),
+    }
+}
+
 const HTTP_METHODS: [&str; 7] = ["GET", "POST", "PUT", "PATCH", "DELETE", "HEAD", "OPTIONS"];
 
 /// `isSendableUrl`: parses as a WHATWG URL with an http(s) scheme.
@@ -117,16 +129,14 @@ pub fn is_sendable_url(value: &str) -> bool {
 }
 
 /// `framingAgrees`.
-fn framing_agrees(
-    headers: &[(String, String)],
-    body: &str,
-    encoding: Option<BodyEncoding>,
-) -> bool {
+fn framing_agrees(headers: &[HeaderPair], body: &str, encoding: Option<BodyEncoding>) -> bool {
+    // ASCII case, never a Unicode lowercase per header: the names asked for
+    // are ASCII, and this runs on every request.
     let named = |name: &str| -> Vec<&str> {
         headers
             .iter()
-            .filter(|(n, _)| n.to_lowercase() == name)
-            .map(|(_, v)| v.as_str())
+            .filter(|(n, _)| n.eq_ignore_ascii_case(name))
+            .map(|(_, v)| v.as_ref())
             .collect()
     };
     let lengths = named("content-length");
@@ -273,6 +283,13 @@ impl EventStream {
         }
     }
 
+    /// The decoder's own notes ([`StreamDecoder::degradations`]), under the
+    /// same bounds as the codec's build-time ones. Meaningful once `End` has
+    /// been read.
+    pub fn degradations(&self) -> Vec<String> {
+        bounded_degradations(&self.decoder.degradations())
+    }
+
     /// Reads one body chunk and decodes it, or finishes the stream.
     async fn advance(&mut self) {
         let Some(body) = self.body.as_mut() else {
@@ -352,5 +369,41 @@ impl EventStream {
         if let Some(body) = self.body.take() {
             body.finish_if_ready();
         }
+    }
+}
+
+#[cfg(test)]
+mod framing_tests {
+    fn headers(pairs: &[(&'static str, &'static str)]) -> Vec<crate::http::HeaderPair> {
+        pairs
+            .iter()
+            .map(|(n, v)| ((*n).into(), (*v).into()))
+            .collect()
+    }
+
+    #[test]
+    fn framing_headers_are_found_ignoring_ascii_case() {
+        // A wrong length is caught in any casing, and two lengths in two
+        // casings are two lengths.
+        assert!(!super::framing_agrees(
+            &headers(&[("CONTENT-LENGTH", "3")]),
+            "{}",
+            None
+        ));
+        assert!(super::framing_agrees(
+            &headers(&[("Content-Length", "2")]),
+            "{}",
+            None
+        ));
+        assert!(!super::framing_agrees(
+            &headers(&[("content-length", "2"), ("Content-Length", "2")]),
+            "{}",
+            None
+        ));
+        assert!(!super::framing_agrees(
+            &headers(&[("CONTENT-ENCODING", "gzip")]),
+            "{}",
+            None
+        ));
     }
 }

@@ -127,8 +127,8 @@ fn the_quota_dispatch_reads_subs_usage_off_a_mint_shaped_body() {
     assert!(omni_providers::quota::usage("muse", &json!({"api_key": "meta-key"}), NOW).is_empty());
     assert!(omni_providers::quota::usage("muse", &json!([]), NOW).is_empty());
 
-    // The probe request is the mint request: same URL, same empty-object
-    // body, the OAuth bearer — never the minted key.
+    // The probe request is the mint request: same URL, same body, the OAuth
+    // bearer — never the minted key.
     let request =
         omni_providers::quota::request("muse", "usage", "oauth-tok", &json!({}), Value::Null)
             .expect("muse usage probe");
@@ -137,12 +137,12 @@ fn the_quota_dispatch_reads_subs_usage_off_a_mint_shaped_body() {
     assert_eq!(request.timeout.as_secs(), 30);
     assert_eq!(request.http.url, "https://api.meta.ai/muse-code/key");
     assert_eq!(request.http.method, "POST");
-    assert_eq!(request.http.body, "{}");
+    assert_eq!(request.http.body, r#"{"onboard":false}"#);
     assert!(
         request
             .http
             .headers
             .iter()
-            .any(|(n, v)| n == "Authorization" && v == "Bearer oauth-tok")
+            .any(|(n, v)| n == "authorization" && v == "Bearer oauth-tok")
     );
 }

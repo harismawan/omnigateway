@@ -1,6 +1,6 @@
 //! Request paths and the content-type table (`static-mime.tsv`).
 
-use omni_gateway::static_files::content_type;
+use omni_gateway::http::static_files::content_type;
 #[test]
 fn content_types_are_the_frozen_runtime_table() {
     let path = concat!(env!("CARGO_MANIFEST_DIR"), "/data/static-mime.tsv");
@@ -52,7 +52,7 @@ fn content_types_are_the_frozen_runtime_table() {
     assert!(content_type("/r/noext").1);
 }
 
-use omni_gateway::static_files::{Decision, decide};
+use omni_gateway::http::static_files::{Decision, decide};
 
 /// A2 fix round 1 (I1, a documented security hardening): the SPA
 /// fallback's `index.html` is canonicalized and contained exactly like a
@@ -129,11 +129,11 @@ fn a_relative_static_dir_resolves_against_the_working_directory() {
     let cwd = std::env::current_dir().expect("cwd");
     let rel = "tests";
     assert_eq!(
-        omni_gateway::static_files::resolve_root(rel),
+        omni_gateway::http::static_files::resolve_root(rel),
         Some(std::fs::canonicalize(cwd.join(rel)).expect("canon"))
     );
     assert_eq!(
-        omni_gateway::static_files::resolve_root("definitely/missing/dir"),
+        omni_gateway::http::static_files::resolve_root("definitely/missing/dir"),
         None
     );
 }
@@ -149,13 +149,19 @@ fn pathname_borrows_plain_paths() {
         "/metrics",
     ] {
         assert!(
-            matches!(omni_gateway::static_files::pathname(p), Cow::Borrowed(_)),
+            matches!(
+                omni_gateway::http::static_files::pathname(p),
+                Cow::Borrowed(_)
+            ),
             "{p}"
         );
     }
     assert_eq!(
-        omni_gateway::static_files::pathname("/x/../v1/models"),
+        omni_gateway::http::static_files::pathname("/x/../v1/models"),
         "/v1/models"
     );
-    assert_eq!(omni_gateway::static_files::pathname("/a%2e%2e"), "/a%2e%2e");
+    assert_eq!(
+        omni_gateway::http::static_files::pathname("/a%2e%2e"),
+        "/a%2e%2e"
+    );
 }

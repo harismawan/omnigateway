@@ -13,6 +13,14 @@
 //! reason this decoder does not know fails visibly rather than reading as a
 //! complete reply.
 //!
+//! Usage is never silently zero. The request asks with OpenRouter's
+//! `usage: {include: true}` (as the client does), and the final chunk is read
+//! in every spelling below. A count the stream never carried is estimated
+//! instead — input from the request as sent (the codec's decode state), output
+//! from the streamed characters, both rounded up — and the request is noted
+//! `kilo:usage-estimated`: a zero would under-count every token and spend
+//! window, where an estimate can only over-count them.
+//!
 //! The JS-coercion helpers below are kilo's own fork of the chat-decoder
 //! vocabulary (`String(x)`, `x ?? d`, truthiness, `for…of`, SameValueZero map
 //! keys), per the provider boundary rule.
@@ -20,6 +28,7 @@
 use std::collections::{HashMap, VecDeque};
 
 use omni_ir::error::ErrorCode;
+use omni_ir::js::utf16_len;
 use omni_ir::jsjson::{self, JsValue as Value};
 use omni_ir::stream::{
     ContentBlockStart, Delta, StopReason, StreamEvent, Usage, usage_from_prompt_total,
@@ -43,12 +52,26 @@ enum Open {
     Tool,
 }
 
+/// The note a request carries when any of its usage was estimated.
+const USAGE_ESTIMATED: &str = "kilo:usage-estimated";
+
+/// The estimator's own ratio (`omni_ir::tokens`): UTF-16 units per token.
+const CHARS_PER_TOKEN: usize = 4;
+
 #[derive(Debug, Default)]
 pub struct KiloDecoder {
     identity_budget: IdentityBudget,
     started: bool,
     stop_reason: Option<StopReason>,
     usage: Usage,
+    /// Whether the upstream reported each count, `(prompt, completion)`.
+    reported: (bool, bool),
+    /// `estimate_input_tokens` of the request as sent.
+    input_estimate: f64,
+    /// UTF-16 units of every streamed text, reasoning, tool name and
+    /// argument fragment: the output estimate's numerator.
+    streamed_units: usize,
+    estimated: bool,
     tool_index: HashMap<JsKey, u32>,
     argument_depth: HashMap<u32, ArgumentDepth>,
     keys: KeyMint,
@@ -57,8 +80,41 @@ pub struct KiloDecoder {
 }
 
 impl KiloDecoder {
-    pub fn new() -> Self {
-        Self::default()
+    /// `input_estimate` is what the request as sent is estimated to cost in
+    /// prompt tokens, billed only when the stream reports no prompt count.
+    pub fn new(input_estimate: f64) -> Self {
+        Self {
+            input_estimate,
+            ..Self::default()
+        }
+    }
+
+    /// The usage the `End` event carries: the upstream's counts as reported,
+    /// and an estimate for each count it never sent.
+    fn final_usage(&mut self) -> Usage {
+        let mut usage = self.usage.clone();
+        let (prompt, completion) = self.reported;
+        if !prompt {
+            // Cache reads are unknown too, so all of it prices as uncached
+            // input: the dearer rate, and so the safe direction.
+            usage.input_tokens = self.input_estimate;
+        }
+        if !completion {
+            #[allow(clippy::cast_precision_loss)]
+            {
+                usage.output_tokens = self.streamed_units.div_ceil(CHARS_PER_TOKEN) as f64;
+            }
+            usage.raw_output_tokens = None;
+        }
+        self.estimated = !(prompt && completion);
+        usage
+    }
+
+    fn count(&mut self, text: &Text) {
+        let units = text
+            .as_utf8()
+            .map_or_else(|| text.to_utf16().len(), utf16_len);
+        self.streamed_units = self.streamed_units.saturating_add(units);
     }
 
     /// Closes whatever block is open and opens a new one.
@@ -80,6 +136,41 @@ impl KiloDecoder {
 
     fn apply(&mut self, d: &Value, out: &mut VecDeque<StreamEvent>) -> Result<Flow, DecodeError> {
         let d = Some(d);
+        // OpenRouter reports a failure after the stream began as an
+        // `{"error":{"code","message"}}` chunk, and Kilo CLI 7.8.40 throws on
+        // it. Skipping it would end at `[DONE]` as a success.
+        let error = prop(d, "error");
+        if truthy(error) {
+            let message = match error {
+                Some(Value::String(_)) => string(error)?,
+                _ => match nullish_or(prop(error, "message"), None) {
+                    None => "upstream error".into(),
+                    some => string(some)?,
+                },
+            };
+            // OpenRouter's vocabulary, from the model behind the proxy rather
+            // than this Kilo account: 403 is moderation and a 401 there is not
+            // our credential, so neither may read as `Auth` (which opens the
+            // breaker at once and takes the account out of rotation).
+            let code = match prop(error, "code") {
+                Some(Value::Number(n)) => match *n as i64 {
+                    400 => ErrorCode::BadRequest,
+                    402 => ErrorCode::QuotaExhausted,
+                    403 => ErrorCode::ContentFilter,
+                    408 => ErrorCode::Timeout,
+                    429 => ErrorCode::RateLimit,
+                    503 | 529 => ErrorCode::Overloaded,
+                    _ => ErrorCode::Upstream,
+                },
+                _ => ErrorCode::Upstream,
+            };
+            out.push_back(StreamEvent::Error {
+                code,
+                message,
+                retryable: code.retryable(),
+            });
+            return Ok(Flow::Stop);
+        }
         // Not every chunk carries identity — only the first one from a real
         // upstream does. Waiting for one avoids a hollow start event.
         let (id, model) = (prop(d, "id"), prop(d, "model"));
@@ -97,6 +188,12 @@ impl KiloDecoder {
 
         let usage = prop(d, "usage");
         if truthy(usage) {
+            // A count is reported when it is present at all, whatever its
+            // type: a non-numeric one is coerced below as before. An object
+            // naming neither count (a bare `cost`, a spelling nobody has
+            // seen) leaves both to the estimate.
+            let present = |k| prop(usage, k).is_some_and(|v| !v.is_null());
+            self.reported = (present("prompt_tokens"), present("completion_tokens"));
             // `prompt_tokens` is the whole prompt, hits included; the IR wants
             // the miss remainder so pricing does not charge a hit twice.
             let details = prop(usage, "prompt_tokens_details");
@@ -138,6 +235,7 @@ impl KiloDecoder {
                     out,
                 ),
             };
+            self.count(&reasoning);
             out.push_back(StreamEvent::BlockDelta {
                 index,
                 delta: Delta::Thinking { text: reasoning },
@@ -149,6 +247,7 @@ impl KiloDecoder {
                 Some((Open::Text, i)) => i,
                 _ => self.open_block(Open::Text, ContentBlockStart::Text, out),
             };
+            self.count(&content);
             out.push_back(StreamEvent::BlockDelta {
                 index,
                 delta: Delta::Text { text: content },
@@ -183,6 +282,7 @@ impl KiloDecoder {
                         None | Some(Value::Null) => Text::default(),
                         some => string(some)?,
                     };
+                    self.count(&name);
                     let index =
                         self.open_block(Open::Tool, ContentBlockStart::ToolUse { id, name }, out);
                     self.tool_index.insert(key, index);
@@ -195,6 +295,7 @@ impl KiloDecoder {
             // it cannot parse.
             if let Some(args) = nonempty(prop(function, "arguments")) {
                 self.argument_depth.entry(index).or_default().push(&args)?;
+                self.count(&args);
                 out.push_back(StreamEvent::BlockDelta {
                     index,
                     delta: Delta::ToolJson { partial: args },
@@ -236,9 +337,10 @@ impl StreamDecoder for KiloDecoder {
             if let Some((_, i)) = self.open {
                 out.push_back(StreamEvent::BlockEnd { index: i });
             }
+            let usage = self.final_usage();
             out.push_back(StreamEvent::End {
                 stop_reason: self.stop_reason.unwrap_or(StopReason::EndTurn),
-                usage: self.usage.clone(),
+                usage,
                 vendor: None,
             });
             return Ok(Flow::Stop);
@@ -261,6 +363,14 @@ impl StreamDecoder for KiloDecoder {
             message: "upstream stream ended before [DONE]".into(),
             retryable: ErrorCode::Upstream.retryable(),
         });
+    }
+
+    fn degradations(&self) -> Vec<String> {
+        if self.estimated {
+            vec![USAGE_ESTIMATED.into()]
+        } else {
+            Vec::new()
+        }
     }
 }
 

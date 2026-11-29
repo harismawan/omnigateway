@@ -1,7 +1,8 @@
 //! The prompt-token estimate.
 //!
-//! Never billed from. Routing reads it to price a request against each
-//! target's cache-read and input rates. Lengths are UTF-16 code units, as JS
+//! Billed from only as a decoder's fallback when an upstream reports no
+//! usage, and then noted on the request. Routing reads it to price a request
+//! against each target's cache-read and input rates. Lengths are UTF-16 code units, as JS
 //! `string.length` counts them, and JSON payloads are measured as
 //! `JSON.stringify` writes them.
 
