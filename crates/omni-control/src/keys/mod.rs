@@ -1,4 +1,5 @@
 //! Operator key summaries.
+pub mod schema;
 use omni_ir::jsjson::JsValue;
 use omni_store::SqliteStore;
 use serde_json::{Value, json};
@@ -33,7 +34,7 @@ pub(crate) fn operator_rows(
     while let Some(r) = rows.next().map_err(|e| e.to_string())? {
         let cell = |name| r.get_ref(name).map_err(|e| e.to_string());
         let raw = |name| -> Result<JsValue, String> {
-            Ok(crate::cli_cell::Cell::read(cell(name)?).json())
+            Ok(crate::support::cli_cell::Cell::read(cell(name)?).json())
         };
         let flag = |name| -> Result<bool, String> {
             Ok(matches!(
@@ -41,9 +42,9 @@ pub(crate) fn operator_rows(
                 rusqlite::types::ValueRef::Integer(1) | rusqlite::types::ValueRef::Real(1.0)
             ))
         };
-        let limits_json = crate::cli_cell::string(cell("limits")?);
+        let limits_json = crate::support::cli_cell::string(cell("limits")?);
         let key = omni_store::keys::ApiKey {
-            id: crate::cli_cell::string(cell("id")?),
+            id: crate::support::cli_cell::string(cell("id")?),
             label: String::new(),
             prefix: String::new(),
             hash: String::new(),
@@ -74,7 +75,7 @@ pub(crate) fn operator_rows(
             limits_json,
             allowlist_json: match cell("model_allowlist")? {
                 rusqlite::types::ValueRef::Null => None,
-                v => Some(crate::cli_cell::string(v)),
+                v => Some(crate::support::cli_cell::string(v)),
             },
             fields: JsValue::Object(fields),
         });
@@ -161,9 +162,9 @@ pub fn set_limits(
 ) -> Result<omni_ir::jsjson::JsValue, String> {
     use omni_ir::jsjson::JsValue;
     let body = JsValue::Object(vec![("limits".encode_utf16().collect(), limits.clone())]);
-    let parsed = crate::body_schema::parse_or_throw(&crate::body_schema::key_limits(), &body)
+    let parsed = crate::keys::schema::parse_or_throw(&crate::keys::schema::key_limits(), &body)
         .map_err(|e| format!("BAD_REQUEST: {e}"))?;
-    let limits = crate::settings_value::get(&parsed, "limits").expect("limits");
+    let limits = crate::settings::value::get(&parsed, "limits").expect("limits");
     require_key(store, id)?;
     let raw = omni_ir::jsjson::stringify(limits).expect("limits");
     omni_store::keys::edit(
@@ -487,7 +488,7 @@ impl KeyListing {
         static UNDEFINED: JsValue = JsValue::Undefined;
         self.cells
             .get(index)
-            .and_then(|v| crate::settings_value::get(v, name))
+            .and_then(|v| crate::settings::value::get(v, name))
             .unwrap_or(&UNDEFINED)
     }
     /// Replace a mutation result with the pre-write target projection. Reading
@@ -518,7 +519,7 @@ impl KeyListing {
         let written = write()?;
         captured.data["keys"][index][field] = value.clone();
         if let Some(cells) = captured.cells.get_mut(index) {
-            crate::settings_value::set(cells, field, JsValue::from(&value));
+            crate::settings::value::set(cells, field, JsValue::from(&value));
         }
         if field == "modelAllowlist" {
             captured.allowlists[index] = omni_ir::jsjson::JsValue::from(&value);
@@ -554,7 +555,7 @@ impl KeyListing {
                         if let Some(raw) = self
                             .cells
                             .get(index)
-                            .and_then(|v| crate::settings_value::get(v, &name))
+                            .and_then(|v| crate::settings::value::get(v, &name))
                         {
                             *value = raw.clone();
                         }
@@ -604,8 +605,8 @@ fn project_keys(
     {
         allowlists.push(match raw {
             None => omni_ir::jsjson::JsValue::Null,
-            Some(raw) => crate::operator_json::parse(&raw).map_err(|detail| {
-                crate::cli_error::store(omni_store::StoreError::StoredJson {
+            Some(raw) => crate::support::operator_json::parse(&raw).map_err(|detail| {
+                crate::support::cli_error::store(omni_store::StoreError::StoredJson {
                     table: "api_keys",
                     column: "model_allowlist",
                     row_id: key.id.clone(),

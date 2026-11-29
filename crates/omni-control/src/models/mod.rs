@@ -1,4 +1,6 @@
 //! Lossless operator projection; routing retains its separate validated reader.
+pub mod dry_run;
+pub(crate) mod schema;
 use omni_ir::jsjson::JsValue;
 use omni_store::SqliteStore;
 
@@ -19,15 +21,15 @@ pub fn cli_list(store: &SqliteStore) -> Result<Vec<JsValue>, String> {
         out.push(JsValue::Object(vec![
             (
                 "id".encode_utf16().collect(),
-                crate::cli_cell::Cell::read(cell("id")?).json(),
+                crate::support::cli_cell::Cell::read(cell("id")?).json(),
             ),
             (
                 "targets".encode_utf16().collect(),
-                crate::cli_cell::json(cell("targets")?)?,
+                crate::support::cli_cell::json(cell("targets")?)?,
             ),
             (
                 "strategy".encode_utf16().collect(),
-                crate::cli_cell::Cell::read(cell("strategy")?).json(),
+                crate::support::cli_cell::Cell::read(cell("strategy")?).json(),
             ),
             (
                 "isAlias".encode_utf16().collect(),
@@ -52,7 +54,7 @@ pub fn get(store: &SqliteStore, id: &str) -> Result<JsValue, String> {
     list(store)?
         .into_iter()
         .find(|m| {
-            crate::settings_value::get(m, "id") == Some(&JsValue::from(&serde_json::json!(id)))
+            crate::settings::value::get(m, "id") == Some(&JsValue::from(&serde_json::json!(id)))
         })
         .ok_or_else(|| format!("MODEL_UNAVAILABLE: no virtual model \"{id}\""))
 }
@@ -61,7 +63,7 @@ pub fn cli_get(store: &SqliteStore, id: &str) -> Result<JsValue, String> {
     cli_list(store)?
         .into_iter()
         .find(|m| {
-            crate::settings_value::get(m, "id") == Some(&JsValue::from(&serde_json::json!(id)))
+            crate::settings::value::get(m, "id") == Some(&JsValue::from(&serde_json::json!(id)))
         })
         .ok_or_else(|| format!("MODEL_UNAVAILABLE: no virtual model \"{id}\""))
 }
@@ -75,7 +77,7 @@ pub fn put(store: &SqliteStore, id: &str, input: &JsValue) -> Result<(), String>
 }
 
 pub fn cli_put(store: &SqliteStore, id: &str, input: &JsValue) -> Result<(), String> {
-    put_with(store, id, input, crate::cli_error::store, true)
+    put_with(store, id, input, crate::support::cli_error::store, true)
 }
 
 fn put_with(
@@ -103,9 +105,9 @@ fn put_with(
 }
 
 fn parse_matching(id: Option<&str>, input: &JsValue) -> Result<JsValue, String> {
-    let model = crate::model_schema::parse(input)?;
+    let model = crate::models::schema::parse(input)?;
     if !id.is_some_and(|id| {
-        crate::settings_value::get(&model, "id")
+        crate::settings::value::get(&model, "id")
             == Some(&JsValue::String(id.encode_utf16().collect()))
     }) {
         return Err("BAD_REQUEST: model id in the path and body must match".into());
@@ -119,7 +121,7 @@ fn model_columns(
     credential_rows: Vec<JsValue>,
     existing: impl FnOnce() -> Result<Vec<JsValue>, String>,
 ) -> Result<(String, String, bool), String> {
-    use crate::settings_value::get;
+    use crate::settings::value::get;
     let text = |s: &str| JsValue::String(s.encode_utf16().collect());
     let credentials = credential_rows
         .into_iter()
@@ -153,7 +155,7 @@ fn model_columns(
         {
             return Err(format!(
                 "BAD_REQUEST: custom endpoint \"{}\" has no credential",
-                crate::operator_json::string(get(t, "endpointId").expect("schema"))?
+                crate::support::operator_json::string(get(t, "endpointId").expect("schema"))?
             ));
         }
     }
@@ -172,7 +174,7 @@ fn model_columns(
         let value = |k| {
             get(v, k).map_or_else(
                 || Ok("undefined".encode_utf16().collect::<Vec<_>>()),
-                crate::operator_json::coerce_units,
+                crate::support::operator_json::coerce_units,
             )
         };
         let mut pair = value("provider")?;
@@ -182,8 +184,8 @@ fn model_columns(
     };
     let pairs = pairs.iter().map(pair).collect::<Result<Vec<_>, _>>()?;
     for t in targets {
-        let provider = crate::operator_json::string(get(t, "provider").expect("schema"))?;
-        let model_id = crate::operator_json::string(get(t, "model").expect("schema"))?;
+        let provider = crate::support::operator_json::string(get(t, "provider").expect("schema"))?;
+        let model_id = crate::support::operator_json::string(get(t, "model").expect("schema"))?;
         let mut pin = None;
         if get(t, "credentialId").is_some() {
             for account in &credentials {
@@ -245,7 +247,7 @@ fn model_columns(
             (
                 format!(
                     "this target is pinned to \"{}\", which is {}",
-                    crate::cli_cell::scalar_string(&c.2),
+                    crate::support::cli_cell::scalar_string(&c.2),
                     phrase(&have)
                 ),
                 "pin it to the other kind, or pick a model this account can reach",
@@ -268,7 +270,7 @@ fn model_columns(
             )
         ));
     }
-    let strategy = crate::operator_json::string(get(model, "strategy").expect("schema"))?;
+    let strategy = crate::support::operator_json::string(get(model, "strategy").expect("schema"))?;
     let targets =
         omni_ir::jsjson::stringify(get(model, "targets").expect("schema")).expect("validated JSON");
     Ok((

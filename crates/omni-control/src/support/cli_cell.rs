@@ -39,7 +39,7 @@ pub fn scalar_number(value: &omni_ir::jsjson::JsValue) -> f64 {
     }
 }
 pub fn json(cell: rusqlite::types::ValueRef<'_>) -> Result<omni_ir::jsjson::JsValue, String> {
-    crate::operator_json::parse(&string(cell))
+    crate::support::operator_json::parse(&string(cell))
 }
 pub fn string(cell: rusqlite::types::ValueRef<'_>) -> String {
     use rusqlite::types::Value;

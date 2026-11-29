@@ -367,7 +367,7 @@ fn parse_line(raw: &str) -> Value {
     if !matches!(label, "DEBUG" | "INFO" | "WARN" | "ERROR") {
         return absent();
     }
-    let Some(at) = omni_control::date::parse(instant) else {
+    let Some(at) = omni_control::support::date::parse(instant) else {
         return absent();
     };
     let tail = tail.strip_prefix(' ').unwrap_or(tail);

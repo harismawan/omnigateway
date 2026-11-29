@@ -43,7 +43,11 @@ fn tail(path: &PathBuf, lines: usize) -> Result<String, Error> {
     let mut file = match std::fs::File::open(path) {
         Ok(f) => f,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(String::new()),
-        Err(e) => return Err(fail(omni_control::fs_error::fs_error(&e, "open", path))),
+        Err(e) => {
+            return Err(fail(omni_control::support::fs_error::fs_error(
+                &e, "open", path,
+            )));
+        }
     };
     let mut at = file.seek(SeekFrom::End(0)).map_err(fail)?;
     let mut chunks = Vec::new();

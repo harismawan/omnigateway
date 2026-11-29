@@ -159,9 +159,9 @@ pub fn run(
             &path,
             &|| chrono::Utc::now().timestamp_millis(),
             &|| {
-                let settings = omni_control::settings_value::read(&store)?;
+                let settings = omni_control::settings::value::read(&store)?;
                 let setting = |key| {
-                    omni_control::database::retention_number(omni_control::settings_value::get(
+                    omni_control::database::retention_number(omni_control::settings::value::get(
                         &settings, key,
                     ))
                 };
@@ -223,10 +223,10 @@ pub fn run(
     let version = scalar("SELECT COALESCE(MAX(id),0) FROM migrations")?;
     let mut statement=conn.prepare("SELECT m.tbl_name AS name,SUM(s.pgsize) AS bytes,SUM(CASE WHEN s.pagetype = 'leaf' AND s.name = m.tbl_name THEN s.ncell ELSE 0 END) AS rows FROM dbstat s JOIN sqlite_master m ON m.name = s.name WHERE m.tbl_name NOT LIKE 'sqlite_%' GROUP BY m.tbl_name ORDER BY bytes DESC,name").map_err(|e|e.to_string())?;
     let tables=statement.query_map([],|r|Ok(json!({"name":String::from_utf8_lossy(r.get_ref(0)?.as_bytes()?),"bytes":r.get::<_,i64>(1)?,"rows":r.get::<_,i64>(2)?,"deadRows":null}))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
-    let settings = omni_control::settings_value::read(&store)?;
+    let settings = omni_control::settings::value::read(&store)?;
     let setting = |key| {
-        omni_control::settings_value::get(&settings, key)
-            .map(omni_control::settings_value::shallow)
+        omni_control::settings::value::get(&settings, key)
+            .map(omni_control::settings::value::shallow)
             .unwrap_or(Value::Null)
     };
     let retention = json!({"keepLatest":setting("snapshotKeepLatest"),"maxAgeDays":setting("snapshotMaxAgeDays")});
@@ -300,7 +300,7 @@ pub fn run(
     ))
 }
 fn snapshots(dir: &Path) -> Vec<Value> {
-    let files = omni_control::database_fs::readdir(dir);
+    let files = omni_control::database::fs::readdir(dir);
     let mut out = Vec::new();
     for f in files {
         let name = f.file_name().to_string_lossy().into_owned();
@@ -344,7 +344,7 @@ fn snapshots(dir: &Path) -> Vec<Value> {
     out
 }
 fn size_of(p: &Path) -> u64 {
-    omni_control::database_fs::stat(p).map_or(0, |s| s.len())
+    omni_control::database::fs::stat(p).map_or(0, |s| s.len())
 }
 fn dir_bytes(p: &Path) -> u64 {
     std::fs::read_dir(p)

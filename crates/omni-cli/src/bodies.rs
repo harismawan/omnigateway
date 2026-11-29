@@ -36,8 +36,8 @@ pub fn run(flags: &Flags, positional: &[String]) -> Result<(), Error> {
     let ctx = crate::context::resolve(flags).map_err(fail)?;
     let key = omni_crypto::field::derive_key(&ctx.encryption_key().map_err(fail)?);
     let store = ctx.open().map_err(fail)?;
-    let raw =
-        omni_control::bodies::read_request_body(&store, &key, id).map_err(|e| fail(e.message))?;
+    let raw = omni_control::logs::bodies::read_request_body(&store, &key, id)
+        .map_err(|e| fail(e.message))?;
     let read: Value = serde_json::from_str(&raw).map_err(fail)?;
     emit(flags, &read, || {
         let frame = format!(

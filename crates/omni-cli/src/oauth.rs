@@ -1,5 +1,5 @@
 //! Local OAuth operator host. Provider wire details stay in omni-providers.
-use omni_control::{credentials::cli_rows_for, settings_value::get};
+use omni_control::{credentials::cli_rows_for, settings::value::get};
 use omni_ir::jsjson::{self, JsValue as J};
 use omni_providers::{
     http::{Client, HttpRequest},
@@ -9,7 +9,7 @@ use std::collections::HashMap;
 
 type Result<T> = std::result::Result<T, (u8, String)>;
 fn text(v: &J) -> String {
-    omni_control::cli_cell::scalar_string(v)
+    omni_control::support::cli_cell::scalar_string(v)
 }
 fn field<'a>(v: &'a J, k: &str) -> &'a J {
     static NULL: J = J::Null;
@@ -775,7 +775,7 @@ pub fn refresh(flags: &HashMap<String, String>, args: &[String]) -> Result<Strin
             "SELECT token_version FROM credentials WHERE id=?",
             [id],
             |r| {
-                use omni_control::cli_cell::Cell;
+                use omni_control::support::cli_cell::Cell;
                 use rusqlite::types::Value;
                 Ok(match Cell::read(r.get_ref(0)?) {
                     Cell::Null => Value::Null,
@@ -787,8 +787,8 @@ pub fn refresh(flags: &HashMap<String, String>, args: &[String]) -> Result<Strin
         )
         .map_err(error)?;
     read.commit().map_err(error)?;
-    if omni_control::cli_cell::scalar_number(field(&fresh, "tokenVersion"))
-        > omni_control::cli_cell::scalar_number(field(&c, "tokenVersion"))
+    if omni_control::support::cli_cell::scalar_number(field(&fresh, "tokenVersion"))
+        > omni_control::support::cli_cell::scalar_number(field(&c, "tokenVersion"))
     {
         open_secrets(&s, &key, id)?;
         return refresh_output(flags, id, &s);

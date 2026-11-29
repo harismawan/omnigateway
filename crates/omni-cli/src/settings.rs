@@ -1,4 +1,4 @@
-use omni_control::settings_value as sv;
+use omni_control::settings::value as sv;
 use omni_ir::{
     js,
     jsjson::{self, JsValue},
@@ -7,7 +7,7 @@ use serde_json::{Value, json};
 use std::collections::HashMap;
 
 fn text(v: &JsValue) -> Result<String, (u8, String)> {
-    omni_control::operator_json::string(v).map_err(|e| (1, e))
+    omni_control::support::operator_json::string(v).map_err(|e| (1, e))
 }
 pub fn run(
     command: &str,

@@ -48,7 +48,11 @@ pub(crate) fn service_status(
                 Err(error) if error.kind() == std::io::ErrorKind::IsADirectory => {
                     return Err("EISDIR: illegal operation on a directory, read".into());
                 }
-                Err(error) => return Err(omni_control::fs_error::fs_error(&error, "open", &file)),
+                Err(error) => {
+                    return Err(omni_control::support::fs_error::fs_error(
+                        &error, "open", &file,
+                    ));
+                }
             }
         };
         if let Some(id) = p
@@ -81,13 +85,13 @@ pub fn run(flags: &HashMap<String, String>) -> Result<String, String> {
     match ctx.open() {
         Err(e) => error = Some(e),
         Ok(store) => {
-            let settings = omni_control::settings_value::read(&store)?;
+            let settings = omni_control::settings::value::read(&store)?;
             if let Some(omni_ir::jsjson::JsValue::Number(n)) =
-                omni_control::settings_value::get(&settings, "quotaPollIntervalMs")
+                omni_control::settings::value::get(&settings, "quotaPollIntervalMs")
             {
                 poll = *n;
             }
-            configured = omni_control::admin_password::admin_hash(&store)
+            configured = omni_control::settings::password::admin_hash(&store)
                 .map_err(|e| e.to_string())?
                 .is_some();
             let accounts = omni_control::credentials::cli_rows(&store)?;
@@ -97,7 +101,7 @@ pub fn run(flags: &HashMap<String, String>) -> Result<String, String> {
                 omni_control::credentials::status_quota(&store)
             }
             .map_err(|e| e.message)?;
-            use omni_control::settings_value::get;
+            use omni_control::settings::value::get;
             use omni_ir::jsjson::JsValue as J;
             {
                 for c in &accounts {
@@ -150,7 +154,7 @@ pub fn run(flags: &HashMap<String, String>) -> Result<String, String> {
         let mut result = omni_ir::jsjson::JsValue::from(
             &json!({"process":process,"adminConfigured":configured,"credentials":[],"storeError":error}),
         );
-        omni_control::settings_value::set(
+        omni_control::settings::value::set(
             &mut result,
             "credentials",
             omni_ir::jsjson::JsValue::Array(lossless_credentials),
@@ -199,11 +203,11 @@ pub fn run(flags: &HashMap<String, String>) -> Result<String, String> {
         ]];
         for (c, raw) in credentials.iter().zip(&lossless_credentials) {
             static UNDEFINED: omni_ir::jsjson::JsValue = omni_ir::jsjson::JsValue::Undefined;
-            let cell = |name| omni_control::settings_value::get(raw, name).unwrap_or(&UNDEFINED);
-            let provider = omni_control::cli_cell::table_text(cell("provider"))?;
+            let cell = |name| omni_control::settings::value::get(raw, name).unwrap_or(&UNDEFINED);
+            let provider = omni_control::support::cli_cell::table_text(cell("provider"))?;
             let enabled = c["enabled"] == true;
             rows.push(vec![
-                omni_control::cli_cell::table_text(cell("label"))?,
+                omni_control::support::cli_cell::table_text(cell("label"))?,
                 paint(provider_color(&provider), &provider),
                 paint(
                     if enabled { "32" } else { "31" },
@@ -368,11 +372,11 @@ fn span(ms: f64) -> String {
     }
 }
 fn provider_color(id: &str) -> &'static str {
-    use omni_control::settings_value::get;
+    use omni_control::settings::value::get;
     let tone = omni_control::catalog::descriptor(id)
         .and_then(|d| get(d, "presentation"))
         .and_then(|p| get(p, "tone"))
-        .and_then(|v| omni_control::operator_json::string(v).ok());
+        .and_then(|v| omni_control::support::operator_json::string(v).ok());
     match tone.as_deref() {
         Some("green") => "32",
         Some("yellow") => "33",

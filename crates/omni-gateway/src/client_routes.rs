@@ -14,14 +14,14 @@ pub async fn history(app: &App, req: Request<Incoming>) -> Result<Response<Body>
     let now = crate::clock::now_ms() as f64;
     if let Some(pg) = reader.postgres() {
         return Ok(api::json_ok(
-            omni_control::client_quota::history_postgres(pg, &raw, now)
+            omni_control::quota::client::history_postgres(pg, &raw, now)
                 .await
                 .map_err(crate::admin_routes::failure)?,
         ));
     }
     Ok(api::json_ok(
         reader
-            .run(move |s| omni_control::client_quota::history(s, &raw, now))
+            .run(move |s| omni_control::quota::client::history(s, &raw, now))
             .await?,
     ))
 }
@@ -32,14 +32,14 @@ pub async fn quota(app: &App, req: Request<Incoming>) -> Result<Response<Body>, 
     let now = crate::clock::now_ms() as f64;
     if let Some(pg) = reader.postgres() {
         return Ok(api::json_ok(
-            omni_control::client_quota::accounts_postgres(pg, now)
+            omni_control::quota::client::accounts_postgres(pg, now)
                 .await
                 .map_err(crate::admin_routes::failure)?,
         ));
     }
     Ok(api::json_ok(
         reader
-            .run(move |s| omni_control::client_quota::accounts(s, now))
+            .run(move |s| omni_control::quota::client::accounts(s, now))
             .await?,
     ))
 }
@@ -51,14 +51,14 @@ pub async fn usage(app: &App, req: Request<Incoming>) -> Result<Response<Body>, 
     let now = crate::clock::now_ms() as f64;
     if let Some(pg) = reader.postgres() {
         return Ok(api::json_ok(
-            omni_control::reports::usage_postgres(pg, &raw, now, Some(&id))
+            omni_control::logs::reports::usage_postgres(pg, &raw, now, Some(&id))
                 .await
                 .map_err(crate::admin_routes::failure)?,
         ));
     }
     Ok(api::json_ok(
         reader
-            .run(move |s| omni_control::reports::client_usage(s, &raw, now, &id))
+            .run(move |s| omni_control::logs::reports::client_usage(s, &raw, now, &id))
             .await?,
     ))
 }

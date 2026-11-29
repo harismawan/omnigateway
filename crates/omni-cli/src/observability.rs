@@ -250,7 +250,7 @@ pub fn run(command: &str, flags: &Flags, positional: &[String]) -> Result<String
                 }
             } else if command == "usage" {
                 let data = parsed(
-                    omni_control::reports::usage(
+                    omni_control::logs::reports::usage(
                         &store,
                         &raw,
                         chrono::Utc::now().timestamp_millis() as f64,

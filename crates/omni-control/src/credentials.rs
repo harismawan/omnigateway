@@ -1,7 +1,7 @@
 //! Credential administration. Metadata reads never open secret columns.
 use crate::api::Failure;
-use crate::body_schema::{Z, parse_or_throw, trim_units};
-use crate::settings_value::get;
+use crate::keys::schema::{Z, parse_or_throw, trim_units};
+use crate::settings::value::get;
 use omni_ir::jsjson::JsValue;
 use omni_store::SqliteStore;
 use rusqlite::types::ValueRef;
@@ -67,10 +67,10 @@ fn public(mut rows: Vec<JsValue>) -> Vec<JsValue> {
 }
 
 fn provider_data(raw: ValueRef<'_>, id: ValueRef<'_>) -> Result<JsValue> {
-    crate::cli_cell::json(raw).map_err(|_| {
+    crate::support::cli_cell::json(raw).map_err(|_| {
         Failure::internal(format!(
             "invalid credential provider_data: id={}",
-            stringify(&crate::cli_cell::Cell::read(id).json())
+            stringify(&crate::support::cli_cell::Cell::read(id).json())
         ))
     })
 }
@@ -95,10 +95,10 @@ pub(crate) fn rows(s: &SqliteStore, id: Option<&str>) -> Result<Vec<JsValue>> {
         s,
         id,
         |raw, id| {
-            crate::cli_cell::json(raw).map_err(|_| {
+            crate::support::cli_cell::json(raw).map_err(|_| {
                 Failure::internal(format!(
                     "invalid credential provider_data: id={}",
-                    stringify(&crate::cli_cell::Cell::read(id).json())
+                    stringify(&crate::support::cli_cell::Cell::read(id).json())
                 ))
             })
         },
@@ -169,7 +169,7 @@ fn rows_with(
                 "enabled" => enabled(raw),
                 "hasRefreshToken" => JsValue::Bool(!matches!(raw, ValueRef::Null)),
                 "providerData" => parse(raw, r.get_ref("id").map_err(Failure::internal)?)?,
-                _ if terminal => crate::cli_cell::Cell::read(raw).json(),
+                _ if terminal => crate::support::cli_cell::Cell::read(raw).json(),
                 _ => sql_value(raw),
             };
             fields.push((k, v));
@@ -212,7 +212,7 @@ pub fn cli_rows_for(
     let rows = rows_with(
         s,
         id,
-        |raw, _| crate::cli_cell::json(raw).map_err(Failure::internal),
+        |raw, _| crate::support::cli_cell::json(raw).map_err(Failure::internal),
         true,
     )
     .map_err(|e| e.message)?;
@@ -244,7 +244,10 @@ fn health_value(s: &SqliteStore, now: i64, cli: bool) -> Result<JsValue> {
         ] {
             fields.push((
                 name,
-                crate::cli_cell::Cell::read(row.get_ref(column).map_err(Failure::internal)?).json(),
+                crate::support::cli_cell::Cell::read(
+                    row.get_ref(column).map_err(Failure::internal)?,
+                )
+                .json(),
             ));
         }
         health.push(obj(fields));
@@ -270,11 +273,15 @@ fn health_value(s: &SqliteStore, now: i64, cli: bool) -> Result<JsValue> {
         ] {
             fields.push((
                 name,
-                crate::cli_cell::Cell::read(row.get_ref(column).map_err(Failure::internal)?).json(),
+                crate::support::cli_cell::Cell::read(
+                    row.get_ref(column).map_err(Failure::internal)?,
+                )
+                .json(),
             ));
         }
         let value = obj(fields);
-        let number = |name| crate::cli_cell::scalar_number(get(&value, name).expect("quota field"));
+        let number =
+            |name| crate::support::cli_cell::scalar_number(get(&value, name).expect("quota field"));
         let optional = |name| {
             if matches!(get(&value, name), Some(JsValue::Null)) {
                 None
@@ -313,18 +320,20 @@ fn health_value(s: &SqliteStore, now: i64, cli: bool) -> Result<JsValue> {
     let mut last_used = Vec::new();
     while let Some(c) = credentials.next().map_err(Failure::internal)? {
         let raw = c.get_ref(0).map_err(Failure::internal)?;
-        let id = crate::cli_cell::Cell::read(raw).json();
+        let id = crate::support::cli_cell::Cell::read(raw).json();
         let at = s
             .connection()
             .query_row(
                 "SELECT MAX(at) FROM request_logs WHERE credential_id=?",
                 [crate::database::bun_cell(raw)],
-                |r| Ok(crate::cli_cell::Cell::read(r.get_ref(0)?).json()),
+                |r| Ok(crate::support::cli_cell::Cell::read(r.get_ref(0)?).json()),
             )
             .map_err(Failure::internal)?;
         if !matches!(at, JsValue::Null) {
             last_used.push((
-                crate::cli_cell::scalar_string(&id).encode_utf16().collect(),
+                crate::support::cli_cell::scalar_string(&id)
+                    .encode_utf16()
+                    .collect(),
                 at,
             ));
         }
@@ -453,7 +462,7 @@ fn health_response(
                         omni_ir::jsjson::write_number(delta, &mut s);
                         s
                     };
-                    let mut value: Vec<u16> = crate::cli_cell::scalar_string(observed)
+                    let mut value: Vec<u16> = crate::support::cli_cell::scalar_string(observed)
                         .encode_utf16()
                         .collect();
                     value.extend(suffix.encode_utf16());
@@ -471,7 +480,7 @@ fn health_response(
                         // two strings compare lexically, not numerically.
                         a.iter()
                             .copied()
-                            .cmp(crate::cli_cell::scalar_string(b).encode_utf16())
+                            .cmp(crate::support::cli_cell::scalar_string(b).encode_utf16())
                             != std::cmp::Ordering::Less
                     }
                     (JsValue::String(a), _) => {
@@ -548,7 +557,7 @@ fn status_quota_with(s: &SqliteStore, lossless: bool) -> Result<JsValue> {
             fields.push((
                 name,
                 if lossless {
-                    crate::cli_cell::Cell::read(raw).json()
+                    crate::support::cli_cell::Cell::read(raw).json()
                 } else {
                     sql_value(raw)
                 },
@@ -593,7 +602,7 @@ fn patch_with(
     if mutation.is_empty() {
         return Ok(());
     }
-    s.connection().execute("UPDATE credentials SET label=COALESCE(?1,label),enabled=COALESCE(?2,enabled),tier=COALESCE(?3,tier),weight=COALESCE(?4,weight),disabled_reason=CASE WHEN ?2 IS NULL THEN disabled_reason WHEN ?2=1 THEN NULL ELSE 'manual' END,disabled_at=CASE WHEN ?2 IS NULL THEN disabled_at WHEN ?2=1 THEN NULL ELSE ?5 END,updated_at=?5 WHERE id=?6", rusqlite::params![mutation.label, mutation.enabled, mutation.tier.map(crate::cli_cell::bind_number), mutation.weight.map(crate::cli_cell::bind_number), now, id]).map_err(Failure::internal)?;
+    s.connection().execute("UPDATE credentials SET label=COALESCE(?1,label),enabled=COALESCE(?2,enabled),tier=COALESCE(?3,tier),weight=COALESCE(?4,weight),disabled_reason=CASE WHEN ?2 IS NULL THEN disabled_reason WHEN ?2=1 THEN NULL ELSE 'manual' END,disabled_at=CASE WHEN ?2 IS NULL THEN disabled_at WHEN ?2=1 THEN NULL ELSE ?5 END,updated_at=?5 WHERE id=?6", rusqlite::params![mutation.label, mutation.enabled, mutation.tier.map(crate::support::cli_cell::bind_number), mutation.weight.map(crate::support::cli_cell::bind_number), now, id]).map_err(Failure::internal)?;
     log_enabled(id, &existing, mutation.enabled);
     Ok(())
 }
@@ -772,7 +781,7 @@ fn parse_create(body: &JsValue) -> Result<CredentialInput> {
     let Some(JsValue::String(p)) = provider else {
         return Err(Failure::bad(format!(
             "(root): Invalid input: expected string, received {}",
-            crate::body_schema::received(provider)
+            crate::keys::schema::received(provider)
         )));
     };
     let provider = String::from_utf16_lossy(p);

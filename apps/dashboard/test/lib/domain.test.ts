@@ -23,7 +23,7 @@ import {
  * - `servesTarget` → `serves_target`, `crates/omni-router/tests/filters.rs`
  * - `quotaRolledOver` → `rolled_over`, `crates/omni-router/tests/quota_breaker_resolve.rs`
  * - `durationFor` → `duration_for` / `WindowType::nominal_ms`, `crates/omni-router/src/quota.rs`
- * - `sameWindow` → the `<=60000` dedupe in `crates/omni-control/src/quota_ops.rs`
+ * - `sameWindow` → the `<=60000` dedupe in `crates/omni-control/src/quota/ops.rs`
  * - `quotaVerdict` → the verdict branch of `crates/omni-cli/src/quota.rs`
  */
 

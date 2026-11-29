@@ -27,13 +27,13 @@ within the shared shutdown grace. Quota invalidation is emitted after writes/pas
 
 ## Public API inventory
 
-- `omni_control::quota_runtime::{Host,Task,Quota}`: injected host, typed credential
+- `omni_control::quota::runtime::{Host,Task,Quota}`: injected host, typed credential
   reads/token retrieval/transport/save/clock. `Quota::new`, `refresh`, `credits`,
   `redeem`, `drain` are the caller-independent orchestration boundary. JSON results
   contain only quota outcomes/credits, never secrets or upstream error text.
   `poll` suppresses manual notification because its scheduler owns that event;
   `Host::completed` is an injected completion callback, with no transport in control.
-- `omni_control::quota_ops::history`: bounded operator history plus gateway rates,
+- `omni_control::quota::ops::history`: bounded operator history plus gateway rates,
   retained-span clamp and optional account filter applied before the sample cap.
 - `omni_gateway::quota::{GatewayHost,start,route,serve}`: runtime adapter, timer,
   route table/HTTP handler; admin-only network mutations, reader history.
@@ -46,6 +46,6 @@ distributed quota lease. No PostgreSQL gateway integration or multi-node guarant
 is added here. Frozen cross-process successful-reading suppression is not claimed
 for this single-node implementation.
 
-Tests: `quota_runtime::tests` covers shared probes, cancellation/drain and quota-only
+Tests: `quota::runtime::tests` covers shared probes, cancellation/drain and quota-only
 cooldown; `quota::tests::quota_host_uses_registered_owner_after_restore` covers owner
 re-entry.

@@ -17,7 +17,7 @@ use std::future::Future;
 use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 
-use omni_control::admin_password::{self, Which};
+use omni_control::settings::password::{self, Which};
 use omni_store::{SqliteStore, StoreError};
 
 /// `ADMIN_COOKIE`.
@@ -306,10 +306,10 @@ impl From<KvError> for AuthError {
     }
 }
 
-impl From<admin_password::PasswordError> for AuthError {
-    fn from(e: admin_password::PasswordError) -> Self {
+impl From<password::PasswordError> for AuthError {
+    fn from(e: password::PasswordError) -> Self {
         match e {
-            admin_password::PasswordError::TooShort(_) => AuthError::Password(e.to_string()),
+            password::PasswordError::TooShort(_) => AuthError::Password(e.to_string()),
             other => AuthError::Internal(other.to_string()),
         }
     }
@@ -412,15 +412,15 @@ impl AdminAuth {
         match &self.store {
             AuthStore::Backend(store) => Ok(store
                 .password_hash(match which {
-                    Which::Admin => admin_password::ADMIN_HASH_KEY,
-                    Which::Viewer => admin_password::VIEWER_HASH_KEY,
+                    Which::Admin => password::ADMIN_HASH_KEY,
+                    Which::Viewer => password::VIEWER_HASH_KEY,
                 })
                 .await?),
             AuthStore::Sqlite(_) => {
                 self.with_store(move |s| {
                     Ok(match which {
-                        Which::Admin => admin_password::admin_hash(s)?,
-                        Which::Viewer => admin_password::viewer_hash(s)?,
+                        Which::Admin => password::admin_hash(s)?,
+                        Which::Viewer => password::viewer_hash(s)?,
                     })
                 })
                 .await
@@ -463,10 +463,10 @@ impl AdminAuth {
     }
 
     async fn hash_new(&self, which: Which, password: &str) -> Result<String, AuthError> {
-        admin_password::check_length(which, password)?;
+        password::check_length(which, password)?;
         let password = password.to_owned();
         Ok(self
-            .hashing(move || admin_password::hash_new(which, &password))
+            .hashing(move || password::hash_new(which, &password))
             .await??)
     }
 
@@ -510,10 +510,10 @@ impl AdminAuth {
         let hash = self.hash_new(Which::Admin, password).await?;
         if let AuthStore::Backend(store) = &self.store {
             return Ok(store
-                .password_hash_set_if_absent(admin_password::ADMIN_HASH_KEY, &hash)
+                .password_hash_set_if_absent(password::ADMIN_HASH_KEY, &hash)
                 .await?);
         }
-        self.with_store(move |s| Ok(admin_password::set_admin_hash_if_absent(s, &hash)?))
+        self.with_store(move |s| Ok(password::set_admin_hash_if_absent(s, &hash)?))
             .await
     }
 
@@ -523,10 +523,10 @@ impl AdminAuth {
         let hash = self.hash_new(Which::Admin, password).await?;
         if let AuthStore::Backend(store) = &self.store {
             store
-                .password_hash_set(admin_password::ADMIN_HASH_KEY, Some(&hash))
+                .password_hash_set(password::ADMIN_HASH_KEY, Some(&hash))
                 .await?;
         } else {
-            self.with_store(move |s| Ok(admin_password::set_admin_hash(s, &hash)?))
+            self.with_store(move |s| Ok(password::set_admin_hash(s, &hash)?))
                 .await?;
         }
         self.kv.del_prefix(omni_crypto::session::PREFIX).await?;
@@ -536,7 +536,7 @@ impl AdminAuth {
     /// The length rule first (so a short new password
     /// answers the same whether `current` was right), then `current`.
     pub async fn change_password(&self, current: &str, next: &str) -> Result<bool, AuthError> {
-        admin_password::check_length(Which::Admin, next)?;
+        password::check_length(Which::Admin, next)?;
         let stored = self.password_hash(Which::Admin).await?;
         if !self.matches(stored, current).await? {
             return Ok(false);
@@ -563,10 +563,10 @@ impl AdminAuth {
         };
         if let AuthStore::Backend(store) = &self.store {
             store
-                .password_hash_set(admin_password::VIEWER_HASH_KEY, hash.as_deref())
+                .password_hash_set(password::VIEWER_HASH_KEY, hash.as_deref())
                 .await?;
         } else {
-            self.with_store(move |s| Ok(admin_password::set_viewer_hash(s, hash.as_deref())?))
+            self.with_store(move |s| Ok(password::set_viewer_hash(s, hash.as_deref())?))
                 .await?;
         }
         self.invalidate_kind(Kind::Viewer).await
@@ -642,7 +642,7 @@ impl AdminAuth {
                     .await?
                     .is_some_and(|key| key.usable(now))
             } else {
-                self.with_store(move |s| Ok(admin_password::client_key_usable(s, &id, now)?))
+                self.with_store(move |s| Ok(password::client_key_usable(s, &id, now)?))
                     .await?
             };
             if !usable {
@@ -964,7 +964,7 @@ mod tests {
         // Persistent: a fresh connection to the same file reads the
         // winner's hash, and only the winner's password logs in.
         let fresh = SqliteStore::open(&f.path, 0).expect("open");
-        let stored = admin_password::admin_hash(&fresh).expect("read");
+        let stored = password::admin_hash(&fresh).expect("read");
         for (i, p) in passwords.iter().enumerate() {
             assert_eq!(
                 omni_crypto::password::verify(stored.as_deref(), p),

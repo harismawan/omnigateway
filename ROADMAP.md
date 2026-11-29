@@ -35,7 +35,7 @@ last outcome in database status.
 **Estimated scope:** 3–5 days
 
 Evidence: `README.md`, `crates/omni-gateway/src/maintenance.rs`,
-`crates/omni-control/src/database.rs`.
+`crates/omni-control/src/database/mod.rs`.
 
 ### 2. Store-aware readiness endpoint
 
@@ -56,7 +56,7 @@ metadata-only JSONL/CSV export. Do not include captured request bodies in bulk e
 **Value:** High for incident investigation  
 **Estimated scope:** 5–8 days
 
-Evidence: `crates/omni-control/src/logs.rs`, `crates/omni-store/src/logs.rs`,
+Evidence: `crates/omni-control/src/logs/mod.rs`, `crates/omni-store/src/logs.rs`,
 `crates/omni-store/src/pg/logs.rs`, `apps/dashboard/src/features/logs/LogsBoard.tsx`.
 
 ### 4. Gateway-key rotation
@@ -68,7 +68,7 @@ rotation scheduler.
 **Value:** High for routine and emergency secret rotation  
 **Estimated scope:** 4–7 days
 
-Evidence: `crates/omni-control/src/keys.rs`, `crates/omni-gateway/src/admin_routes.rs`,
+Evidence: `crates/omni-control/src/keys/mod.rs`, `crates/omni-gateway/src/admin_routes.rs`,
 `crates/omni-cli/src/registry.rs`.
 
 ### 5. Manual quota refresh
@@ -80,7 +80,7 @@ probe failure never disables a credential.
 **Value:** Medium–high  
 **Estimated scope:** 2–4 days
 
-Evidence: `crates/omni-control/src/quota_runtime.rs`, `crates/omni-gateway/src/quota.rs`,
+Evidence: `crates/omni-control/src/quota/runtime.rs`, `crates/omni-gateway/src/quota.rs`,
 `crates/omni-cli/src/quota_operations.rs`.
 
 ### 6. Bounded scheduled OAuth refresh
@@ -91,7 +91,7 @@ Retain per-credential coalescing and cluster coordination.
 **Value:** Medium–high for installations with several OAuth accounts  
 **Estimated scope:** 2–4 days
 
-Evidence: `crates/omni-gateway/src/refresh.rs`, `crates/omni-control/src/quota_runtime.rs`.
+Evidence: `crates/omni-gateway/src/refresh.rs`, `crates/omni-control/src/quota/runtime.rs`.
 
 ### 7. Plugin starter repository
 

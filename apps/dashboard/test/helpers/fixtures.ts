@@ -265,7 +265,7 @@ export function log(patch: Partial<RequestLog> = {}): RequestLog {
  * docblock rejects for the same reason.
  *
  * The projection this mirrors is `client_projection` in
- * `crates/omni-control/src/logs.rs`, pinned by `test/api/rustMirrors.test.ts`. Handing a client test the
+ * `crates/omni-control/src/logs/mod.rs`, pinned by `test/api/rustMirrors.test.ts`. Handing a client test the
  * operator's full row is what let a shared component read `rtkFilters` off a
  * payload that has never carried it, while every test stayed green and the
  * modal threw in a browser.

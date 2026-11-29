@@ -4,7 +4,7 @@ use crate::{
     server::{App, Body},
 };
 use hyper::{Request, Response, body::Incoming};
-use omni_control::settings_value::{get, trim_units};
+use omni_control::settings::value::{get, trim_units};
 use omni_coord::{Coord, MemoryCoord};
 use omni_ir::{
     error::{ErrorCode, GatewayError},

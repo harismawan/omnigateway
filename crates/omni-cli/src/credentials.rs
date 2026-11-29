@@ -1,5 +1,5 @@
 //! Local operator credential views: preserve raw SQLite cells through rendering.
-use omni_control::{cli_cell, settings_value::get};
+use omni_control::{settings::value::get, support::cli_cell};
 use omni_ir::jsjson::{self, JsValue as J};
 use std::{collections::HashMap, io::IsTerminal};
 
@@ -10,7 +10,7 @@ fn prop<'a>(v: &'a J, k: &str) -> &'a J {
 fn text(v: &J) -> String {
     match v {
         J::Object(_) | J::Null | J::Number(_) | J::String(_) => cli_cell::scalar_string(v),
-        _ => omni_control::operator_json::string(v).unwrap_or_default(),
+        _ => omni_control::support::operator_json::string(v).unwrap_or_default(),
     }
 }
 fn provider(v: &J, color: bool) -> Result<String, String> {
@@ -264,7 +264,7 @@ fn mutate(
                     }
                     if prop(target, "credentialId") == &string(id) {
                         pins.push(
-                            omni_control::operator_json::string(prop(m, "id"))
+                            omni_control::support::operator_json::string(prop(m, "id"))
                                 .map_err(|e| (1, e))?,
                         );
                         break;

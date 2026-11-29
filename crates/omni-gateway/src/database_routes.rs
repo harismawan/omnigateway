@@ -57,7 +57,7 @@ fn failure(error: String) -> Failure {
 }
 
 fn snapshots(path: &std::path::Path) -> Vec<Value> {
-    let mut snapshots: Vec<Value> = omni_control::database_fs::readdir(&path.parent().unwrap_or_else(|| std::path::Path::new(".")).join("snapshots"))
+    let mut snapshots: Vec<Value> = omni_control::database::fs::readdir(&path.parent().unwrap_or_else(|| std::path::Path::new(".")).join("snapshots"))
         .into_iter().filter_map(|entry| {
             let name = entry.file_name().to_string_lossy().into_owned();
             let (stamp, reason) = name.strip_prefix("db_")?.strip_suffix(".sqlite")?.split_once('_')?;
@@ -108,10 +108,10 @@ fn snapshot_path(live: &std::path::Path, id: &str) -> Result<std::path::PathBuf,
 }
 
 fn size(path: &std::path::Path) -> u64 {
-    omni_control::database_fs::stat(path).map_or(0, |m| m.len())
+    omni_control::database::fs::stat(path).map_or(0, |m| m.len())
 }
 fn dir_bytes(path: &std::path::Path) -> u64 {
-    omni_control::database_fs::readdir(path)
+    omni_control::database::fs::readdir(path)
         .iter()
         .map(|e| match e.file_type() {
             Ok(kind) if kind.is_dir() => dir_bytes(&e.path()),
@@ -122,7 +122,7 @@ fn dir_bytes(path: &std::path::Path) -> u64 {
 }
 
 fn parse_retention(body: &omni_ir::jsjson::JsValue) -> Result<Value, String> {
-    use omni_control::body_schema::{Z, parse_or_throw};
+    use omni_control::keys::schema::{Z, parse_or_throw};
     let positive = |max| Z::Num {
         int: true,
         positive: true,
@@ -145,8 +145,8 @@ fn retention_patch(policy: &Value) -> Value {
 
 fn retention_policy(settings: &omni_ir::jsjson::JsValue) -> Value {
     let setting = |key| {
-        omni_control::settings_value::get(settings, key)
-            .map(omni_control::settings_value::shallow)
+        omni_control::settings::value::get(settings, key)
+            .map(omni_control::settings::value::shallow)
             .unwrap_or(Value::Null)
     };
     json!({"keepLatest":setting("snapshotKeepLatest"),"maxAgeDays":setting("snapshotMaxAgeDays")})
@@ -251,13 +251,13 @@ pub async fn serve(
                     Route::Snapshots => Ok(json!({"snapshots":snapshots(path)})),
                     Route::Create => {
                         db::create_snapshot(conn, path, &crate::clock::now_ms, &|| {
-                            let settings = omni_control::settings_value::read(store)?;
+                            let settings = omni_control::settings::value::read(store)?;
                             Ok((
-                                db::retention_number(omni_control::settings_value::get(
+                                db::retention_number(omni_control::settings::value::get(
                                     &settings,
                                     "snapshotKeepLatest",
                                 ))?,
-                                db::retention_number(omni_control::settings_value::get(
+                                db::retention_number(omni_control::settings::value::get(
                                     &settings,
                                     "snapshotMaxAgeDays",
                                 ))?,
@@ -274,8 +274,8 @@ pub async fn serve(
                     }
                     Route::Retention => {
                         let body = retention.as_ref().ok_or("missing retention")?;
-                        let settings = omni_control::settings_value::read(store)?;
-                        omni_control::settings_value::write(
+                        let settings = omni_control::settings::value::read(store)?;
+                        omni_control::settings::value::write(
                             store,
                             &retention_patch(body),
                             &settings,
@@ -347,7 +347,7 @@ fn overview(store: &omni_store::SqliteStore) -> Result<Value, String> {
     let version = scalar("SELECT COALESCE(MAX(id),0) FROM migrations")?;
     let mut statement = conn.prepare("SELECT m.tbl_name AS name,SUM(s.pgsize) AS bytes,SUM(CASE WHEN s.pagetype = 'leaf' AND s.name = m.tbl_name THEN s.ncell ELSE 0 END) AS rows FROM dbstat s JOIN sqlite_master m ON m.name = s.name WHERE m.tbl_name NOT LIKE 'sqlite_%' GROUP BY m.tbl_name ORDER BY bytes DESC,name").map_err(|e|e.to_string())?;
     let tables = statement.query_map([], |r| Ok(json!({"name":r.get::<_,String>(0)?,"bytes":r.get::<_,i64>(1)?,"rows":r.get::<_,i64>(2)?,"deadRows":null}))).map_err(|e|e.to_string())?.collect::<Result<Vec<_>,_>>().map_err(|e|e.to_string())?;
-    let settings = omni_control::settings_value::read(store)?;
+    let settings = omni_control::settings::value::read(store)?;
     let snaps = snapshots(path);
     let free_disk = db::RestoreFiles::free_bytes(&mut db::LocalRestoreFiles, dir);
     Ok(

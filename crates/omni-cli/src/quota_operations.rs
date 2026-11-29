@@ -4,8 +4,8 @@ use std::io::{IsTerminal, Write};
 struct CliHost {
     flags: Flags,
 }
-impl omni_control::quota_runtime::Host for CliHost {
-    fn credentials(&self) -> omni_control::quota_runtime::Task<'_, Vec<omni_store::Credential>> {
+impl omni_control::quota::runtime::Host for CliHost {
+    fn credentials(&self) -> omni_control::quota::runtime::Task<'_, Vec<omni_store::Credential>> {
         Box::pin(async {
             let ctx = crate::context::resolve(&self.flags).map_err(|_| qerror())?;
             let key = omni_crypto::field::derive_key(&ctx.encryption_key().map_err(|_| qerror())?);
@@ -16,7 +16,7 @@ impl omni_control::quota_runtime::Host for CliHost {
     fn token<'a>(
         &'a self,
         c: &'a omni_store::Credential,
-    ) -> omni_control::quota_runtime::Task<'a, Option<String>> {
+    ) -> omni_control::quota::runtime::Task<'a, Option<String>> {
         Box::pin(async move {
             let flags = self.flags.clone();
             let id = c.id.clone();
@@ -41,7 +41,7 @@ impl omni_control::quota_runtime::Host for CliHost {
         &self,
         provider: String,
         request: omni_providers::quota::QuotaRequest,
-    ) -> omni_control::quota_runtime::Task<'_, (u16, String)> {
+    ) -> omni_control::quota::runtime::Task<'_, (u16, String)> {
         Box::pin(async move {
             let r = request.http;
             tokio::time::timeout(request.timeout, async {
@@ -80,10 +80,10 @@ impl omni_control::quota_runtime::Host for CliHost {
         &'a self,
         id: &'a str,
         windows: &'a [Value],
-    ) -> omni_control::quota_runtime::Task<'a, ()> {
+    ) -> omni_control::quota::runtime::Task<'a, ()> {
         Box::pin(async move {
             let store = crate::context::open(&self.flags).map_err(|_| qerror())?;
-            omni_control::quota_ops::save(&store, id, windows, now()).map_err(|_| qerror())
+            omni_control::quota::ops::save(&store, id, windows, now()).map_err(|_| qerror())
         })
     }
     fn now(&self) -> i64 {
@@ -97,7 +97,7 @@ fn qerror() -> omni_ir::error::GatewayError {
     )
 }
 fn operate(flags: &Flags, operation: &str, id: &str, credit: Option<&str>) -> Result<Value, Error> {
-    let quota = omni_control::quota_runtime::Quota::new(std::sync::Arc::new(CliHost {
+    let quota = omni_control::quota::runtime::Quota::new(std::sync::Arc::new(CliHost {
         flags: flags.clone(),
     }));
     let rt = tokio::runtime::Builder::new_current_thread()

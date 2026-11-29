@@ -1,4 +1,5 @@
 //! File-backed database maintenance shared by operator front ends.
+pub mod fs;
 pub fn clear_bodies(
     conn: &rusqlite::Connection,
     dir: &std::path::Path,
@@ -158,7 +159,7 @@ fn delete_artifact(dir: &std::path::Path, rel: &str) {
 }
 
 fn list_artifacts(root: &std::path::Path, dir: &std::path::Path, files: &mut Vec<String>) {
-    for entry in crate::database_fs::readdir(dir) {
+    for entry in crate::database::fs::readdir(dir) {
         let Ok(kind) = entry.file_type() else {
             continue;
         };
@@ -186,7 +187,7 @@ pub fn vacuum(
         serde_json::json!({"reclaimedBytes":before.saturating_sub(size(path)),"durationMs":(now()-start).max(0)}),
     )
 }
-use crate::fs_error::fs_error;
+use crate::support::fs_error::fs_error;
 use serde_json::{Value, json};
 use std::path::Path;
 
@@ -217,7 +218,7 @@ fn snapshot_path(live: &Path, id: &str) -> Result<std::path::PathBuf, String> {
         &stamp[17..19],
         &stamp[20..]
     );
-    if crate::date::parse(&iso).is_none() {
+    if crate::support::date::parse(&iso).is_none() {
         return Err(invalid());
     }
     let dir = live
@@ -237,7 +238,7 @@ fn snapshot_path(live: &Path, id: &str) -> Result<std::path::PathBuf, String> {
 /// Resolve and judge a candidate without swapping any files.
 pub fn validate_restore(live: &Path, id: &str) -> Result<Value, String> {
     let path = snapshot_path(live, id)?;
-    if crate::database_fs::stat(&path).is_none() {
+    if crate::database::fs::stat(&path).is_none() {
         return Err("BAD_REQUEST: no such snapshot".into());
     }
     with_exclusive("a restore preview", || {
@@ -352,11 +353,11 @@ fn write_snapshot(
         .join("snapshots");
     std::fs::create_dir_all(&dir).map_err(|e| fs_error(&e, "mkdir", &dir))?;
     let target = dir.join(&name);
-    if crate::database_fs::stat(&target).is_some() {
+    if crate::database::fs::stat(&target).is_some() {
         return Err("CONFLICT: a snapshot for this instant already exists".into());
     }
     let free = free_bytes(&dir);
-    let needed = (crate::database_fs::stat(path).map_or(0, |s| s.len()) as f64 * 1.1).ceil();
+    let needed = (crate::database::fs::stat(path).map_or(0, |s| s.len()) as f64 * 1.1).ceil();
     if free.is_some_and(|free| (free as f64) < needed) {
         return Err("CONFLICT: not enough free disk space to write a snapshot".into());
     }
@@ -367,7 +368,7 @@ fn write_snapshot(
         unlink(&target)?;
         return Err(error.to_string());
     }
-    let result = json!({"id":name,"filename":name,"createdAt":at,"sizeBytes":crate::database_fs::stat(&target).map_or(0, |s| s.len()),"reason":reason});
+    let result = json!({"id":name,"filename":name,"createdAt":at,"sizeBytes":crate::database::fs::stat(&target).map_or(0, |s| s.len()),"reason":reason});
     if !force {
         let (keep_latest, max_age_days) = retention()?;
         prune(&dir, at, keep_latest, max_age_days)?;
@@ -652,7 +653,7 @@ impl RestoreStore for SqliteRestoreStore {
 pub struct LocalRestoreFiles;
 impl RestoreFiles for LocalRestoreFiles {
     fn stat(&mut self, path: &Path) -> Option<u64> {
-        crate::database_fs::stat(path).map(|s| s.len())
+        crate::database::fs::stat(path).map(|s| s.len())
     }
     fn mkdir(&mut self, path: &Path) -> Result<(), String> {
         std::fs::create_dir_all(path).map_err(|e| fs_error(&e, "mkdir", path))
@@ -1126,7 +1127,7 @@ pub fn retention_number(value: Option<&omni_ir::jsjson::JsValue>) -> Result<f64,
         Some(V::Number(n)) => *n,
         Some(V::Null) => 0.0,
         Some(V::Bool(b)) => f64::from(*b),
-        Some(v) => omni_ir::js::string_to_number(&crate::operator_json::string(v)?),
+        Some(v) => omni_ir::js::string_to_number(&crate::support::operator_json::string(v)?),
     })
 }
 
@@ -1422,13 +1423,13 @@ pub fn sweep_staging(live: &Path, now: i64) -> Result<usize, String> {
         live.file_name().unwrap_or_default().to_string_lossy()
     );
     let mut removed = 0;
-    for entry in crate::database_fs::readdir(dir) {
+    for entry in crate::database::fs::readdir(dir) {
         let name = entry.file_name().to_string_lossy().into_owned();
         if name != incoming && !(name.starts_with("omni-import-") && name.ends_with(".sqlite.part"))
         {
             continue;
         }
-        let Some(mtime) = crate::database_fs::stat(&entry.path())
+        let Some(mtime) = crate::database::fs::stat(&entry.path())
             .and_then(|s| s.modified().ok())
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
         else {
@@ -1450,7 +1451,7 @@ fn prune_snapshots_in(
     max_age_days: f64,
 ) -> Result<usize, String> {
     let mut snapshots = Vec::new();
-    let entries = crate::database_fs::readdir(dir);
+    let entries = crate::database::fs::readdir(dir);
     for entry in entries {
         let name = entry.file_name().to_string_lossy().into_owned();
         let Some((stamp, reason)) = name
@@ -1481,7 +1482,7 @@ fn prune_snapshots_in(
             &stamp[17..19],
             &stamp[20..]
         );
-        let Some(at) = crate::date::parse(&iso) else {
+        let Some(at) = crate::support::date::parse(&iso) else {
             continue;
         };
         snapshots.push((at, reason.to_owned(), entry.path()));

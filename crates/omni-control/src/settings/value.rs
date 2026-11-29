@@ -46,7 +46,7 @@ pub(crate) fn decode(raw: Option<&str>) -> JsValue {
     use omni_store::settings::{default_settings_json, settings_json};
     let defaults = JsValue::from(&default_settings_json());
     let Some(raw) = raw else { return defaults };
-    let Ok(stored) = crate::operator_json::parse(raw) else {
+    let Ok(stored) = crate::support::operator_json::parse(raw) else {
         return defaults;
     };
     let mut projection = serde_json::Map::new();

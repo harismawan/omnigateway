@@ -1,4 +1,4 @@
-use omni_control::{operator_json, settings_value::get};
+use omni_control::{settings::value::get, support::operator_json};
 use omni_ir::jsjson::{self, JsValue};
 use std::{
     collections::HashMap,
@@ -441,7 +441,7 @@ fn human(model: &JsValue, color: bool) -> Result<String, String> {
     Ok(format!(
         "id        {}\nstrategy  {}\nalias     {}\n\n{}",
         text(prop(model, "id"))?,
-        omni_control::cli_cell::scalar_string(prop(model, "strategy")),
+        omni_control::support::cli_cell::scalar_string(prop(model, "strategy")),
         if truthy(prop(model, "isAlias")) {
             "yes"
         } else {
@@ -575,8 +575,8 @@ pub fn run(
         );
         #[allow(clippy::cast_precision_loss)]
         let now = chrono::Utc::now().timestamp_millis() as f64;
-        let mut result =
-            omni_control::dry_run::cli(&store, &secret, id, &input, now).map_err(|e| (1, e))?;
+        let mut result = omni_control::models::dry_run::cli(&store, &secret, id, &input, now)
+            .map_err(|e| (1, e))?;
         if let JsValue::Object(fields) = &mut result {
             fields.push((
                 "pluginFailures".encode_utf16().collect(),
@@ -586,7 +586,7 @@ pub fn run(
         if flags.contains_key("json") {
             return Ok(jsjson::stringify_pretty(&result).expect("result"));
         }
-        omni_control::dry_run::cli_table_cells(&store, &result).map_err(|e| (1, e))?;
+        omni_control::models::dry_run::cli_table_cells(&store, &result).map_err(|e| (1, e))?;
         return dry_run_human(&result, color).map_err(|e| (1, e));
     }
     if command == "models-catalog" {
@@ -740,8 +740,8 @@ pub fn run(
                 providers.push(p);
             }
             rows.push(vec![
-                omni_control::cli_cell::table_text(prop(m, "id"))?,
-                omni_control::cli_cell::table_text(prop(m, "strategy"))?,
+                omni_control::support::cli_cell::table_text(prop(m, "id"))?,
+                omni_control::support::cli_cell::table_text(prop(m, "strategy"))?,
                 if truthy(prop(m, "isAlias")) {
                     "yes"
                 } else {
@@ -849,7 +849,7 @@ mod locale_tests {
                     (r#"{"toString":42}"#, Err("Type error".into())),
                 ] {
                     let raw = format!("{}{}{}", "[".repeat(20_000), leaf, "]".repeat(20_000));
-                    let value = omni_control::operator_json::parse(&raw).expect("JSON");
+                    let value = omni_control::support::operator_json::parse(&raw).expect("JSON");
                     assert_eq!(super::tokens(&value), expected);
                 }
             })

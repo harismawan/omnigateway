@@ -617,7 +617,7 @@ async fn pg_accounts(pg: &omni_store::pg::PgStore) -> Result<Vec<Vec<Value>>, Fa
         .await?
         .iter()
         .map(|row| {
-            let cell = |name| match crate::settings_value::get(row, name) {
+            let cell = |name| match crate::settings::value::get(row, name) {
                 Some(JsValue::String(u)) => Ok(Value::Text(String::from_utf16_lossy(u))),
                 _ => Err(Failure::internal("invalid quota account")),
             };

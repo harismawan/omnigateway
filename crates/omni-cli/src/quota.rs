@@ -3,9 +3,9 @@ use crate::observability::{Error, Flags, color, emit, fail, table, text, usage};
 use serde_json::{Value, json};
 pub fn provider(flags: &Flags, id: &str) -> String {
     let tone = omni_control::catalog::descriptor(id)
-        .and_then(|d| omni_control::settings_value::get(d, "presentation"))
-        .and_then(|d| omni_control::settings_value::get(d, "tone"))
-        .and_then(|v| omni_control::operator_json::string(v).ok());
+        .and_then(|d| omni_control::settings::value::get(d, "presentation"))
+        .and_then(|d| omni_control::settings::value::get(d, "tone"))
+        .and_then(|v| omni_control::support::operator_json::string(v).ok());
     color(
         flags,
         match tone.as_deref() {
@@ -126,7 +126,7 @@ fn history(
         let observed = w["observedAt"].as_f64().unwrap_or(0.0);
         let start = w["resetsAt"].as_f64().map(|r| r - nominal(w));
         let rate = if let Some(s) = start.filter(|s| observed > *s) {
-            let raw = omni_control::reports::usage(
+            let raw = omni_control::logs::reports::usage(
                 store,
                 &format!("grain=raw&groupBy=credential&since={s}&until={observed}"),
                 now,

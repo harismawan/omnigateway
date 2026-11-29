@@ -449,7 +449,7 @@ pub async fn read_json(req: Request<Incoming>, idle: Duration) -> Result<JsValue
     if trimmed.is_empty() || omni_ir::jsc_json::parse_error(&text).is_some() {
         return Err(ApiError::new(ErrorCode::BadRequest, "invalid JSON body"));
     }
-    omni_control::operator_json::parse(trimmed)
+    omni_control::support::operator_json::parse(trimmed)
         .map_err(|_| ApiError::new(ErrorCode::BadRequest, "invalid JSON body"))
 }
 

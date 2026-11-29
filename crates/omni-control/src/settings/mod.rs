@@ -1,5 +1,7 @@
 //! Operator settings validation; gateway read normalization remains in the store.
-use crate::settings_value as sv;
+pub mod password;
+pub mod value;
+use crate::settings::value as sv;
 use omni_ir::jsjson::JsValue;
 use omni_store::SqliteStore;
 use serde_json::{Map, Value};
@@ -52,7 +54,7 @@ pub(crate) fn parse_patch(raw: &JsValue) -> Result<Value, String> {
             "(root)",
             format!(
                 "Invalid input: expected object, received {}",
-                crate::body_schema::received(Some(raw))
+                crate::keys::schema::received(Some(raw))
             ),
         ));
     }
@@ -100,7 +102,7 @@ pub(crate) fn parse_patch(raw: &JsValue) -> Result<Value, String> {
                         key,
                         format!(
                             "Invalid input: expected object, received {}",
-                            crate::body_schema::received(other)
+                            crate::keys::schema::received(other)
                         ),
                     ));
                 }
@@ -113,7 +115,7 @@ pub(crate) fn parse_patch(raw: &JsValue) -> Result<Value, String> {
                         &format!("weights.{k}"),
                         format!(
                             "Invalid input: expected number, received {}",
-                            crate::body_schema::received(w)
+                            crate::keys::schema::received(w)
                         ),
                     ));
                 }
@@ -195,7 +197,7 @@ pub(crate) fn parse_patch(raw: &JsValue) -> Result<Value, String> {
                     key,
                     format!(
                         "Invalid input: expected boolean, received {}",
-                        crate::body_schema::received(sv::get(raw, key))
+                        crate::keys::schema::received(sv::get(raw, key))
                     ),
                 ));
             }
@@ -205,7 +207,7 @@ pub(crate) fn parse_patch(raw: &JsValue) -> Result<Value, String> {
                     key,
                     format!(
                         "Invalid input: expected string, received {}",
-                        crate::body_schema::received(sv::get(raw, key))
+                        crate::keys::schema::received(sv::get(raw, key))
                     ),
                 )
             })?;

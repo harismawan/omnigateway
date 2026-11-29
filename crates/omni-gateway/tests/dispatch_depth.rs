@@ -19,7 +19,7 @@ async fn server_stream(
     let store = || omni_store::SqliteStore::open(&f.path, 0).expect("store");
     let now: admin_auth::Clock = Arc::new(|| 0);
     let app = Arc::new(server::App {
-        quota: omni_control::quota_runtime::Quota::new(Arc::new(
+        quota: omni_control::quota::runtime::Quota::new(Arc::new(
             omni_gateway::quota::GatewayHost {
                 completed: None,
                 holder: None,

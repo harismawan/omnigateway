@@ -6,15 +6,15 @@
 //! [`JsValue`] end to end: a body's lone surrogates, out-of-range numbers,
 //! duplicate keys and nesting depth survive validation, storage and the
 //! response exactly as `JSON.parse` → zod → `JSON.stringify` treats them.
-//! Validation is oracle-tested in [`crate::body_schema`],
-//! `model_schema` and [`crate::settings`]; storage goes through the
+//! Validation is oracle-tested in [`crate::keys::schema`],
+//! `models::schema` and [`crate::settings`]; storage goes through the
 //! same `omni_store` primitives the CLI uses.
 //!
 //! Errors are `(code, message)`: `code` is a `GatewayError` code
 //! (`BAD_REQUEST`, `MODEL_UNAVAILABLE`, ...), or `None` for anything else (a
 //! type error, a store failure), which the route reports as `500 INTERNAL
 //! "internal error"`.
-use crate::settings_value::get;
+use crate::settings::value::get;
 use omni_ir::jsjson::{JsValue, stringify};
 use omni_store::SqliteStore;
 
@@ -111,7 +111,7 @@ struct KeyRow {
 /// `JSON.parse` of a stored column, which throws (a `SyntaxError`, reported
 /// as INTERNAL) on anything `JSON.parse` refuses.
 fn parse_allowlist(raw: &str, id: &str) -> Result<JsValue> {
-    crate::operator_json::parse(raw).map_err(|detail| {
+    crate::support::operator_json::parse(raw).map_err(|detail| {
         omni_store::StoreError::StoredJson {
             table: "api_keys",
             column: "model_allowlist",
@@ -125,13 +125,13 @@ fn parse_allowlist(raw: &str, id: &str) -> Result<JsValue> {
 /// `parseLimits`: the stored matrix through `parseLimitConfig` (strict,
 /// `__proto__` refused at any depth), or null when it does not parse.
 pub(crate) fn stored_limits(raw: &str) -> JsValue {
-    let Ok(value) = crate::operator_json::parse(raw) else {
+    let Ok(value) = crate::support::operator_json::parse(raw) else {
         return JsValue::Null;
     };
     if names_proto(&value) {
         return JsValue::Null;
     }
-    crate::body_schema::parse_or_throw(&crate::body_schema::limit_config(), &value)
+    crate::keys::schema::parse_or_throw(&crate::keys::schema::limit_config(), &value)
         .unwrap_or(JsValue::Null)
 }
 
@@ -332,7 +332,7 @@ fn render_summary(k: KeyRow, usage: Vec<JsValue>) -> JsValue {
     ]);
     if let JsValue::Object(fields) = &k.cells {
         for (name, value) in fields {
-            crate::settings_value::set(&mut out, &String::from_utf16_lossy(name), value.clone());
+            crate::settings::value::set(&mut out, &String::from_utf16_lossy(name), value.clone());
         }
     }
     out
@@ -410,7 +410,7 @@ pub async fn client_summary_postgres(
             message: "no such api key".into(),
         })?;
     let mut summary = pg_summary(pg, row, now).await?;
-    crate::settings_value::set(
+    crate::settings::value::set(
         &mut summary,
         "dayOffsetMinutes",
         JsValue::from(&serde_json::Value::from(offset)),
@@ -487,7 +487,7 @@ pub fn client_summary(store: &SqliteStore, id: &str, now: i64, offset: i64) -> R
         prefix: String::new(),
         allowlist: match row.get_ref("model_allowlist").map_err(Failure::internal)? {
             rusqlite::types::ValueRef::Null => JsValue::Null,
-            raw => parse_allowlist(&crate::cli_cell::string(raw), id)?,
+            raw => parse_allowlist(&crate::support::cli_cell::string(raw), id)?,
         },
         limits: {
             // JSON.parse coerces SQLite non-text cells first. Numbers/null
@@ -587,7 +587,7 @@ struct NewKey {
 
 impl NewKey {
     fn parse(body: &JsValue) -> Result<Self> {
-        let parsed = crate::body_schema::parse_or_throw(&crate::body_schema::key_create(), body)
+        let parsed = crate::keys::schema::parse_or_throw(&crate::keys::schema::key_create(), body)
             .map_err(Failure::bad)?;
         let f = |k: &str| get(&parsed, k).expect("defaulted");
         let label = string_of(f("label")).expect("string").to_vec();
@@ -663,7 +663,7 @@ pub enum KeyEdit {
 }
 
 fn parse_key_edit(edit: KeyEdit, body: &JsValue) -> Result<JsValue> {
-    use crate::body_schema as s;
+    use crate::keys::schema as s;
     let (schema, name) = match edit {
         KeyEdit::Limits => (s::key_limits(), "limits"),
         KeyEdit::Models => (s::key_models(), "modelAllowlist"),
@@ -724,7 +724,7 @@ pub async fn edit_key_postgres(
     }
     let mut summary = pg_summary(pg, row, now).await?;
     if let Some((name, value)) = rendered_override {
-        crate::settings_value::set(&mut summary, name, value);
+        crate::settings::value::set(&mut summary, name, value);
     }
     Ok(stringify(&summary).expect("summary"))
 }
@@ -772,7 +772,7 @@ pub fn edit_key(
             };
             write(conn, id, E::Expiry(at))?;
             row.expires_at = at.map_or(serde_json::Value::Null, serde_json::Value::from);
-            crate::settings_value::set(&mut row.cells, "expiresAt", value);
+            crate::settings::value::set(&mut row.cells, "expiresAt", value);
         }
         KeyEdit::Guardrail => {
             let policy = string_of(&value).map(utf8);
@@ -798,7 +798,7 @@ fn summary_with(
     value: JsValue,
 ) -> Result<String> {
     let mut out = summary(store, row, now)?;
-    crate::settings_value::set(&mut out, name, value);
+    crate::settings::value::set(&mut out, name, value);
     Ok(stringify(&out).expect("summary"))
 }
 
@@ -844,7 +844,7 @@ pub async fn put_model_postgres(
 /// the path parameter does not decode, which no body's id can match.
 pub fn put_model(store: &SqliteStore, id: Option<&str>, body: &JsValue) -> Result<()> {
     let Some(id) = id else {
-        crate::model_schema::parse(body).map_err(Failure::from_control)?;
+        crate::models::schema::parse(body).map_err(Failure::from_control)?;
         return Err(Failure::bad("model id in the path and body must match"));
     };
     crate::models::put(store, id, body).map_err(Failure::from_control)
@@ -874,7 +874,7 @@ pub fn put_settings(store: &SqliteStore, body: &JsValue) -> Result<()> {
 }
 
 pub async fn settings_postgres(pg: &omni_store::pg::PgStore) -> Result<JsValue> {
-    Ok(crate::settings_value::decode(
+    Ok(crate::settings::value::decode(
         pg.operator_settings_raw().await?.as_deref(),
     ))
 }
@@ -890,7 +890,7 @@ pub async fn merge_settings_postgres(
     patch: &serde_json::Value,
     original: &JsValue,
 ) -> Result<()> {
-    let settings = crate::settings_value::merge(settings_postgres(pg).await?, patch, original);
+    let settings = crate::settings::value::merge(settings_postgres(pg).await?, patch, original);
     pg.write_operator_settings_raw(&stringify(&settings).expect("settings"))
         .await?;
     Ok(())
@@ -928,7 +928,7 @@ pub fn settings_body(
 /// `isPaletteSafeColour`'s `safeColour`: the trimmed value, or `None`.
 fn safe_colour(v: Option<&JsValue>) -> Option<Vec<u16>> {
     let JsValue::String(s) = v? else { return None };
-    let t = crate::body_schema::trim_units(s);
+    let t = crate::keys::schema::trim_units(s);
     if t.is_empty()
         || t.len() > 128
         || !t.iter().all(|u| {

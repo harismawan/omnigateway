@@ -654,8 +654,8 @@ pub async fn start(config: Config, options: Options) -> Result<Running, String> 
         control: control.clone(),
     });
     let quota = match &redis {
-        Some(coord) => omni_control::quota_runtime::Quota::coordinated(quota_host, coord.clone()),
-        None => omni_control::quota_runtime::Quota::new(quota_host),
+        Some(coord) => omni_control::quota::runtime::Quota::coordinated(quota_host, coord.clone()),
+        None => omni_control::quota::runtime::Quota::new(quota_host),
     };
     let quota_scheduler = quota::start(quota.clone(), stream.clone(), quota_interval, loop_lease);
     let (load, load_publisher) = redis.as_ref().map_or_else(

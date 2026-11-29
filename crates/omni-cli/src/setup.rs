@@ -1,6 +1,6 @@
 use omni_control::{
-    fs_error::fs_error,
     setup::{self, SLOTS, SetupClient},
+    support::fs_error::fs_error,
 };
 use std::{
     collections::HashMap,

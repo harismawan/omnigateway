@@ -1,8 +1,8 @@
 //! The capabilities-only hypothetical request, using the live router.
 use crate::{
     api::Failure,
-    body_schema::{Z, parse_or_throw},
-    settings_value::get,
+    keys::schema::{Z, parse_or_throw},
+    settings::value::get,
 };
 use omni_ir::jsjson::JsValue;
 use omni_router::{Providers, RankInput, Snapshot, rank};
@@ -45,14 +45,14 @@ pub fn cli_table_cells(_store: &SqliteStore, result: &JsValue) -> Result<(), Str
                     if let Some(value) = get(item, column)
                         && !matches!(value, JsValue::Null | JsValue::Undefined)
                     {
-                        crate::cli_cell::table_text(value)?;
+                        crate::support::cli_cell::table_text(value)?;
                     }
                 }
             }
             for item in items {
                 for column in columns {
                     if let Some(value) = get(item, column) {
-                        crate::cli_cell::table_text(value)?;
+                        crate::support::cli_cell::table_text(value)?;
                     }
                 }
             }
@@ -201,7 +201,8 @@ fn rank_probe(
                         "credentialId" | "credentialLabel" => {
                             if let Some(row) = raw_credentials.iter().find(|r| {
                                 get(r, "id").is_some_and(|v| {
-                                    crate::cli_cell::scalar_string(v) == candidate.credential.id
+                                    crate::support::cli_cell::scalar_string(v)
+                                        == candidate.credential.id
                                 })
                             }) {
                                 let field = if String::from_utf16_lossy(key) == "credentialId" {
@@ -238,12 +239,12 @@ fn rank_probe(
                         "model" => {
                             if let JsValue::Array(targets) = &raw_targets
                                 && let Some(raw) = targets.iter().find(|t| {
-                                    crate::operator_json::string(
+                                    crate::support::operator_json::string(
                                         get(t, "model").unwrap_or(&JsValue::Undefined),
                                     )
                                     .ok()
                                     .as_deref()
-                                        == Some(&crate::cli_cell::scalar_string(value))
+                                        == Some(&crate::support::cli_cell::scalar_string(value))
                                 })
                             {
                                 *value = get(raw, "model").cloned().unwrap_or(JsValue::Undefined);
@@ -252,8 +253,8 @@ fn rank_probe(
                         "credentialId" => {
                             if let Some(raw) = raw_credentials.iter().find_map(|r| {
                                 get(r, "id").filter(|id| {
-                                    crate::cli_cell::scalar_string(id)
-                                        == crate::cli_cell::scalar_string(value)
+                                    crate::support::cli_cell::scalar_string(id)
+                                        == crate::support::cli_cell::scalar_string(value)
                                 })
                             }) {
                                 *value = raw.clone();
@@ -286,7 +287,7 @@ fn structural_value(value: &JsValue) -> serde_json::Value {
 
 // These projections belong only to operator dry-run. Never relax live readers.
 fn models(store: &SqliteStore, selected: &str) -> Result<Vec<omni_store::VirtualModel>, Failure> {
-    use crate::cli_cell;
+    use crate::support::cli_cell;
     let mut stmt = store
         .connection()
         .prepare("SELECT * FROM virtual_models ORDER BY id")
@@ -319,7 +320,7 @@ fn models(store: &SqliteStore, selected: &str) -> Result<Vec<omni_store::Virtual
             let weight = number(get(raw_target, "weight"))?;
             let mut target = structural_value(raw_target);
             target["model"] = json!(
-                crate::operator_json::string(
+                crate::support::operator_json::string(
                     get(raw_target, "model").unwrap_or(&JsValue::Undefined)
                 )
                 .map_err(Failure::internal)?
@@ -373,7 +374,7 @@ fn models(store: &SqliteStore, selected: &str) -> Result<Vec<omni_store::Virtual
 }
 
 fn credentials(store: &SqliteStore) -> Result<Vec<omni_store::Credential>, Failure> {
-    use crate::cli_cell::{scalar_number, scalar_string};
+    use crate::support::cli_cell::{scalar_number, scalar_string};
     // Keep bare JSON.parse errors for CLI as well as whole-call HTTP failure.
     let mut stmt = store
         .connection()
@@ -381,7 +382,7 @@ fn credentials(store: &SqliteStore) -> Result<Vec<omni_store::Credential>, Failu
         .map_err(Failure::internal)?;
     let mut rows = stmt.query([]).map_err(Failure::internal)?;
     while let Some(row) = rows.next().map_err(Failure::internal)? {
-        crate::cli_cell::json(row.get_ref(0).map_err(Failure::internal)?)
+        crate::support::cli_cell::json(row.get_ref(0).map_err(Failure::internal)?)
             .map_err(Failure::internal)?;
     }
     let mut out = Vec::new();
@@ -425,7 +426,7 @@ fn credentials(store: &SqliteStore) -> Result<Vec<omni_store::Credential>, Failu
 }
 
 fn health(store: &SqliteStore) -> Result<Vec<omni_store::CredentialHealth>, Failure> {
-    use crate::cli_cell;
+    use crate::support::cli_cell;
     let mut stmt = store
         .connection()
         .prepare("SELECT * FROM credential_health")

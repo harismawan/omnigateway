@@ -463,14 +463,14 @@ async fn serve_inner(
             let key = app.credential_key.clone();
             if let Some(pg) = control.postgres() {
                 return Ok(json_ok(
-                    omni_control::bodies::read_request_body_postgres(pg, &key, &id)
+                    omni_control::logs::bodies::read_request_body_postgres(pg, &key, &id)
                         .await
                         .map_err(failure)?,
                 ));
             }
             Ok(json_ok(
                 control
-                    .run(move |s| omni_control::bodies::read_request_body(s, &key, &id))
+                    .run(move |s| omni_control::logs::bodies::read_request_body(s, &key, &id))
                     .await?,
             ))
         }
@@ -538,7 +538,7 @@ async fn serve_inner(
             }
             Ok(json_ok(
                 control
-                    .run(move |s| omni_control::reports::nodes(s, now, &node_id))
+                    .run(move |s| omni_control::logs::reports::nodes(s, now, &node_id))
                     .await?,
             ))
         }
@@ -567,14 +567,14 @@ async fn serve_inner(
             let now = now as f64;
             if let Some(pg) = control.postgres() {
                 return Ok(json_ok(
-                    omni_control::reports::usage_postgres(pg, &query, now, None)
+                    omni_control::logs::reports::usage_postgres(pg, &query, now, None)
                         .await
                         .map_err(failure)?,
                 ));
             }
             Ok(json_ok(
                 control
-                    .run(move |s| omni_control::reports::usage(s, &query, now))
+                    .run(move |s| omni_control::logs::reports::usage(s, &query, now))
                     .await?,
             ))
         }
@@ -597,7 +597,7 @@ async fn serve_inner(
             if let Some(pg) = control.postgres() {
                 let _reader = control.reader().await?;
                 #[allow(clippy::cast_precision_loss)]
-                let result = omni_control::dry_run::run_postgres(
+                let result = omni_control::models::dry_run::run_postgres(
                     pg,
                     &key,
                     id.as_deref().unwrap_or("null"),
@@ -615,7 +615,7 @@ async fn serve_inner(
                 control
                     .run(move |s| {
                         #[allow(clippy::cast_precision_loss)]
-                        let result = omni_control::dry_run::run(
+                        let result = omni_control::models::dry_run::run(
                             s,
                             &key,
                             id.as_deref().unwrap_or("null"),

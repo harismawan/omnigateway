@@ -1,5 +1,5 @@
 //! Quota runtime host: no database owner is held over provider I/O.
-use omni_control::quota_runtime::{Host, Quota, Task};
+use omni_control::quota::runtime::{Host, Quota, Task};
 use omni_ir::error::{ErrorCode, GatewayError};
 use serde_json::Value;
 use std::sync::Arc;
@@ -93,7 +93,7 @@ impl Host for GatewayHost {
             let windows = windows.to_vec();
             let now = self.now();
             if let Some(pg) = self.control.postgres() {
-                omni_control::quota_ops::save_postgres(pg, &id, &windows, now)
+                omni_control::quota::ops::save_postgres(pg, &id, &windows, now)
                     .await
                     .map_err(|_| internal())?;
                 self.refresh
@@ -104,7 +104,7 @@ impl Host for GatewayHost {
                 .run({
                     let holder = self.holder.clone();
                     move |s| {
-                        omni_control::quota_ops::save(s, &id, &windows, now)
+                        omni_control::quota::ops::save(s, &id, &windows, now)
                             .and_then(|()| {
                                 holder
                                     .as_ref()
@@ -197,7 +197,7 @@ pub async fn serve(
             let reader = app.control.reader().await?;
             let pg = reader.postgres().ok_or_else(ApiError::internal)?;
             return Ok(json_ok(
-                omni_control::quota_ops::history_postgres(
+                omni_control::quota::ops::history_postgres(
                     pg,
                     &query,
                     crate::clock::now_ms() as f64,
@@ -209,7 +209,7 @@ pub async fn serve(
         return Ok(json_ok(
             app.control
                 .run(move |s| {
-                    omni_control::quota_ops::history(s, &query, crate::clock::now_ms() as f64)
+                    omni_control::quota::ops::history(s, &query, crate::clock::now_ms() as f64)
                 })
                 .await?,
         ));
@@ -438,7 +438,7 @@ mod tests {
 
     #[tokio::test]
     async fn quota_host_uses_registered_owner_after_restore() {
-        use omni_control::quota_runtime::Host;
+        use omni_control::quota::runtime::Host;
         let root = tempfile::tempdir().expect("fixture");
         let path = root.path().join("db");
         let store = omni_store::SqliteStore::open(&path, 0).expect("store");

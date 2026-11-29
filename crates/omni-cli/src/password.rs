@@ -120,7 +120,7 @@ pub fn run(flags: &HashMap<String, String>) -> Result<String, String> {
             .map_err(|e| e.to_string())?;
         omni_ir::js::trim(&String::from_utf8_lossy(&bytes)).into()
     };
-    omni_control::admin_password::set_admin_password(&store, &password)
+    omni_control::settings::password::set_admin_password(&store, &password)
         .map_err(|e| e.to_string())?;
     if flags.contains_key("json") {
         Ok("{\n  \"ok\": true\n}".into())

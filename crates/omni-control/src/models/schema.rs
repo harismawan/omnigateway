@@ -1,5 +1,5 @@
 //! Write-only model schema. Read-only operator values remain unvalidated.
-use crate::settings_value::get;
+use crate::settings::value::get;
 use omni_ir::jsjson::JsValue;
 
 fn field<'a>(v: &'a JsValue, k: &str) -> &'a JsValue {
@@ -29,7 +29,7 @@ fn typed(v: &JsValue, expected: &str, path: &str) -> Result<(), String> {
             path,
             format!(
                 "Invalid input: expected {expected}, received {}",
-                crate::body_schema::received(Some(v))
+                crate::keys::schema::received(Some(v))
             ),
         ))
     }
@@ -279,7 +279,7 @@ mod tests {
         std::thread::Builder::new().stack_size(256*1024).spawn(|| {
             let deep=format!("{}0{}","[".repeat(20000),"]".repeat(20000));
             for raw in [format!(r#"{{"id":{deep}}}"#),format!(r#"{{"id":"m","strategy":"score","isAlias":false,"targets":[],"extra":{deep}}}"#)] {
-                let value=crate::operator_json::parse(&raw).expect("parse");
+                let value=crate::support::operator_json::parse(&raw).expect("parse");
                 assert!(super::parse(&value).is_err());
             }
         }).expect("thread").join().expect("bounded cleanup");

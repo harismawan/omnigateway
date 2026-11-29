@@ -38,7 +38,7 @@ export function durationFor(windowType: WindowType, windowMs: number | null): nu
  * it by a whole window. Applied when comparing, never when parsing.
  *
  * Mirrors the `abs(resets_at-?)<=60000` dedupe in
- * `crates/omni-control/src/quota_ops.rs` (and its Postgres twin in
+ * `crates/omni-control/src/quota/ops.rs` (and its Postgres twin in
  * `crates/omni-store/src/pg/quota.rs`); the chart and storage must agree on
  * what one window is.
  */
@@ -164,7 +164,7 @@ export type LogLevel = keyof typeof LEVELS;
 /**
  * The longest usage policy a key may carry, in characters after trimming.
  *
- * Mirrors the `> 4000` checks in `crates/omni-control/src/keys.rs`, which has
+ * Mirrors the `> 4000` checks in `crates/omni-control/src/keys/mod.rs`, which has
  * no named constant for it.
  */
 export const GUARDRAIL_POLICY_MAX_CHARS = 4_000;

@@ -1,4 +1,6 @@
 //! Log filter validation and opaque cursors.
+pub mod bodies;
+pub mod reports;
 use crate::api::Failure;
 use base64::{Engine, engine::general_purpose::URL_SAFE_NO_PAD};
 use omni_ir::jsjson::{JsValue, parse_js, stringify};

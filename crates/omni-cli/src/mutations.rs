@@ -236,8 +236,8 @@ pub fn run(
         "revoke" => {
             let question = format!(
                 "revoke key \"{}\" ({}…)?",
-                omni_control::cli_cell::scalar_string(listing.cell(index, "label")),
-                omni_control::cli_cell::scalar_string(listing.cell(index, "prefix"))
+                omni_control::support::cli_cell::scalar_string(listing.cell(index, "label")),
+                omni_control::support::cli_cell::scalar_string(listing.cell(index, "prefix"))
             );
             if !has("yes") {
                 if !std::io::stdin().is_terminal() {
@@ -284,9 +284,9 @@ pub fn run(
         "id",
         id,
         "label",
-        omni_control::cli_cell::scalar_string(listing.cell(index, "label")),
+        omni_control::support::cli_cell::scalar_string(listing.cell(index, "label")),
         "prefix",
-        omni_control::cli_cell::scalar_string(listing.cell(index, "prefix"))
+        omni_control::support::cli_cell::scalar_string(listing.cell(index, "prefix"))
     );
     Ok(match command {
         "limits" => {
@@ -316,8 +316,10 @@ pub fn run(
                     if matches!(
                         listing.cell(index, "revokedAt"),
                         omni_ir::jsjson::JsValue::Null
-                    ) && omni_control::cli_cell::scalar_number(listing.cell(index, "expiresAt"))
-                        .partial_cmp(&(now as f64))
+                    ) && omni_control::support::cli_cell::scalar_number(
+                        listing.cell(index, "expiresAt")
+                    )
+                    .partial_cmp(&(now as f64))
                         != Some(std::cmp::Ordering::Greater)
                     {
                         format!(" {}", paint(31, "(expired)"))
@@ -341,12 +343,13 @@ pub fn run(
             }
             p => format!(
                 "{head}\npolicy:\n{}",
-                omni_control::cli_cell::scalar_string(p)
+                omni_control::support::cli_cell::scalar_string(p)
             ),
         },
         "models" => {
-            let models = omni_control::operator_json::models_detail(&listing.allowlists[index])
-                .map_err(fail)?;
+            let models =
+                omni_control::support::operator_json::models_detail(&listing.allowlists[index])
+                    .map_err(fail)?;
             format!("{head}\nmodels: {models}")
         }
         _ => unreachable!(),

@@ -38,7 +38,7 @@ const ShareTrack = styled.div`
  * and never from a template built here. `target.provider` is read back by
  * `model_from_parts` in `crates/omni-store/src/models.rs` with no provider-id
  * check, which is the read path the write-side schema
- * (`crates/omni-control/src/model_schema.rs`) does not stand on.
+ * (`crates/omni-control/src/models/schema.rs`) does not stand on.
  */
 const Segment = styled.div<{ $color: string; $grow: number }>`
   flex: ${({ $grow }) => $grow} 0 0;

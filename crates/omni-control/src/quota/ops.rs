@@ -36,7 +36,7 @@ fn history_inner(store: &SqliteStore, query: &str, now: f64) -> Result<String, H
                     _ => 604800000.0,
                 });
         let rate = if let Some(start) = reset.map(|r| r - duration).filter(|s| observed > *s) {
-            let raw = crate::reports::usage(
+            let raw = crate::logs::reports::usage(
                 store,
                 &format!("grain=raw&groupBy=credential&since={start}&until={observed}"),
                 now,

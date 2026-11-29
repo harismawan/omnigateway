@@ -804,7 +804,7 @@ async fn cluster_listener_uses_postgres_without_opening_a_sqlite_shadow() {
     )
     .expect("epoch millis");
     let window = serde_json::json!({"windowType":"daily","used":5,"limit":20,"resetsAt":observed+3_600_000,"windowMs":86_400_000});
-    omni_control::quota_ops::save_postgres(pg, id, &[window], observed)
+    omni_control::quota::ops::save_postgres(pg, id, &[window], observed)
         .await
         .expect("persistent observation");
     for (route, rows) in [
