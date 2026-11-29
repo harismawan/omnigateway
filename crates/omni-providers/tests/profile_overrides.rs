@@ -1,12 +1,31 @@
 //! Operator overrides of the client profiles: `OMNI_ORDER_*` puts the named
-//! headers first, and a version override reaches every value derived from it. Each profile captures its environment
-//! once per process, so the defaults are built here and the overridden
-//! requests in a child.
+//! headers first, and a version override reaches every value derived from it.
+//! Each profile captures its environment once per process, so the defaults and
+//! the overridden requests are each built in a child, from an environment
+//! cleared of every ambient `OMNI_*` value.
 use omni_ir::request::ChatRequest;
 use omni_providers::codec::{CodecInput, Credentials, ProviderCodec};
 use serde_json::{Map, Value, json};
 
 const CHILD: &str = "OMNI_PROFILE_OVERRIDE_CHILD";
+const DEFAULTS: &str = "OMNI_PROFILE_OVERRIDE_DEFAULTS";
+const MARK: &str = "profile-defaults=";
+
+/// This test run again in a child, without any ambient `OMNI_*` value.
+fn rerun() -> std::process::Command {
+    let mut command = std::process::Command::new(std::env::current_exe().expect("exe"));
+    command.args([
+        "order_and_version_overrides_reach_every_profile",
+        "--exact",
+        "--nocapture",
+    ]);
+    for (name, _) in std::env::vars_os() {
+        if name.to_string_lossy().starts_with("OMNI_") {
+            command.env_remove(name);
+        }
+    }
+    command
+}
 
 fn request() -> ChatRequest {
     serde_json::from_value(json!({
@@ -253,23 +272,27 @@ fn order_and_version_overrides_reach_every_profile() {
         child(defaults.as_object().expect("object"));
         return;
     }
-    let defaults: Map<String, Value> = heads()
-        .into_iter()
-        .map(|(id, head)| (id.to_owned(), json!(names(&head))))
-        .collect();
-    let out = std::process::Command::new(std::env::current_exe().expect("exe"))
-        .args([
-            "order_and_version_overrides_reach_every_profile",
-            "--exact",
-            "--nocapture",
-        ])
-        .env(CHILD, Value::Object(defaults).to_string())
-        .env_remove("OMNI_UA_ANTHROPIC")
-        .env_remove("OMNI_UA_KIMI")
-        .env_remove("OMNI_UA_KILO")
-        .env_remove("OMNI_KILO_EDITOR_NAME")
-        .env_remove("OMNI_UA_GROK")
-        .env_remove("OMNI_UA_MUSE")
+    if std::env::var_os(DEFAULTS).is_some() {
+        let defaults: Map<String, Value> = heads()
+            .into_iter()
+            .map(|(id, head)| (id.to_owned(), json!(names(&head))))
+            .collect();
+        println!("{MARK}{}", Value::Object(defaults));
+        return;
+    }
+    let out = rerun().env(DEFAULTS, "1").output().expect("defaults child");
+    assert!(
+        out.status.success(),
+        "{}",
+        String::from_utf8_lossy(&out.stderr)
+    );
+    let stdout = String::from_utf8_lossy(&out.stdout);
+    let defaults = stdout
+        .lines()
+        .find_map(|l| l.split_once(MARK).map(|(_, json)| json.to_owned()))
+        .expect("defaults line");
+    let out = rerun()
+        .env(CHILD, defaults)
         .env(
             "OMNI_ORDER_ANTHROPIC",
             " x-api-key, x-absent ,bad\u{7f}name, ACCEPT",

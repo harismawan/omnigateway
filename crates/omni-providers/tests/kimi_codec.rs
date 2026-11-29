@@ -354,6 +354,29 @@ fn the_cache_key_follows_the_conversation_and_the_account_never_the_raw_id() {
 }
 
 #[test]
+fn only_a_leading_system_message_keys_the_session() {
+    // A system turn later in the history is not the conversation's opening:
+    // the seed takes the system message only when it comes first.
+    let later = request(json!({
+        "model": "cheap",
+        "messages": [
+            {"role": "user", "content": [{"type": "text", "text": "hi"}]},
+            {"role": "system", "content": [{"type": "text", "text": "later"}]}
+        ],
+        "stream": true
+    }));
+    let key = cache_key_of(&base(), &credentials(device()));
+    assert_eq!(cache_key_of(&later, &credentials(device())), key);
+    let leading = request(json!({
+        "model": "cheap",
+        "system": [{"type": "text", "text": "first"}],
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
+        "stream": true
+    }));
+    assert_ne!(cache_key_of(&leading, &credentials(device())), key);
+}
+
+#[test]
 fn api_key_credentials_with_the_same_opening_never_share_a_session() {
     // API-key credentials mint no device id; unkeyed, the same opening would
     // hand Moonshot one session id across every such account.
