@@ -21,11 +21,11 @@ telemetry, OAuth profile) leaves the machine.
 |---|---|
 | `capture.ts` | Raw-socket server: writes `NNN.head.txt` (request line and headers in wire order and casing) and `NNN.body.bin` (body as sent) per request; answers `/v1/messages` (SSE or JSON) and `count_tokens`, each answer with its own `request-id`/message id; `CAPTURE_READ_FILE=<path>` answers the first main-loop request with one `Read` call |
 | `mkhome.ts` | Writes a throwaway `HOME`: onboarding done, work directory trusted, and either a synthetic API key approved (printed) or a synthetic `.claude/.credentials.json` login |
-| `tui.py` | Runs the interactive TUI under a pseudo-terminal, types the prompt (and any further prompts, `CLAUDE_PROMPT_GAP` seconds apart), presses Enter, stops at a deadline |
+| `tui.ts` | Runs the interactive TUI under a pseudo-terminal (`../pty.ts`), types the prompt (and any further prompts, `CLAUDE_PROMPT_GAP` seconds apart), presses Enter, stops at a deadline |
 | `show.ts` | Prints one capture: headers (credentials redacted) and a body summary |
 | `cch-oracle.ts` | Preloaded **into the binary's own runtime**: posts chosen bodies through its `fetch` and records what it sent, i.e. the `cch` token the runtime writes |
 | `tls-recorder.ts` | TLS recorder on 127.0.0.1:443 for the sign-in and refresh legs; answers the token, profile and roles endpoints with synthetic values |
-| `login.py` | Drives `claude auth login --claudeai` and pastes a synthetic code for the authorize URL it printed |
+| `login.ts` | Drives `claude auth login --claudeai` and pastes a synthetic code for the authorize URL it printed |
 
 ## Procedure for a new Claude Code release
 
@@ -56,20 +56,21 @@ committed**.
 
 3. **Capture the interactive TUI** — the identity the profile claims
    (`claude -p` reports `sdk-cli`, not `cli`). `env -i` keeps your own
-   `ANTHROPIC_*`/`CLAUDE_*` variables (and any real token) out of the child.
+   `ANTHROPIC_*`/`CLAUDE_*` variables (and any real token) out of the child;
+   `tui.ts` adds one, `SHLVL=0`, the cost of keeping its 0x0 window (`../pty.ts`).
    `_CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1` makes the client send its
    api.anthropic.com shape — `cch`, the prompt fields of the billing line and the
    first-party headers — to the local base URL; without it they are absent.
 
    ```bash
-   R=$PWD/scripts/capture/claude
+   R=$PWD/scripts/capture/claude BUN=$(command -v bun)
    unshare -n bash -c "
      ip link set lo up
      bun $R/capture.ts 18766 $W/cap & S=\$!; sleep 1
      env -i HOME=$W/home PATH=/usr/bin:/bin USER=capture LANG=C.UTF-8 SHELL=/bin/bash \
        ANTHROPIC_BASE_URL=http://127.0.0.1:18766 _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1 \
        DISABLE_AUTOUPDATER=1 CLAUDE_BIN=$CLAUDE_BIN CLAUDE_WORKDIR=$W/work \
-       python3 -I $R/tui.py 50 'say hi' 15
+       $BUN $R/tui.ts 50 'say hi' 15
      kill \$S"
    ```
 
@@ -78,7 +79,7 @@ committed**.
    is slow (remote settings time out), hence typing after 15 s.
 
    **Later turns and a tool loop.** Pass further prompts after the
-   type-after seconds (`… tui.py 75 'say hi' 15 'now say bye'`), and start the
+   type-after seconds (`… tui.ts 75 'say hi' 15 'now say bye'`), and start the
    recorder with `CAPTURE_READ_FILE=$W/work/note.txt` (a file you wrote there)
    to have the first prompt answered with a `Read` call: the continuation shows
    what a tool loop repeats (prompt id, indices) and adds (`cc_prev_req`,
@@ -107,14 +108,14 @@ committed**.
      env -i HOME=$W/lhome PATH=/usr/bin:/bin USER=capture LANG=C.UTF-8 \
        NODE_EXTRA_CA_CERTS=$W/tls/ca.pem DISABLE_AUTOUPDATER=1 CLAUDE_CODE_FULL_SIGN_IN_LINK=1 \
        CLAUDE_BIN=$CLAUDE_BIN CLAUDE_WORKDIR=$W/work LOGIN_URL_FILE=$W/url.txt \
-       python3 -I $R/login.py 60
+       $BUN $R/login.ts 60
      kill \$S"
    ```
 
    `$W/url.txt` is the authorize URL (without `CLAUDE_CODE_FULL_SIGN_IN_LINK`
    the terminal shows a compacted link instead); the token exchange is in
    `$W/login`. For the refresh, write an OAuth home with `mkhome.ts`, set its
-   `expiresAt` in the past, and run `tui.py` the same way: the client refreshes
+   `expiresAt` in the past, and run `tui.ts` the same way: the client refreshes
    before its first request.
 
    **`cch`.** The token is written by the binary's runtime, not its

@@ -19,7 +19,7 @@ the App's identity.
    ```bash
    S=$PWD/scripts/capture/antigravity
    mkdir -m 700 "$W/tmp"
-   python3 "$S/mkauth.py" "$W/home" app # or cli
+   bun "$S/mkauth.ts" "$W/home" app # or cli
    printf '127.0.0.1 localhost daily-cloudcode-pa.googleapis.com cloudcode-pa.googleapis.com oauth2.googleapis.com www.googleapis.com accounts.google.com antigravity.google\n' > "$W/hosts"
    ```
 
@@ -37,14 +37,14 @@ the App's identity.
        test -z "$(ip route show table main)"
        cd "$1/home"
        exec env -i PATH=/usr/bin:/bin LANG=C.UTF-8 HOME="$1/home" TMPDIR="$1/tmp" \
-         SSL_CERT_FILE="$1/tls/ca.pem" W="$1" S="$2" bash --noprofile --norc -i
-     ' bash "$W" "$S"
+         SSL_CERT_FILE="$1/tls/ca.pem" W="$1" S="$2" BUN="$3" bash --noprofile --norc -i
+     ' bash "$W" "$S" "$(command -v bun)"
    ```
 
 4. In that shell, start the recorder and arrange cleanup:
 
    ```bash
-   python3 "$S/capture.py" "$W/tls" "$W/cap" &
+   "$BUN" "$S/capture.ts" "$W/tls" "$W/cap" &
    recorder=$!
    trap 'kill "$recorder" 2>/dev/null; wait "$recorder" 2>/dev/null' EXIT
    ```
@@ -72,7 +72,7 @@ the App's identity.
 
 5. Find `streamGenerateContent`, `loadCodeAssist`, `onboardUser` and
    `retrieveUserQuotaSummary` in `cap/index.txt`. Inspect an entry with
-   `python3 -B "$S/show.py" "$W/cap" 016`, replacing `016` with its number.
+   `"$BUN" "$S/show.ts" "$W/cap" 016`, replacing `016` with its number.
    `.head.txt` and `.body.bin` retain raw HTTP/1.1 header and body bytes,
    including chunk delimiters. **Do not commit raw traces:** they include
    prompts, tool definitions, IDs, local paths and OAuth form data. Save only

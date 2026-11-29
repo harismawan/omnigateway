@@ -23,7 +23,7 @@ locally, and the captures never leave the machine.
 |---|---|
 | `capture.ts` | Raw-socket (optionally TLS) server: writes `NNN.head.txt` (headers in wire order and casing) and `NNN.body.bin` (body as sent) per request, answers `/accounts/check` and `/responses` |
 | `mkauth.ts` | Writes a synthetic ChatGPT `auth.json` and a `config.toml` pointing Codex at the server, into a throwaway `CODEX_HOME` |
-| `tui.py` | Runs the interactive TUI under a pseudo-terminal for a fixed time |
+| `tui.ts` | Runs the interactive TUI under a pseudo-terminal (`../pty.ts`) for a fixed time |
 | `show.ts` | Prints one capture: headers (auth redacted) and a body summary, zstd decoded |
 
 ## Procedure for a new Codex release
@@ -66,7 +66,7 @@ committed**.
 
    ```bash
    CODEX_BIN=$CODEX_BIN CODEX_HOME=$W/home CODEX_CA_CERTIFICATE=$W/tls/ca.pem \
-     CODEX_WORKDIR=$W/work python3 -I scripts/capture/codex/tui.py 40 gpt-6-astra "say hi"
+     CODEX_WORKDIR=$W/work bun scripts/capture/codex/tui.ts 40 gpt-6-astra "say hi"
    ```
 
    For a history replay, restart the server with `CAPTURE_TOOL=1` into a fresh

@@ -17,7 +17,7 @@ synthetic, and the captures never leave the machine.
 | File | What it does |
 |---|---|
 | `capture.ts` | Raw-socket (optionally TLS) recorder: writes `NNN.head.txt` (headers in wire order and casing) and `NNN.body.bin` per request; answers the device flow, the key mint, `/muse-code/models` and `/responses`. `CAPTURE_PROXY=<port>` adds a CONNECT proxy that tunnels every host to it |
-| `tui.py` | Runs the interactive TUI under a pseudo-terminal (sized; answers the terminal queries; accepts the workspace-trust prompt) for a fixed time |
+| `tui.ts` | Runs the interactive TUI under a pseudo-terminal (`../pty.ts`; sized; answers the terminal queries; accepts the workspace-trust prompt) for a fixed time |
 | `show.ts` | Prints one capture: head with the bearer redacted, body keys and an item summary |
 
 ## Procedure for a new Muse release
@@ -72,7 +72,7 @@ session ids and local paths, so **raw captures are never committed**.
 
    ```bash
    MUSE_BIN=$W/bin/muse MUSE_HOME=$W/home MUSE_WORKDIR=$W/work MUSE_SCREEN=$W/screen \
-     python3 -I scripts/capture/muse/tui.py 45 --model muse-spark-1.3 "say hi"
+     bun scripts/capture/muse/tui.ts 45 --model muse-spark-1.3 "say hi"
    ```
 
    For the API-key leg, run the same with `META_API_KEY=synthetic-capture-key` (it
