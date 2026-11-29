@@ -1,5 +1,5 @@
 ARG ARTIFACTS=compiled
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4-alpine AS base
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-alpine AS base
 WORKDIR /app
 
 # Manifests first: this layer is cached until a dependency actually changes,

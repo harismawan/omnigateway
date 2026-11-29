@@ -7,7 +7,7 @@ conventions, and `docs/superpowers/specs/` for the design documents
 behind each feature.
 
 The gateway is Rust (toolchain pinned in `rust-toolchain.toml`); the console is
-built with Bun 1.4.4.
+built with Bun 1.4.5.
 
 ```bash
 git clone https://github.com/harismawan/omnigateway.git
@@ -42,7 +42,7 @@ cargo run -p omni-gateway --bin omnigateway          # gateway; config from proc
 cargo run -p omni-gateway --bin omnigateway -- omni --help   # the CLI through the gateway binary
 ```
 
-Console and scripts, with Bun 1.4.4:
+Console and scripts, with Bun 1.4.5:
 
 ```bash
 bun install --frozen-lockfile

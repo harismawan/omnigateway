@@ -23,17 +23,27 @@ httparse = "1.10"
 memchr = "2"
 url = "2.5"
 chrono = { version = "0.4", default-features = false, features = ["std"] }
-base64 = "0.22"
+base64 = "0.23"
 sha2 = "0.11"
-zstd = { version = "=0.14.4", default-features = false }
+# Exact pin: Codex request bodies are zstd level 3 (`http/mod.rs`) and must stay
+# byte-identical to the captured frames (migration spec, "Crypto"). The bytes
+# come from libzstd, built by zstd-sys (2.2.0+zstd.1.6.0 in Cargo.lock), which
+# this pin does not fix on its own: zstd-safe/zstd-sys are caret ranges, so only
+# the lockfile holds them. No test checks the bytes; `tests/http_zstd.rs` has
+# run 0 tests since ced5903f. Before landing any bump (this pin, or zstd-sys /
+# libzstd via Cargo.lock), show level-3 output byte-identical to the previous
+# version. 0.14.4/libzstd 1.5.7 -> 0.14.5/libzstd 1.6.0 was compared offline on
+# 2026-11-29: byte-identical over several inputs, Codex-shaped bodies included.
+zstd = { version = "=0.14.5", default-features = false }
 # Response `Content-Encoding` decoding (`http/decode.rs`): gzip/deflate through
 # flate2's pure-Rust backend, brotli through the decoder-only crate.
 flate2 = { version = "=1.1.11", default-features = false, features = ["rust_backend"] }
 brotli-decompressor = { version = "=6.4.0", default-features = false, features = ["std"] }
 rand = "0.10"
-# Qoder's Cosy-Key wrapping: randomized RSA PKCS#1 v1.5. `getrandom` backs
-# `rsa::rand_core::OsRng` (rsa 0.9 pins rand_core 0.6, not the workspace rand).
-rsa = { version = "0.9", features = ["getrandom"] }
+# Qoder's Cosy-Key wrapping: randomized RSA PKCS#1 v1.5, which rsa 0.10 gates
+# behind `pkcs1v15`. `getrandom` (a default, stated) backs `pkcs1v15_encrypt`'s
+# OS RNG; rsa 0.10 shares rand_core 0.10 with the workspace rand.
+rsa = { version = "0.10", features = ["pkcs1v15", "getrandom"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12", "logging"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12", "logging"] }
 webpki-roots = "1"

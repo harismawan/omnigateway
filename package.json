@@ -2,7 +2,7 @@
   "name": "omnigateway",
   "private": true,
   "type": "module",
-  "packageManager": "bun@1.4.4",
+  "packageManager": "bun@1.4.5",
   "workspaces": [
     "apps/dashboard"
   ],
@@ -22,11 +22,11 @@
     "build:npm": "bun scripts/release/build-npm.ts"
   },
   "devDependencies": {
-    "@biomejs/biome": "^2.5.12",
-    "@types/bun": "^1.4.3",
-    "bun-types": "^1.4.4"
+    "@biomejs/biome": "^2.6.9",
+    "@types/bun": "^1.4.5",
+    "bun-types": "^1.4.5"
   },
   "overrides": {
-    "bun-types": "^1.4.4"
+    "bun-types": "^1.4.5"
   }
 }

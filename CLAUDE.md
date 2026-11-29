@@ -38,7 +38,7 @@ cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 RUSTDOCFLAGS=-Dwarnings cargo doc --locked --workspace --no-deps
 cargo run -p omni-gateway --bin omnigateway             # config from process env only
-bun install --frozen-lockfile                           # Bun 1.4.4
+bun install --frozen-lockfile                           # Bun 1.4.5
 bun run test | typecheck | lint | fmt | check:claims | check:dead
 bun run build:dashboard | dev:dashboard                 # dev: 5173, proxies /api, /health to 9000
 ```

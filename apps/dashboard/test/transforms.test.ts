@@ -49,7 +49,7 @@ describe("public framework build adapter", () => {
     );
   });
 
-  test("keeps exact default split groups, eager gates/loaders/pending and physical styled names", async () => {
+  test("keeps exact default split groups, eager gates/loaders/pending and styled definitions untouched", async () => {
     const root = await fixture();
     const filename = join(root, "src/routes/index.tsx");
     const source = `import {createFileRoute} from '@tanstack/react-router';
@@ -82,7 +82,9 @@ export const Route = createFileRoute('/')({
     for (const value of ["lazy-component", "lazy-error", "lazy-not-found"])
       expect(eager).not.toContain(value);
     const split = await adapter.transform(source, `${filename}?tsr-split=component`);
-    expect(split).toContain('displayName: "routes__Box"');
+    // No styled-components transform runs: the definition reaches the chunk exactly as written.
+    expect(split).toContain("const Box = styled.div`color: red;`;");
+    expect(split).not.toContain("withConfig");
     expect(split).not.toContain("eager-before");
   });
 
@@ -121,8 +123,47 @@ export const Route = createFileRoute('/')({
     const result = build(root);
     expect(result.exitCode).not.toBe(0);
     const diagnostics = result.stderr.toString();
-    expect(diagnostics).toContain(join(root, "src/Broken.tsx"));
-    expect(diagnostics).toContain("(2:");
-    expect(diagnostics).toContain("Dashboard transform failed");
+    // Non-route sources reach Bun's parser untransformed; it names the file and position.
+    expect(diagnostics).toContain(`${join(root, "src/Broken.tsx")}:2:`);
+    // A broken route in a real build fails earlier, in the router generator ("Error
+    // transforming route file ..."); calling the adapter directly exercises its wrapper.
+    const route = join(root, "src/routes/index.tsx");
+    await Bun.write(
+      route,
+      "import {createFileRoute} from '@tanstack/react-router'; export const Route = createFileRoute('/')({});",
+    );
+    const adapter = await createTransforms(root);
+    const broken = `import {createFileRoute} from '@tanstack/react-router';
+export const Route = createFileRoute('/')({ component: () => <div>;</span> });`;
+    const failure = adapter.transform(broken, route);
+    await expect(failure).rejects.toThrow(`Dashboard transform failed: ${route}\n`);
+    await expect(failure).rejects.toThrow("(2:");
+  });
+
+  test("a transform failure inside the bundler fails the build and names the physical file", async () => {
+    const root = await fixture();
+    const entry = join(root, "src/main.tsx");
+    // Valid on its own: a plugin that swallowed the failure would build it successfully.
+    await Bun.write(entry, 'document.body.dataset.smoke = "built";');
+    const adapter = await createTransforms(root);
+    adapter.hooks.push({
+      name: "test:throwing-hook",
+      transform: {
+        handler: () => {
+          throw new Error("synthetic hook failure");
+        },
+      },
+    });
+    const result = await Bun.build({
+      entrypoints: [entry],
+      outdir: join(root, "dist"),
+      target: "browser",
+      plugins: [adapter.plugin],
+      throw: false,
+    });
+    expect(result.success).toBe(false);
+    const diagnostics = result.logs.map((log) => log.message).join("\n");
+    expect(diagnostics).toContain(`Dashboard transform failed: ${entry}\n`);
+    expect(diagnostics).toContain("synthetic hook failure");
   });
 });

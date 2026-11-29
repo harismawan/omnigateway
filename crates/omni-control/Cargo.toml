@@ -25,7 +25,7 @@ tracing.workspace = true
 url = "2.5"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
 icu_collator = "2.4"
-base64 = "0.22"
+base64 = "0.23"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 rustix = { version = "1.1.6", features = ["fs"] }
 

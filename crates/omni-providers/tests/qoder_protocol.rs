@@ -15,7 +15,7 @@ use omni_providers::qoder::endpoint::trusted_inference_origin;
 use omni_providers::qoder::oauth::decode_server_json;
 use rsa::pkcs8::{DecodePublicKey as _, EncodePublicKey as _, LineEnding};
 use rsa::traits::PublicKeyParts as _;
-use rsa::{Pkcs1v15Encrypt, RsaPrivateKey, RsaPublicKey};
+use rsa::{Pkcs1v15Encrypt, PrivateKey, PublicKey};
 use serde_json::{Value, json};
 
 /// The captured model-list response, verbatim from the TS fixture.
@@ -92,8 +92,8 @@ fn encrypts_utf8_auth_with_aes128_cbc_iv_key_and_wraps_16_key_bytes_with_pkcs1()
         result.encrypt_user_info,
         "vO6rh9vE6tQPG+ndo73xUDgTsZ672flhfoBQBFyFIWU="
     );
-    let public = RsaPublicKey::from_public_key_pem(QODER_PUBLIC_KEY).expect("shipped key");
-    assert_eq!(public.n().bits(), 1024);
+    let public = PublicKey::from_public_key_pem(QODER_PUBLIC_KEY).expect("shipped key");
+    assert_eq!(public.n().bit_width(), 1024);
     assert_eq!(B64.decode(&result.key).expect("wrapped key").len(), 128);
     // The random PKCS1 padding must differ; the deterministic AES output stays fixed.
     let again = encrypt_auth(r#"{"uid":"synthetic"}"#, key).expect("encrypt again");
@@ -107,6 +107,21 @@ fn encrypts_utf8_auth_with_aes128_cbc_iv_key_and_wraps_16_key_bytes_with_pkcs1()
             "accepted {bad:?}"
         );
     }
+}
+
+/// The shipped wrapping key, pinned by value: a key that still parses but differs
+/// in one modulus digit passes every round-trip above and fails only upstream.
+/// Values read with `openssl rsa -pubin -noout -text` from the committed PEM.
+#[test]
+fn the_shipped_wrapping_key_is_qoder_s_exact_rsa_1024_key() {
+    const MODULUS: &str = "c0f22307e5cd362e296bb04470f6de8fbf935ce24e8fcf511a0e2701329769c4\
+                           a76e499bb938036a52af1eaf818cf79a2600620e3ce87e371d2ca6d85803606a\
+                           1b3fa5e874643c9ed2db7e85673ef7227fca56e2e7c08f0927609bb896a9f24b\
+                           e1782099a66016a5bfdc3f1ff756bfc9e88d7b5dc5be30bf45a0223a00ebcecf";
+    let hex = |bytes: &[u8]| bytes.iter().map(|b| format!("{b:02x}")).collect::<String>();
+    let public = PublicKey::from_public_key_pem(QODER_PUBLIC_KEY).expect("shipped key");
+    assert_eq!(hex(&public.n_bytes()), MODULUS);
+    assert_eq!(hex(&public.e_bytes()), "010001");
 }
 
 /// AES-128-CBC with key = IV, the decrypt direction the CLI's server uses.
@@ -123,15 +138,17 @@ fn aes_decrypt(cipher_b64: &str, key: &[u8]) -> String {
 fn rsa_wrapping_decrypts_to_the_actual_aes_key_with_pkcs1_v15_padding() {
     // A test key pair the test holds the private half of: the real helper
     // runs under a caller-supplied PEM, exactly the TS boundary injection.
-    let private = RsaPrivateKey::new(&mut rsa::rand_core::OsRng, 1024).expect("keygen");
+    let private = PrivateKey::new(&mut rand::rng(), 1024).expect("keygen");
     let pem = private
         .to_public_key()
         .to_public_key_pem(LineEnding::LF)
         .expect("pem");
     let key = "0123456789abcdef";
     let wrapped = wrap_key_with_pem(&pem, key).expect("wrap");
-    // `Pkcs1v15Encrypt` decryption verifies the `00 02 … 00` padding shape
-    // (including the >= 8 nonzero pad bytes) before releasing the payload.
+    // `Pkcs1v15Encrypt` decryption checks the `00 02 … 00` padding shape
+    // (including the >= 8 nonzero pad bytes) but answers a bad one with a
+    // synthetic message (implicit rejection), so the equality below, not the
+    // `Ok`, is what fails on any other padding.
     let recovered = private
         .decrypt(Pkcs1v15Encrypt, &B64.decode(&wrapped).expect("b64"))
         .expect("pkcs1 v1.5 decrypt");
