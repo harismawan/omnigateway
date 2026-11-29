@@ -39,8 +39,9 @@
 //! it. See `docs/superpowers/specs/2026-11-28-claude-code-2.1.332-fingerprint-design.md`.
 
 use crate::cloak::xxh64;
+use memchr::memmem::Finder;
 use sha2::{Digest as _, Sha256};
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, sync::OnceLock};
 
 /// xxHash64 seed of the `cch` token, from the 2.1.332 runtime's state
 /// initialisation (`v3 = seed`; `v2 = seed + PRIME64_2` is the immediate
@@ -59,6 +60,8 @@ pub const BILLING_PREFIX: &str = "x-anthropic-billing-header:";
 
 const SYSTEM_KEY: &[u8] = b"\"system\":[";
 const PLACEHOLDER_FIELD: &[u8] = b"cch=00000";
+/// [`PLACEHOLDER_FIELD`] up to its value: where a written token sits.
+const TOKEN_FIELD: &[u8] = b"cch=";
 /// The runtime looks for the placeholder this many bytes from `"system":[`.
 const PLACEHOLDER_WINDOW: usize = 300;
 const MODEL_KEY: &[u8] = b"\"model\":\"";
@@ -66,16 +69,46 @@ const FALLBACKS_KEY: &[u8] = b"\"fallbacks\":[";
 const CREDIT_KEY: &[u8] = b"\"fallback_credit_token\":\"";
 const MAX_TOKENS_KEY: &[u8] = b"\"max_tokens\":";
 
-/// The first `needle` at or after `from`, through `memchr`'s vectorised
-/// substring search. Every needle here but the bare quote starts with `"`,
-/// which a request body is full of; a scan that stopped at each `"` to compare
-/// the rest cost about 3.4 ns/byte over a JSON-dense body (~600 µs for a
-/// 180 KB Claude Code request, six cursors' worth), against ~0.2 ns/byte here.
-fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
-    if needle.is_empty() {
-        return None;
+static SYSTEM: Needle = Needle::new(SYSTEM_KEY);
+static PLACEHOLDER: Needle = Needle::new(PLACEHOLDER_FIELD);
+static TOKEN: Needle = Needle::new(TOKEN_FIELD);
+static MODEL: Needle = Needle::new(MODEL_KEY);
+static FALLBACKS: Needle = Needle::new(FALLBACKS_KEY);
+static CREDIT: Needle = Needle::new(CREDIT_KEY);
+static MAX_TOKENS: Needle = Needle::new(MAX_TOKENS_KEY);
+static QUOTE: Needle = Needle::new(b"\"");
+
+/// A byte string the signer looks for, with its `memmem` searcher built on
+/// first use and kept for the process: building one costs more than
+/// searching a small body with it.
+struct Needle {
+    bytes: &'static [u8],
+    finder: OnceLock<Finder<'static>>,
+}
+
+impl Needle {
+    const fn new(bytes: &'static [u8]) -> Self {
+        Self {
+            bytes,
+            finder: OnceLock::new(),
+        }
     }
-    Some(from + memchr::memmem::find(hay.get(from..)?, needle)?)
+}
+
+/// The first `needle` at or after `from`, through `memchr`'s vectorised
+/// search (`memchr` itself for a single byte). Every needle here but the bare
+/// quote starts with `"`, which a request body is full of; a scan that
+/// stopped at each `"` to compare the rest cost about 3.4 ns/byte over a
+/// JSON-dense body (~600 µs for a 180 KB Claude Code request, six cursors'
+/// worth), against ~0.2 ns/byte here.
+fn find(hay: &[u8], needle: &Needle, from: usize) -> Option<usize> {
+    let rest = hay.get(from..)?;
+    let at = match needle.bytes {
+        [] => None,
+        [byte] => memchr::memchr(*byte, rest),
+        bytes => needle.finder.get_or_init(|| Finder::new(bytes)).find(rest),
+    }?;
+    Some(from + at)
 }
 
 /// The first occurrence of a needle at or after a position that only moves
@@ -83,7 +116,7 @@ fn find(hay: &[u8], needle: &[u8], from: usize) -> Option<usize> {
 /// one, so every byte is searched once however often the cursor is asked.
 struct Cursor<'a> {
     hay: &'a [u8],
-    needle: &'static [u8],
+    needle: &'static Needle,
     /// Whether an occurrence counts; the search moves past one that does not.
     counts: fn(&[u8], usize) -> bool,
     /// `None` before the first search; then the first counting occurrence at
@@ -94,7 +127,7 @@ struct Cursor<'a> {
 }
 
 impl<'a> Cursor<'a> {
-    fn new(hay: &'a [u8], needle: &'static [u8], counts: fn(&[u8], usize) -> bool) -> Self {
+    fn new(hay: &'a [u8], needle: &'static Needle, counts: fn(&[u8], usize) -> bool) -> Self {
         Self {
             hay,
             needle,
@@ -280,7 +313,7 @@ impl<'a> Members<'a> {
     fn new(body: &'a [u8]) -> Self {
         let mut keys = Vec::new();
         let mut at = 0;
-        while let Some(key) = find(body, FALLBACKS_KEY, at) {
+        while let Some(key) = find(body, &FALLBACKS, at) {
             keys.push(key);
             at = key + FALLBACKS_KEY.len();
         }
@@ -289,9 +322,9 @@ impl<'a> Members<'a> {
             body,
             fallbacks: keys.into_iter().zip(ends).collect(),
             next_fallback: 0,
-            credits: Cursor::new(body, CREDIT_KEY, always),
-            credit_quotes: Cursor::new(body, b"\"", always),
-            max_tokens: Cursor::new(body, MAX_TOKENS_KEY, has_digits),
+            credits: Cursor::new(body, &CREDIT, always),
+            credit_quotes: Cursor::new(body, &QUOTE, always),
+            max_tokens: Cursor::new(body, &MAX_TOKENS, has_digits),
         }
     }
 
@@ -341,8 +374,8 @@ impl<'a> Members<'a> {
 /// and the `fallbacks` arrays are closed in one pass ([`fallback_ends`]).
 fn covered(body: &[u8]) -> Vec<u8> {
     let mut members = Members::new(body);
-    let mut models = Cursor::new(body, MODEL_KEY, always);
-    let mut model_quotes = Cursor::new(body, b"\"", always);
+    let mut models = Cursor::new(body, &MODEL, always);
+    let mut model_quotes = Cursor::new(body, &QUOTE, always);
     let mut out = Vec::with_capacity(body.len());
     let mut at = 0;
     let mut member = members.first_at_or_after(0);
@@ -386,11 +419,11 @@ pub fn compute(body: &str) -> String {
 /// `cch=00000` quoted in a message before the system block keeps its text.
 pub fn sign_anthropic_body(json: &str) -> String {
     let body = json.as_bytes();
-    let Some(system) = find(body, SYSTEM_KEY, 0) else {
+    let Some(system) = find(body, &SYSTEM, 0) else {
         return json.to_owned();
     };
     let window = &body[system..body.len().min(system + PLACEHOLDER_WINDOW)];
-    let Some(at) = find(window, PLACEHOLDER_FIELD, 0).map(|at| system + at + 4) else {
+    let Some(at) = find(window, &PLACEHOLDER, 0).map(|at| system + at + 4) else {
         return json.to_owned();
     };
     let token = compute(json);
@@ -415,11 +448,10 @@ pub fn sign_anthropic_body(json: &str) -> String {
 /// 300-byte window bounds them.
 pub fn unseal_anthropic_body(json: &str) -> Option<String> {
     let body = json.as_bytes();
-    let system = find(body, SYSTEM_KEY, 0)?;
+    let system = find(body, &SYSTEM, 0)?;
     let window = &body[system..body.len().min(system + PLACEHOLDER_WINDOW)];
-    let field = &PLACEHOLDER_FIELD[..4];
     let mut from = 0;
-    while let Some(found) = find(window, field, from) {
+    while let Some(found) = find(window, &TOKEN, from) {
         let token = window.get(found + 4..found + 4 + CCH_PLACEHOLDER.len())?;
         if token
             .iter()
@@ -625,8 +657,8 @@ mod reference {
 #[cfg(test)]
 mod tests {
     use super::{
-        FALLBACKS_KEY, covered, fallback_ends, find, reference, sign_anthropic_body,
-        unseal_anthropic_body,
+        CREDIT, FALLBACKS, FALLBACKS_KEY, MAX_TOKENS, MODEL, Needle, PLACEHOLDER, QUOTE, SYSTEM,
+        TOKEN, covered, fallback_ends, find, reference, sign_anthropic_body, unseal_anthropic_body,
     };
 
     /// Unsealing gives back exactly what was signed; a body the runtime left
@@ -814,7 +846,21 @@ mod tests {
     #[test]
     fn find_matches_the_reference() {
         let mut rng = Rng(0x9e37_79b9_7f4a_7c15);
-        let needles: &[&[u8]] = &[b"\"", b"\"model\":\"", FALLBACKS_KEY, b"cch=00000", b"\\\""];
+        let escaped_quote = Needle::new(b"\\\"");
+        let backslash = Needle::new(b"\\");
+        let needles = [
+            &QUOTE,
+            &MODEL,
+            &FALLBACKS,
+            &PLACEHOLDER,
+            &TOKEN,
+            &SYSTEM,
+            &CREDIT,
+            &MAX_TOKENS,
+            &escaped_quote,
+            &backslash,
+        ];
+        assert_eq!(find(b"abc", &Needle::new(b""), 0), None);
         for _ in 0..5_000 {
             let body = soup(&mut rng, FRAGMENTS);
             let body = body.as_bytes();
@@ -822,7 +868,7 @@ mod tests {
                 for from in 0..=body.len() + 1 {
                     assert_eq!(
                         find(body, needle, from),
-                        reference::find(body, needle, from),
+                        reference::find(body, needle.bytes, from),
                         "{:?} {from}",
                         String::from_utf8_lossy(body)
                     );
@@ -851,7 +897,7 @@ mod tests {
             let body = body.as_bytes();
             let mut keys = Vec::new();
             let mut at = 0;
-            while let Some(key) = find(body, FALLBACKS_KEY, at) {
+            while let Some(key) = find(body, &FALLBACKS, at) {
                 keys.push(key);
                 at = key + FALLBACKS_KEY.len();
             }

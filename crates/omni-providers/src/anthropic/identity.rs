@@ -94,8 +94,7 @@ pub(crate) fn turn(
             omni_crypto::hex_lower(&digest.finalize())
         }
     };
-    let id =
-        |seed: &str| omni_crypto::codex::uuid_v4_from(&omni_crypto::codex::keyed(Some(&key), seed));
+    let keyed = omni_crypto::codex::Keyed::new(Some(&key));
     let conversation = match &req.conversation_id {
         Some(c) => format!("conversation:{c}"),
         None => {
@@ -111,17 +110,22 @@ pub(crate) fn turn(
         }
     };
     let prompt_index = req.messages.iter().filter(|m| is_prompt(m)).count().max(1);
-    let request = match request_id {
-        Some(r) => format!("request:{r}"),
-        None => format!(
-            "request:{conversation}:{prompt_index}:{}",
-            req.messages.len()
-        ),
+    let index = prompt_index.to_string();
+    let client_request_id = match request_id {
+        Some(r) => keyed.uuid_v4(&["request:", r]),
+        None => keyed.uuid_v4(&[
+            "request:",
+            &conversation,
+            ":",
+            &index,
+            ":",
+            &req.messages.len().to_string(),
+        ]),
     };
     Turn {
-        session_id: id(&format!("session:{conversation}")),
-        prompt_id: id(&format!("prompt:{conversation}:{prompt_index}")),
-        client_request_id: id(&request),
+        session_id: keyed.uuid_v4(&["session:", &conversation]),
+        prompt_id: keyed.uuid_v4(&["prompt:", &conversation, ":", &index]),
+        client_request_id,
         prompt_index,
         tools_used: tools_used(req, cloak),
     }

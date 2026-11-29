@@ -235,6 +235,73 @@ mod identity {
         assert_eq!(billing(&before), billing(&after));
     }
 
+    /// Each id is `uuid_v4_from(keyed(key, seed))`: the key is the stored salt,
+    /// else the hex SHA-256 of the identity prefix and the secret; the seeds
+    /// name the conversation (`conversation:<id>`, else `first-user:` and the
+    /// first user message's text blocks, each with a newline), the prompt
+    /// index, and the request id or, without one, the message count.
+    #[test]
+    fn ids_derive_from_the_documented_seeds() {
+        use omni_crypto::codex::{keyed, uuid_v4_from};
+        use sha2::{Digest as _, Sha256};
+        let id = |key: &str, seed: &str| uuid_v4_from(&keyed(Some(key), seed));
+        let salt = "c".repeat(64);
+        let conversation = r#"{"model":"m","stream":true,"conversationId":"conv-9","messages":[{"role":"user","content":[{"type":"text","text":"a"}]},{"role":"assistant","content":[{"type":"text","text":"b"}]},{"role":"user","content":[{"type":"text","text":"c"}]}]}"#;
+        let salted = build_as(
+            conversation,
+            &oauth("token-1", serde_json::json!({"idSalt": salt})),
+            "r7",
+        );
+        assert_eq!(
+            header(&salted, "X-Claude-Code-Session-Id"),
+            id(&salt, "session:conversation:conv-9")
+        );
+        assert_eq!(
+            header(&salted, "x-claude-code-prompt-id"),
+            id(&salt, "prompt:conversation:conv-9:2")
+        );
+        assert_eq!(
+            header(&salted, "x-client-request-id"),
+            id(&salt, "request:r7")
+        );
+
+        let two_blocks = r#"{"model":"m","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"read"},{"type":"text","text":"this"}]},{"role":"assistant","content":[{"type":"text","text":"ok"}]},{"role":"user","content":[{"type":"text","text":"more"}]}]}"#;
+        let request: omni_ir::request::ChatRequest =
+            serde_json::from_str(two_blocks).expect("request");
+        let credentials = Credentials {
+            access_token: None,
+            api_key: Some("key-z".into()),
+            provider_data: Default::default(),
+        };
+        let unsalted = AnthropicCodec
+            .build_request(&CodecInput {
+                request: &request,
+                model: "claude-opus-5-5",
+                credentials: &credentials,
+                request_id: None,
+                auto_cache_enabled: None,
+                max_output_tokens: None,
+                request_started_at: None,
+            })
+            .expect("build");
+        let key = omni_crypto::hex_lower(&Sha256::digest(
+            b"omnigateway:anthropic-identity:key-z".as_slice(),
+        ));
+        let seed = "first-user:read\nthis\n";
+        assert_eq!(
+            header(&unsalted, "X-Claude-Code-Session-Id"),
+            id(&key, &format!("session:{seed}"))
+        );
+        assert_eq!(
+            header(&unsalted, "x-claude-code-prompt-id"),
+            id(&key, &format!("prompt:{seed}:2"))
+        );
+        assert_eq!(
+            header(&unsalted, "x-client-request-id"),
+            id(&key, &format!("request:{seed}:2:3"))
+        );
+    }
+
     /// A salt that is not 64 lowercase hex digits is ignored: the ids fall
     /// back to the secret's hash, as for a credential that stores none.
     #[test]

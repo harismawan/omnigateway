@@ -10,16 +10,19 @@ pub const NAMESPACE_OID: &str = "6ba7b812-9dad-11d1-80b4-00c04fd430c8";
 const WINDOW_END_MS: u64 = 1_790_812_800_000;
 const WINDOW_MS: u64 = 365 * 24 * 60 * 60 * 1000;
 
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+/// `8-4-4-4-12` lowercase hex, written in one pass.
 fn format_uuid(b: &[u8; 16]) -> String {
-    let h = crate::hex_lower(b);
-    format!(
-        "{}-{}-{}-{}-{}",
-        &h[0..8],
-        &h[8..12],
-        &h[12..16],
-        &h[16..20],
-        &h[20..32]
-    )
+    let mut out = String::with_capacity(36);
+    for (i, byte) in b.iter().enumerate() {
+        if matches!(i, 4 | 6 | 8 | 10) {
+            out.push('-');
+        }
+        out.push(char::from(HEX[usize::from(byte >> 4)]));
+        out.push(char::from(HEX[usize::from(byte & 0xf)]));
+    }
+    out
 }
 
 fn with_version(bytes: &[u8], version: u8) -> [u8; 16] {
@@ -127,6 +130,62 @@ pub fn keyed(salt: Option<&str>, seed: &str) -> String {
     crate::hex_lower(&mac.finalize().into_bytes())
 }
 
+/// [`keyed`] under one salt for several seeds: the HMAC key schedule runs once
+/// and every seed starts from a copy of it. Holds key material: build one per
+/// request, never keep it beyond.
+#[derive(Clone)]
+pub struct Keyed(Option<Hmac<Sha256>>);
+
+impl Keyed {
+    /// `None`, like a key HMAC refuses, leaves seeds unkeyed, as [`keyed`] does.
+    pub fn new(salt: Option<&str>) -> Self {
+        Self(salt.and_then(|s| Hmac::<Sha256>::new_from_slice(s.as_bytes()).ok()))
+    }
+
+    /// `keyed(salt, seed)`.
+    pub fn hex(&self, seed: &str) -> String {
+        match &self.0 {
+            Some(mac) => {
+                let mut mac = mac.clone();
+                mac.update(seed.as_bytes());
+                crate::hex_lower(&mac.finalize().into_bytes())
+            }
+            None => seed.to_owned(),
+        }
+    }
+
+    /// `uuid_v4_from(&keyed(salt, seed))` for the seed `parts` concatenated,
+    /// without building the seed or the keyed hex as strings.
+    pub fn uuid_v4(&self, parts: &[&str]) -> String {
+        let mut digest = Sha256::new();
+        match &self.0 {
+            Some(mac) => {
+                let mut mac = mac.clone();
+                for part in parts {
+                    mac.update(part.as_bytes());
+                }
+                let mut hex = [0u8; 64];
+                for (pair, byte) in hex
+                    .as_chunks_mut::<2>()
+                    .0
+                    .iter_mut()
+                    .zip(mac.finalize().into_bytes())
+                {
+                    pair[0] = HEX[usize::from(byte >> 4)];
+                    pair[1] = HEX[usize::from(byte & 0xf)];
+                }
+                digest.update(hex);
+            }
+            None => {
+                for part in parts {
+                    digest.update(part.as_bytes());
+                }
+            }
+        }
+        format_uuid(&with_version(&digest.finalize(), 4))
+    }
+}
+
 /// Codex's per-thread namespace: UUIDv5 of the thread id under `NAMESPACE_OID`.
 pub fn prefix_namespace(thread_id: &str) -> String {
     uuid_v5(NAMESPACE_OID, thread_id)
@@ -146,5 +205,64 @@ mod random_tests {
                 .all(|b| b == b'-' || b.is_ascii_hexdigit() && !b.is_ascii_uppercase())
         );
         assert_ne!(a, super::random_uuid_v4());
+    }
+}
+
+#[cfg(test)]
+mod keyed_tests {
+    use super::{Keyed, keyed, uuid_v4_from, uuid_v5};
+
+    /// Computed outside this crate (Python `hmac`, `hashlib`, `uuid`).
+    #[test]
+    fn derived_ids_match_independent_vectors() {
+        let seed = "session:conversation:c1";
+        let mac = "32de69327eb88ca12c9824b279c8a3d5b46962ee921800ef888628037ea41e3e";
+        assert_eq!(keyed(Some("salt-1"), seed), mac);
+        assert_eq!(uuid_v4_from(mac), "115cab9a-aac1-441b-a3e0-ad11289a5cc6");
+        assert_eq!(
+            uuid_v4_from("plain seed"),
+            "77141ba1-e41d-44d7-a124-559f2524f38d"
+        );
+        assert_eq!(
+            uuid_v5(super::NAMESPACE_OID, "thread-1"),
+            "292a7f83-2e49-551f-82c0-9bee97237bc0"
+        );
+        let keyed = Keyed::new(Some("salt-1"));
+        assert_eq!(keyed.hex(seed), mac);
+        assert_eq!(
+            keyed.uuid_v4(&["session:", "conversation:", "c1"]),
+            "115cab9a-aac1-441b-a3e0-ad11289a5cc6"
+        );
+        assert_eq!(
+            Keyed::new(None).uuid_v4(&["plain", " ", "seed"]),
+            "77141ba1-e41d-44d7-a124-559f2524f38d"
+        );
+    }
+
+    /// One `Keyed` asked for several seeds in turn gives what a fresh
+    /// [`keyed`] gives for each: no seed leaks into the next.
+    #[test]
+    fn a_shared_key_schedule_matches_keyed_seed_after_seed() {
+        let long = "x".repeat(200);
+        let salts = [None, Some(""), Some("s"), Some(&*long)];
+        let seeds: [&[&str]; 5] = [
+            &["session:", "first-user:hi\n"],
+            &["prompt:", "first-user:hi\n", ":", "2"],
+            &[],
+            &["", "a", ""],
+            &[&long, "é", &long],
+        ];
+        for salt in salts {
+            let shared = Keyed::new(salt);
+            for parts in seeds {
+                let seed = parts.concat();
+                assert_eq!(shared.hex(&seed), keyed(salt, &seed), "{salt:?} {seed}");
+                assert_eq!(
+                    shared.uuid_v4(parts),
+                    uuid_v4_from(&keyed(salt, &seed)),
+                    "{salt:?} {seed}"
+                );
+            }
+        }
     }
 }
