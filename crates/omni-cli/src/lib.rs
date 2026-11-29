@@ -6,10 +6,6 @@ mod date;
 mod output;
 mod registry;
 mod service;
-use commands::{
-    credentials, database, health, models, mutations, oauth, observability, password, settings,
-    setup, status,
-};
 use std::{io::IsTerminal, process::ExitCode};
 
 pub fn run(argv: Vec<String>) -> ExitCode {
@@ -55,34 +51,34 @@ pub fn run(argv: Vec<String>) -> ExitCode {
                     {
                         return Err((2, "snapshot id is required".into()));
                     }
-                    database::run(&command, &flags, &positional).map_err(|e| (1, e))
+                    commands::database::run(&command, &flags, &positional).map_err(|e| (1, e))
                 } else if command == "status" {
-                    status::run(&flags).map_err(|e| (1, e))
+                    commands::status::run(&flags).map_err(|e| (1, e))
                 } else if command == "health" {
-                    health::run(&flags).map_err(|e| (1, e))
+                    commands::health::run(&flags).map_err(|e| (1, e))
                 } else if service::owns(&command) {
                     service::run(&command, &flags)
                 } else if command == "admin-set-password" {
-                    password::run(&flags).map_err(|e| (1, e))
+                    commands::password::run(&flags).map_err(|e| (1, e))
                 } else if command.starts_with("setup-") {
-                    setup::run(&command, &flags).map_err(|e| (1, e))
+                    commands::setup::run(&command, &flags).map_err(|e| (1, e))
                 } else if command.starts_with("models-") {
-                    models::run(&command, &flags, &positional, &allow)
+                    commands::models::run(&command, &flags, &positional, &allow)
                 } else if command.starts_with("credentials-") {
-                    credentials::run(&command, &flags, &positional)
+                    commands::credentials::run(&command, &flags, &positional)
                 } else if command == "connect" {
-                    oauth::connect(&flags, &positional)
+                    commands::oauth::connect(&flags, &positional)
                 } else if command.starts_with("settings-") {
-                    settings::run(&command, &flags, &positional)
-                } else if observability::owns(&command) {
-                    observability::run(&command, &flags, &positional)
+                    commands::settings::run(&command, &flags, &positional)
+                } else if commands::observability::owns(&command) {
+                    commands::observability::run(&command, &flags, &positional)
                 } else {
-                    mutations::run(&command, &flags, &positional, &allow)
+                    commands::mutations::run(&command, &flags, &positional, &allow)
                 }
             });
         return match result {
             Ok(out) => {
-                if !observability::owns(&command) && !service::owns(&command) {
+                if !commands::observability::owns(&command) && !service::owns(&command) {
                     println!("{out}");
                 }
                 if command.starts_with("setup-")
@@ -109,7 +105,7 @@ pub fn run(argv: Vec<String>) -> ExitCode {
                         .map(|(_, u, _)| *u);
                     eprintln!(
                         "usage: omni {}",
-                        usage.unwrap_or_else(|| mutations::usage(&command))
+                        usage.unwrap_or_else(|| commands::mutations::usage(&command))
                     );
                 }
                 ExitCode::from(code)

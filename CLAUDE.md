@@ -114,9 +114,6 @@ pinned by `test/lib/domain.test.ts` on the Rust cases:
     `guards_admit_exactly_their_principals`, `routes_match_elysia_s_table`.
 15. Layout: modules live in area folders; a crate's `src/` root holds only its entry points and a
     fixed allowlist. Pin: `omni-gateway/tests/layout.rs`.
-    - `omni-gateway`: `api/`, `http/`, `inference/`, `push/`, `oauth/`, `runtime/`, `observability/`
-    - `omni-control`: `keys/`, `models/`, `quota/`, `database/`, `settings/`, `logs/`, `support/`
-    - `omni-cli`: `commands/`, `service/`
 
 ## Performance
 
