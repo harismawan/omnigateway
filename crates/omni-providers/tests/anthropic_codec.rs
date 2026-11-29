@@ -438,3 +438,99 @@ fn fingerprint_hook_preserves_hints_and_only_matches_http_400() {
             .is_none()
     );
 }
+
+mod body_order {
+    use omni_providers::anthropic::codec::AnthropicCodec;
+    use omni_providers::codec::{CodecInput, Credentials, ProviderCodec};
+    use serde_json::json;
+
+    /// The top-level keys of the body built for `request`, as sent.
+    fn keys(request: serde_json::Value) -> (Vec<String>, serde_json::Value) {
+        let request: omni_ir::request::ChatRequest =
+            serde_json::from_value(request).expect("request");
+        let credentials = Credentials {
+            access_token: None,
+            api_key: Some("k".into()),
+            provider_data: Default::default(),
+        };
+        let built = AnthropicCodec
+            .build_request(&CodecInput {
+                request: &request,
+                model: "claude-opus-5-5",
+                credentials: &credentials,
+                request_id: Some("r1"),
+                auto_cache_enabled: None,
+                max_output_tokens: None,
+                request_started_at: None,
+            })
+            .expect("build");
+        let body: serde_json::Value = serde_json::from_str(&built.request.body).expect("json");
+        // Written once each: a repeated key would parse away.
+        assert_eq!(omni_ir::jsjson::to_string(&body), built.request.body);
+        let keys = body.as_object().expect("object").keys().cloned().collect();
+        (keys, body)
+    }
+
+    /// The client's leading keys come first in its order; the rest keep the
+    /// order assembly gave them (`stop_sequences` where the encoder wrote it,
+    /// a vendor key replacing it in place, then new vendor keys in bag order).
+    #[test]
+    fn listed_keys_lead_and_the_rest_keep_their_order() {
+        let (keys, body) = keys(json!({
+            "model": "m", "stream": false, "temperature": 0.5, "stopSequences": ["X"],
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
+            "reasoning": {"mode": "adaptive", "effort": "high"},
+            "vendor": {"anthropic": {
+                "zz": 1, "top_k": 5, "context_management": {"edits": [{"type": "x"}]},
+                "stop_sequences": ["Y"], "metadata": {"user_id": "u"}
+            }}
+        }));
+        assert_eq!(
+            keys,
+            [
+                "model",
+                "messages",
+                "system",
+                "metadata",
+                "max_tokens",
+                "temperature",
+                "thinking",
+                "context_management",
+                "output_config",
+                "stream",
+                "stop_sequences",
+                "zz",
+                "top_k"
+            ]
+        );
+        assert_eq!(body["stop_sequences"], json!(["Y"]));
+        assert_eq!(body["stream"], json!(true));
+    }
+
+    /// Array-index keys enumerate before every other key, ascending by
+    /// value, as `JSON.stringify` writes any object.
+    #[test]
+    fn array_index_keys_enumerate_first_ascending() {
+        let (keys, body) = keys(json!({
+            "model": "m", "stream": true,
+            "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}],
+            "vendor": {"anthropic": {"zz": 1, "10": "ten", "2": "two", "02": "pad", "0": "zero"}}
+        }));
+        assert_eq!(
+            keys,
+            [
+                "0",
+                "2",
+                "10",
+                "model",
+                "messages",
+                "system",
+                "max_tokens",
+                "stream",
+                "zz",
+                "02"
+            ]
+        );
+        assert_eq!(body["10"], json!("ten"));
+    }
+}

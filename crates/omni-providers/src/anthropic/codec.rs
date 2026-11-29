@@ -194,28 +194,10 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         };
         protocol.push(("anthropic-beta".into(), value));
     }
-    let mut body = body.as_object_mut().map(std::mem::take).expect("body");
-    let mut ordered = Map::new();
-    for key in [
-        "model",
-        "messages",
-        "system",
-        "tools",
-        "tool_choice",
-        "metadata",
-        "max_tokens",
-        "temperature",
-        "thinking",
-        "context_management",
-        "output_config",
-        "stream",
-    ] {
-        if let Some(v) = body.shift_remove(key) {
-            omni_ir::deep::insert(&mut ordered, key.into(), v);
-        }
-    }
-    ordered.extend(body);
-    let json = omni_ir::jsjson::to_string(&Value::Object(ordered));
+    let json = match body.as_object() {
+        Some(body) => write_body(body),
+        None => omni_ir::jsjson::to_string(&body),
+    };
     let json = if review {
         json
     } else {
@@ -234,4 +216,57 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<ToolCloak>, Gate
         degradations: notes,
         cloaked_tools: count,
     })
+}
+
+/// The body's leading keys, in the client's order.
+const KEY_ORDER: [&str; 12] = [
+    "model",
+    "messages",
+    "system",
+    "tools",
+    "tool_choice",
+    "metadata",
+    "max_tokens",
+    "temperature",
+    "thinking",
+    "context_management",
+    "output_config",
+    "stream",
+];
+
+/// `JSON.stringify` of `body` rebuilt as [`KEY_ORDER`]'s keys followed by the
+/// rest in their order, written straight from `body`. As in any JS object,
+/// array-index keys (a vendor bag's `"0"`) still enumerate first, ascending.
+fn write_body(body: &Map<String, Value>) -> String {
+    use omni_ir::jsjson::{array_index, write_str, write_value};
+    let mut indexed: Vec<(u32, &str, &Value)> = body
+        .iter()
+        .filter_map(|(k, v)| array_index(k).map(|i| (i, k.as_str(), v)))
+        .collect();
+    indexed.sort_unstable_by_key(|(i, _, _)| *i);
+    let listed = KEY_ORDER
+        .iter()
+        .filter_map(|&k| body.get(k).map(|v| (k, v)));
+    let rest = body
+        .iter()
+        .map(|(k, v)| (k.as_str(), v))
+        .filter(|(k, _)| !KEY_ORDER.contains(k) && array_index(k).is_none());
+    let mut out = String::with_capacity(256);
+    out.push('{');
+    for (n, (k, v)) in indexed
+        .into_iter()
+        .map(|(_, k, v)| (k, v))
+        .chain(listed)
+        .chain(rest)
+        .enumerate()
+    {
+        if n > 0 {
+            out.push(',');
+        }
+        write_str(k, &mut out);
+        out.push(':');
+        write_value(v, &mut out);
+    }
+    out.push('}');
+    out
 }
