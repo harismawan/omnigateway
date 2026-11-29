@@ -8,6 +8,8 @@ no test holds it; add one when you touch it. Update every doc a change touches.
 ## Scope
 
 Self-hosted AI gateway: Rust workspace (`crates/`, one binary) + React/Bun console it serves.
+**Performance is the product**: the gateway's own overhead per request is kept minimal (see
+Performance below).
 
 - `omni-gateway`: `omnigateway` binary — hyper server, auth, dispatch, egress, `/api/*`, push
   socket, loops, shutdown; runs the CLI when invoked as `omni` / `omnigateway omni …`
@@ -107,6 +109,17 @@ pinned by `test/lib/domain.test.ts` on the Rust cases:
     `machine` session reads as none. One guard per route (`require_admin`/`_reader`/`_client`);
     mutations, snapshot download, `/api/connect/*`, request bodies are admin-only. Pins:
     `guards_admit_exactly_their_principals`, `routes_match_elysia_s_table`.
+
+## Performance
+
+- The request path (ingress, dispatch, codec `build_request`, `http/wire.rs`, stream decode and
+  egress) runs per request or per event: no per-request rebuilding of constant data (cache what
+  the process captured once), no deep clone to hash or reorder, no scan per byte or per header
+  that a single pass or `memchr` can replace, nothing that grows faster than the body.
+- A change to that path reports its cost against `main`: `provider_pipeline_perf` (stream, per
+  event) and `scripts/bench-rounds.sh` + `bench-compare.ts` (whole gateway, per request; method in
+  `docs/benchmarks/provider-matrix.md`). A fingerprint or feature that adds per-request work says
+  how much. Pin for the signing hot spot: `omni-crypto/tests/cch_cost.rs`.
 
 ## Adding a provider
 

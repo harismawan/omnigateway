@@ -13,6 +13,11 @@ It runs as one process on a local SQLite file by default, scales out onto
 Postgres and Redis when you need a fleet, and never logs the contents of your
 prompts or replies.
 
+It is built for performance: a gateway sits on every request, so OmniGateway keeps its own
+overhead to a minimum — a native Rust binary, responses streamed event by event, and every change
+to the request path measured against the current `main`
+([benchmarks](docs/benchmarks/provider-matrix.md)).
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/harismawan/omnigateway/main/install.sh | sh
 ```
