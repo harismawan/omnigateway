@@ -1,8 +1,8 @@
 //! Local socket delivery and fleet fanout. Publishers attach here, never to HTTP dispatch.
 use crate::{
-    server::{App, Body},
-    stream::{self, Ring},
-    stream_codec::{self, Codec, Event},
+    http::server::{App, Body},
+    push::codec::{self, Codec, Event},
+    push::protocol::{self, Ring},
 };
 use hyper::{Request, Response, body::Incoming};
 use serde_json::{Value, json};
@@ -21,8 +21,8 @@ use tokio::{
 
 pub struct Hub {
     tasks: Mutex<Vec<tokio::task::JoinHandle<()>>>,
-    pub console: crate::console::Source,
-    pub(crate) console_fleet: Option<crate::console::Fleet>,
+    pub console: crate::observability::console::Source,
+    pub(crate) console_fleet: Option<crate::observability::console::Fleet>,
     fleet: Option<Fanout>,
     subscribers: [AtomicUsize; RESOURCE_TOPICS.len()],
     state: Arc<Mutex<State>>,
@@ -58,7 +58,7 @@ impl Default for Hub {
     fn default() -> Self {
         Self {
             tasks: Mutex::default(),
-            console: crate::console::Source::resolve(),
+            console: crate::observability::console::Source::resolve(),
             console_fleet: None,
             fleet: None,
             subscribers: std::array::from_fn(|_| AtomicUsize::new(0)),
@@ -74,7 +74,7 @@ impl Default for Hub {
 impl Hub {
     pub(crate) fn single(node: &str) -> Arc<Self> {
         let mut hub = Self::default();
-        hub.console_fleet = Some(crate::console::Fleet::new(
+        hub.console_fleet = Some(crate::observability::console::Fleet::new(
             Arc::new(omni_coord::MemoryCoord::default()),
             node.into(),
             hub.console.clone(),
@@ -84,7 +84,7 @@ impl Hub {
 
     pub(crate) fn with_console_fleet(coord: Arc<dyn omni_coord::Coord>, node: &str) -> Arc<Self> {
         let mut hub = Self::default();
-        hub.console_fleet = Some(crate::console::Fleet::new(
+        hub.console_fleet = Some(crate::observability::console::Fleet::new(
             coord.clone(),
             node.into(),
             hub.console.clone(),
@@ -467,7 +467,7 @@ impl Hub {
         self.message_topic(id, kind, raw, None)
     }
     fn message_topic(&self, id: u64, kind: &str, raw: Value, units: Option<&[u16]>) -> Vec<String> {
-        let frame = stream::parse_client_frame(&raw);
+        let frame = protocol::parse_client_frame(&raw);
         if frame.is_null() {
             return vec!["{\"type\":\"error\",\"message\":\"malformed frame\"}".into()];
         }
@@ -483,7 +483,7 @@ impl Hub {
         result.insert("type".into(), json!("ack"));
         result.insert("topic".into(), json!(topic));
         let mut state = self.state.lock().expect("stream state");
-        let error = if !stream::authorised(kind, topic) {
+        let error = if !protocol::authorised(kind, topic) {
             Some("not permitted")
         } else if frame["type"] == "send" {
             Some("topic is read-only")
@@ -517,7 +517,7 @@ impl Hub {
             result.insert("type".into(), json!("error"));
             result.insert("message".into(), json!(error));
         }
-        let mut out = vec![stream::encode(&Value::Object(result))];
+        let mut out = vec![protocol::encode(&Value::Object(result))];
         if error.is_none()
             && frame["type"] == "subscribe"
             && let Some(since) = frame["sinceSeq"].as_f64()
@@ -531,12 +531,12 @@ impl Hub {
                 state.ring.since(topic, since)
             };
             if slice["kind"] == "gap" {
-                out.push(stream::encode(
+                out.push(protocol::encode(
                     &json!({"type":"gap","topic":topic,"seq":slice["seq"]}),
                 ));
             } else if let Some(frames) = slice["frames"].as_array() {
                 for item in frames {
-                    out.push(stream::encode(&json!({"type":"event","topic":topic,"seq":item["seq"],"payload":item["payload"]})));
+                    out.push(protocol::encode(&json!({"type":"event","topic":topic,"seq":item["seq"],"payload":item["payload"]})));
                 }
             }
         }
@@ -555,7 +555,7 @@ fn deliver(state: &mut State, topic: &str, payload: Value, seq: Option<f64>) {
         let seq = state.ring.push(topic, payload.clone(), seq);
         json!({"type":"event","topic":topic,"seq":seq,"payload":payload})
     };
-    let wire = stream::encode(&frame);
+    let wire = protocol::encode(&frame);
     let topic_key: Vec<u16> = topic.encode_utf16().collect();
     for entry in state
         .sockets
@@ -584,7 +584,7 @@ fn drain(
         let Some(wire) = entry.queue.pop_front() else {
             break;
         };
-        let bytes = stream_codec::encode(1, wire.as_bytes());
+        let bytes = codec::encode(1, wire.as_bytes());
         let len = bytes.len();
         buffered.fetch_add(len, Relaxed);
         if tx.try_send((bytes, len)).is_err() {
@@ -694,8 +694,8 @@ impl Hub {
 }
 
 fn upgrade_principal(
-    result: Result<Option<crate::admin_auth::Principal>, crate::admin_auth::AuthError>,
-) -> Result<crate::admin_auth::Principal, Box<Response<Body>>> {
+    result: Result<Option<crate::api::auth::Principal>, crate::api::auth::AuthError>,
+) -> Result<crate::api::auth::Principal, Box<Response<Body>>> {
     use omni_ir::error::ErrorCode;
     match result {
         Ok(Some(p)) => Ok(p),
@@ -732,7 +732,7 @@ pub async fn route(app: Arc<App>, mut req: Request<Incoming>) -> Response<Body> 
             None,
         );
     }
-    let cookie = crate::api::read_cookie(req.headers(), crate::admin_auth::ADMIN_COOKIE);
+    let cookie = crate::api::read_cookie(req.headers(), crate::api::auth::ADMIN_COOKIE);
     if cookie.is_some() && req.headers().contains_key("authorization") {
         return crate::api::error_response(ErrorCode::Auth, "present one credential, not two");
     }
@@ -758,7 +758,7 @@ pub async fn route(app: Arc<App>, mut req: Request<Incoming>) -> Response<Body> 
         return Response::builder()
             .status(400)
             .header("content-type", "text/plain;charset=utf-8")
-            .body(crate::server::full("Expected a websocket connection"))
+            .body(crate::http::server::full("Expected a websocket connection"))
             .expect("bad upgrade");
     };
     if req
@@ -770,12 +770,12 @@ pub async fn route(app: Arc<App>, mut req: Request<Incoming>) -> Response<Body> 
             .status(426)
             .header("sec-websocket-version", "13")
             .header("connection", "close")
-            .body(crate::server::full(""))
+            .body(crate::http::server::full(""))
             .expect("bad version");
         response.extensions_mut().insert(crate::api::NoDate);
         return response;
     }
-    let accept = stream_codec::accept(key);
+    let accept = codec::accept(key);
     let protocol = req
         .headers()
         .get("sec-websocket-protocol")
@@ -815,7 +815,7 @@ pub async fn route(app: Arc<App>, mut req: Request<Incoming>) -> Response<Body> 
         response = response.header("sec-websocket-protocol", protocol);
     }
     response
-        .body(crate::server::full(""))
+        .body(crate::http::server::full(""))
         .expect("upgrade response")
 }
 
@@ -843,7 +843,7 @@ async fn run(
         }
         drop(writer.shutdown().await);
     });
-    let mut codec = Codec::new(stream_codec::MAX_PAYLOAD);
+    let mut codec = Codec::new(codec::MAX_PAYLOAD);
     let mut buf = [0; 8192];
     // The registry timer starts at application construction, not socket open.
     // Every socket therefore shares the same phase, including revalidation.
@@ -873,7 +873,7 @@ async fn run(
                 hub.report_drops();
                 // The pong deadline has millisecond precision.
                 if last_pong.elapsed().as_millis()>60_000 {close=Some((1001,"pong deadline"));break;}
-                if tx.try_send((stream_codec::encode(9,b""),0)).is_err(){close=Some((1001,"ping failed"));break;}
+                if tx.try_send((codec::encode(9,b""),0)).is_err(){close=Some((1001,"ping failed"));break;}
                 if validation.is_some() && validation_started.elapsed()>=Duration::from_secs(60) { validation.take().expect("validation").abort(); }
                 if validation.is_none(){ let verify=verify.clone(); let token=token.clone(); validation_started=Instant::now(); validation=Some(tokio::spawn(async move{ verify(token).await })); }
             }
@@ -887,14 +887,14 @@ async fn run(
                 loop {
                     let event=match codec.next_event(){Ok(Some(e))=>e,Ok(None)=>break,Err(code)=>{close=Some((code,if code==1009 {"Received too big message"} else {codec.error_reason}));break 'connection;}};
                     let wire=match event {
-                        Event::Ping(p)=>Some(stream_codec::encode(10,&p)),
+                        Event::Ping(p)=>Some(codec::encode(10,&p)),
                         // No registry pong is recorded, even for a compliant
                         // client: the pong path never looks up the registry
                         // entry. A kept wire behavior.
                         Event::Pong(_)=>None,
-                        Event::Close(p)=>{drop(tx.send((stream_codec::encode(8,&p),0)).await);break 'connection;},
-                        Event::Text(text)=>{for wire in hub.text_message(id,kind,&text){if tx.send((stream_codec::encode(1,wire.as_bytes()),0)).await.is_err(){break 'connection;}} None},
-                        Event::Binary(_)=>Some(stream_codec::encode(1,b"{\"type\":\"error\",\"message\":\"malformed frame\"}")),
+                        Event::Close(p)=>{drop(tx.send((codec::encode(8,&p),0)).await);break 'connection;},
+                        Event::Text(text)=>{for wire in hub.text_message(id,kind,&text){if tx.send((codec::encode(1,wire.as_bytes()),0)).await.is_err(){break 'connection;}} None},
+                        Event::Binary(_)=>Some(codec::encode(1,b"{\"type\":\"error\",\"message\":\"malformed frame\"}")),
                     };
                     if let Some(wire)=wire && tx.send((wire,0)).await.is_err(){break 'connection;}
                 }
@@ -908,7 +908,7 @@ async fn run(
     if let Some((code, reason)) = close {
         let mut payload = code.to_be_bytes().to_vec();
         payload.extend_from_slice(reason.as_bytes());
-        drop(tx.try_send((stream_codec::encode(8, &payload), 0)));
+        drop(tx.try_send((codec::encode(8, &payload), 0)));
     }
     drop(tx);
     if tokio::time::timeout(Duration::from_secs(1), &mut writer)
@@ -963,7 +963,7 @@ mod tests {
             return;
         };
         let coord_a = Arc::new(RedisCoord::connect(&url, Default::default()).await.unwrap());
-        let node = crate::clock::uuid_v4();
+        let node = crate::runtime::clock::uuid_v4();
         let topic = format!("stream:console:{node}");
         let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
         let watched = node.clone();
@@ -988,7 +988,7 @@ mod tests {
         // B missed the original declaration. Its hello makes the existing
         // owner resend, so the topic resolves without a local console source.
         let coord_b = Arc::new(RedisCoord::connect(&url, Default::default()).await.unwrap());
-        let b = Hub::with_console_fleet(coord_b.clone(), &crate::clock::uuid_v4());
+        let b = Hub::with_console_fleet(coord_b.clone(), &crate::runtime::clock::uuid_v4());
         tokio::time::timeout(Duration::from_secs(2), async {
             while !b.state.lock().unwrap().declared.contains(&topic) {
                 tokio::time::sleep(Duration::from_millis(10)).await;
@@ -1063,10 +1063,10 @@ mod tests {
                 .unwrap(),
         );
         assert!(b_coord.remote().listening());
-        let node = crate::clock::uuid_v4();
+        let node = crate::runtime::clock::uuid_v4();
         let topic = format!("stream:console:{node}");
         let a = Hub::with_console_fleet(a_coord.clone(), &node);
-        let peer = crate::clock::uuid_v4();
+        let peer = crate::runtime::clock::uuid_v4();
         let (tx, mut rx) = tokio::sync::mpsc::channel(8);
         let watched = topic.clone();
         let watched_peer = peer.clone();
@@ -1202,7 +1202,7 @@ mod tests {
     }
     #[tokio::test(start_paused = true)]
     async fn expired_session_upgrade_and_next_shared_heartbeat() {
-        use crate::admin_auth::{AdminAuth, Clock, MemoryKv, SessionKv};
+        use crate::api::auth::{AdminAuth, Clock, MemoryKv, SessionKv};
         use std::sync::atomic::{AtomicI64, Ordering::SeqCst};
         let dir = tempfile::tempdir().unwrap();
         let store = omni_store::SqliteStore::open(dir.path().join("auth.db"), 0).unwrap();

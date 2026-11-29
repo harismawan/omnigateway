@@ -42,8 +42,8 @@ use omni_store::{AuthType, BreakerState, Credential, CredentialHealth, Secret, T
 
 use omni_gateway_core::snapshot::SnapshotHolder;
 
-use crate::load::{LoadRegistry, LoadSlot, Probes};
-use crate::price::price_of;
+use crate::inference::load::{LoadRegistry, LoadSlot, Probes};
+use crate::inference::price::price_of;
 
 // Erase provider-specific send futures before entering the dispatch state
 // machine, so each adapter shares a single bounded await slot.
@@ -165,7 +165,7 @@ pub type EventsStream = Pin<Box<dyn Stream<Item = Result<StreamEvent, GatewayErr
 
 /// What every dispatch shares: one per process.
 pub struct Deps {
-    pub refresher: Arc<crate::refresh::Refresher>,
+    pub refresher: Arc<crate::oauth::refresh::Refresher>,
     pub http: Arc<dyn HttpClient>,
     pub writer: WriterHandle,
     pub holder: Arc<SnapshotHolder>,
@@ -178,7 +178,7 @@ pub struct Deps {
     pub health: Arc<HealthOverlay>,
     pub shared_health: Option<omni_store::writer::HealthHandle>,
     /// `/metrics` series (off unless `OMNI_METRICS_TOKEN` is set).
-    pub telemetry: Arc<crate::telemetry::Telemetry>,
+    pub telemetry: Arc<crate::observability::telemetry::Telemetry>,
     pub now: fn() -> i64,
     pub rand: fn() -> f64,
 }
@@ -202,7 +202,7 @@ impl Deps {
     }
 }
 
-pub use crate::overlay::HealthOverlay;
+pub use crate::inference::overlay::HealthOverlay;
 
 impl std::fmt::Debug for Deps {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -675,11 +675,11 @@ pub fn dispatch_with_options(
             started_at,
             started_at,
             (deps.now)(),
-            crate::otlp::Attrs {
+            crate::observability::otlp::Attrs {
                 candidates: Some(candidates.len()),
                 chosen_provider: candidates.first().map(|c| c.target.provider.clone()),
                 chosen_model: candidates.first().map(|c| c.target.model.clone()),
-                ..crate::otlp::Attrs::default()
+                ..crate::observability::otlp::Attrs::default()
             },
         );
     }
@@ -816,10 +816,10 @@ fn run(mut s: RunState) -> EventsStream {
             let i = attempts;
             attempts += 1;
             let trace = deps.telemetry.trace(&rid);
-            let attempt_span = trace.as_ref().map(|t| crate::otlp::Trace::attempt(t, s.started_at, now(), crate::otlp::Attrs {
+            let attempt_span = trace.as_ref().map(|t| crate::observability::otlp::Trace::attempt(t, s.started_at, now(), crate::observability::otlp::Attrs {
                 attempt: Some(i + 1), provider: Some(c.target.provider.clone()),
                 model: Some(c.target.model.clone()), credential_id: Some(c.credential.id.clone()),
-                ..crate::otlp::Attrs::default()
+                ..crate::observability::otlp::Attrs::default()
             }, now));
             {
                 let mut l = lock(&log);

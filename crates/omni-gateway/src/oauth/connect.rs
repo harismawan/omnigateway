@@ -1,7 +1,7 @@
 //! Browser OAuth with expiring coordinator pending state.
 use crate::{
     api::{ApiError, json_ok, read_json, require_admin},
-    server::{App, Body},
+    http::server::{App, Body},
 };
 use hyper::{Request, Response, body::Incoming};
 use omni_control::settings::value::{get, trim_units};
@@ -67,7 +67,7 @@ impl ConnectFlows {
     }
     async fn poll(
         self: &Arc<Self>,
-        host: Arc<crate::refresh::Refresher>,
+        host: Arc<crate::oauth::refresh::Refresher>,
         holder: Arc<omni_gateway_core::snapshot::SnapshotHolder>,
         id: String,
     ) -> Result<String> {
@@ -203,13 +203,13 @@ impl ConnectFlows {
             let initial = omni_providers::kimi::oauth::start();
             let device_id = omni_providers::kimi::oauth::minted_device_id(&initial)?;
             let request = omni_providers::kimi::oauth::begin_request(&device_id)?;
-            let mut runner = crate::oauth_runner::ExchangeRunner::new(
+            let mut runner = crate::oauth::runner::ExchangeRunner::new(
                 app.deps.refresher.http.as_ref(),
-                crate::oauth_runner::ExchangeConfig {
+                crate::oauth::runner::ExchangeConfig {
                     provider: "kimi",
                     step: "begin",
                     max_requests: 1,
-                    origins: crate::oauth_runner::Origins::Allowlist(
+                    origins: crate::oauth::runner::Origins::Allowlist(
                         omni_providers::kimi::oauth::AUTH_ORIGINS,
                     ),
                 },
@@ -225,13 +225,13 @@ impl ConnectFlows {
             // Device begin: Kilo mints no client identity and needs no PKCE
             // pair, so the whole start of the flow is this single POST.
             let request = omni_providers::kilo::oauth::begin_request();
-            let mut runner = crate::oauth_runner::ExchangeRunner::new(
+            let mut runner = crate::oauth::runner::ExchangeRunner::new(
                 app.deps.refresher.http.as_ref(),
-                crate::oauth_runner::ExchangeConfig {
+                crate::oauth::runner::ExchangeConfig {
                     provider: "kilo",
                     step: "begin",
                     max_requests: 1,
-                    origins: crate::oauth_runner::Origins::Allowlist(
+                    origins: crate::oauth::runner::Origins::Allowlist(
                         omni_providers::kilo::oauth::AUTH_ORIGINS,
                     ),
                 },
@@ -248,13 +248,13 @@ impl ConnectFlows {
             // Device begin: Muse mints no client identity and needs no PKCE
             // pair, so the whole start of the flow is this single POST.
             let request = omni_providers::muse::oauth::begin_request();
-            let mut runner = crate::oauth_runner::ExchangeRunner::new(
+            let mut runner = crate::oauth::runner::ExchangeRunner::new(
                 app.deps.refresher.http.as_ref(),
-                crate::oauth_runner::ExchangeConfig {
+                crate::oauth::runner::ExchangeConfig {
                     provider: "muse",
                     step: "begin",
                     max_requests: 1,
-                    origins: crate::oauth_runner::Origins::Allowlist(
+                    origins: crate::oauth::runner::Origins::Allowlist(
                         omni_providers::muse::oauth::AUTH_ORIGINS,
                     ),
                 },
@@ -268,13 +268,13 @@ impl ConnectFlows {
         if *provider == "grok" {
             // Discovery first: the authorize URL is published by xAI's OIDC
             // metadata, validated against the x.ai https rule before use.
-            let mut runner = crate::oauth_runner::ExchangeRunner::new(
+            let mut runner = crate::oauth::runner::ExchangeRunner::new(
                 app.deps.refresher.http.as_ref(),
-                crate::oauth_runner::ExchangeConfig {
+                crate::oauth::runner::ExchangeConfig {
                     provider: "grok",
                     step: "start",
                     max_requests: 1,
-                    origins: crate::oauth_runner::Origins::Validator(
+                    origins: crate::oauth::runner::Origins::Validator(
                         &omni_providers::grok::oauth::trusted_origin,
                     ),
                 },
@@ -407,7 +407,7 @@ impl ConnectFlows {
     /// terminal failure consumes it.
     async fn device_complete(
         &self,
-        host: &Arc<crate::refresh::Refresher>,
+        host: &Arc<crate::oauth::refresh::Refresher>,
         holder: &Arc<omni_gateway_core::snapshot::SnapshotHolder>,
         id: &str,
         flow: JsValue,
@@ -502,23 +502,23 @@ fn poll_reply(result: Result<String>) -> Result<String> {
 
 /// Device exchange dispatch: exactly one provider poll per call; the caller
 /// owns the loop and deadline. Each device provider commit adds an arm here
-/// driving its oauth.rs builders through `crate::oauth_runner::ExchangeRunner`.
+/// driving its oauth.rs builders through `crate::oauth::runner::ExchangeRunner`.
 async fn device_exchange(
     provider: &str,
-    host: &crate::refresh::Refresher,
+    host: &crate::oauth::refresh::Refresher,
     pending: &PendingFlow,
     prior: &serde_json::Value,
 ) -> std::result::Result<FlowResult, DeviceError> {
     match provider {
         "kimi" => {
             let (request, device) = omni_providers::kimi::oauth::exchange_request(pending)?;
-            let mut runner = crate::oauth_runner::ExchangeRunner::new(
+            let mut runner = crate::oauth::runner::ExchangeRunner::new(
                 host.http.as_ref(),
-                crate::oauth_runner::ExchangeConfig {
+                crate::oauth::runner::ExchangeConfig {
                     provider: "kimi",
                     step: "exchange",
                     max_requests: 1,
-                    origins: crate::oauth_runner::Origins::Allowlist(
+                    origins: crate::oauth::runner::Origins::Allowlist(
                         omni_providers::kimi::oauth::AUTH_ORIGINS,
                     ),
                 },
@@ -533,13 +533,13 @@ async fn device_exchange(
             let now = (host.now)() as f64;
             let request = omni_providers::kilo::oauth::exchange_request(pending, now)?;
             // Two requests: the poll, then the best-effort organization read.
-            let mut runner = crate::oauth_runner::ExchangeRunner::new(
+            let mut runner = crate::oauth::runner::ExchangeRunner::new(
                 host.http.as_ref(),
-                crate::oauth_runner::ExchangeConfig {
+                crate::oauth::runner::ExchangeConfig {
                     provider: "kilo",
                     step: "exchange",
                     max_requests: 2,
-                    origins: crate::oauth_runner::Origins::Allowlist(
+                    origins: crate::oauth::runner::Origins::Allowlist(
                         omni_providers::kilo::oauth::AUTH_ORIGINS,
                     ),
                 },
@@ -568,13 +568,13 @@ async fn device_exchange(
             // Two requests: the device poll, then the key mint. Only reached
             // once the operator has approved, so a mint failure is a fact
             // about the account rather than a step still in progress.
-            let mut runner = crate::oauth_runner::ExchangeRunner::new(
+            let mut runner = crate::oauth::runner::ExchangeRunner::new(
                 host.http.as_ref(),
-                crate::oauth_runner::ExchangeConfig {
+                crate::oauth::runner::ExchangeConfig {
                     provider: "muse",
                     step: "exchange",
                     max_requests: 2,
-                    origins: crate::oauth_runner::Origins::Allowlist(
+                    origins: crate::oauth::runner::Origins::Allowlist(
                         omni_providers::muse::oauth::AUTH_ORIGINS,
                     ),
                 },
@@ -599,13 +599,13 @@ async fn device_exchange(
             // Five requests at most: the poll, userinfo, endpoint election
             // (enterprise plus the anonymous public fallback) and the signed
             // model list.
-            let mut runner = crate::oauth_runner::ExchangeRunner::new(
+            let mut runner = crate::oauth::runner::ExchangeRunner::new(
                 host.http.as_ref(),
-                crate::oauth_runner::ExchangeConfig {
+                crate::oauth::runner::ExchangeConfig {
                     provider: "qoder",
                     step: "exchange",
                     max_requests: 5,
-                    origins: crate::oauth_runner::Origins::Allowlist(
+                    origins: crate::oauth::runner::Origins::Allowlist(
                         omni_providers::qoder::oauth::AUTH_ORIGINS,
                     ),
                 },
@@ -722,7 +722,7 @@ fn exchange_failure(provider: &str) -> GatewayError {
     )
 }
 async fn finish_exchange(
-    host: Arc<crate::refresh::Refresher>,
+    host: Arc<crate::oauth::refresh::Refresher>,
     holder: Arc<omni_gateway_core::snapshot::SnapshotHolder>,
     flow: JsValue,
     code: String,
@@ -733,7 +733,7 @@ async fn finish_exchange(
         .map_err(|_| internal())?
 }
 async fn complete(
-    host: Arc<crate::refresh::Refresher>,
+    host: Arc<crate::oauth::refresh::Refresher>,
     holder: Arc<omni_gateway_core::snapshot::SnapshotHolder>,
     flow: JsValue,
     code: &str,
@@ -832,18 +832,18 @@ async fn complete(
 /// it published. The state check runs before discovery, so a forged paste
 /// never puts a request on the wire.
 async fn grok_exchange(
-    host: &crate::refresh::Refresher,
+    host: &crate::oauth::refresh::Refresher,
     code: &str,
     pending: &PendingFlow,
 ) -> Result<FlowResult> {
     let raw_code = omni_providers::grok::oauth::pasted_code(code, pending)?;
-    let mut runner = crate::oauth_runner::ExchangeRunner::new(
+    let mut runner = crate::oauth::runner::ExchangeRunner::new(
         host.http.as_ref(),
-        crate::oauth_runner::ExchangeConfig {
+        crate::oauth::runner::ExchangeConfig {
             provider: "grok",
             step: "exchange",
             max_requests: 2,
-            origins: crate::oauth_runner::Origins::Validator(
+            origins: crate::oauth::runner::Origins::Validator(
                 &omni_providers::grok::oauth::trusted_origin,
             ),
         },
@@ -865,7 +865,7 @@ async fn grok_exchange(
 /// Persistence half of a completed exchange, shared by the pkce and device
 /// paths.
 async fn persist_flow_result(
-    host: Arc<crate::refresh::Refresher>,
+    host: Arc<crate::oauth::refresh::Refresher>,
     holder: Arc<omni_gateway_core::snapshot::SnapshotHolder>,
     flow: &JsValue,
     result: FlowResult,
@@ -885,7 +885,10 @@ async fn persist_flow_result(
     }
     let tokens = omni_store::credentials::TokenUpdate {
         access_token: Some(String::from_utf16_lossy(&result.access_token)),
-        refresh_token: result.refresh_token.as_ref().map(crate::refresh::js_text),
+        refresh_token: result
+            .refresh_token
+            .as_ref()
+            .map(crate::oauth::refresh::js_text),
         api_key: result.api_key.as_ref().map(|s| String::from_utf16_lossy(s)),
         id_token: result
             .id_token
@@ -897,7 +900,7 @@ async fn persist_flow_result(
     let email = result
         .account_email
         .as_ref()
-        .map(|v| crate::refresh::email_text(v, host.store.engine()))
+        .map(|v| crate::oauth::refresh::email_text(v, host.store.engine()))
         .transpose()
         .map_err(|_| internal())?;
     let id = reconnect.clone().unwrap_or_else(|| {
@@ -921,7 +924,7 @@ async fn persist_flow_result(
         )
         .await
         .map_err(|_| internal())?;
-    host.routing_committed(crate::routing::RoutingChange::Credential { id: id.clone() });
+    host.routing_committed(crate::runtime::routing::RoutingChange::Credential { id: id.clone() });
     if holder.rebuild_from(host.store.clone()).await.is_err() {
         tracing::warn!(credentialId = %id, "credential snapshot publication failed; retaining previous snapshot");
     }
@@ -936,7 +939,7 @@ async fn persist_flow_result(
 /// Exchange runner limits, applied before transport. The other two providers
 /// retain their existing single-request path, including its byte ordering.
 struct AntigravityExchange<'a> {
-    host: &'a crate::refresh::Refresher,
+    host: &'a crate::oauth::refresh::Refresher,
     sent: usize,
 }
 impl AntigravityExchange<'_> {
@@ -989,7 +992,7 @@ impl AntigravityExchange<'_> {
     }
 }
 async fn antigravity_exchange(
-    host: &crate::refresh::Refresher,
+    host: &crate::oauth::refresh::Refresher,
     code: &str,
     pending: &PendingFlow,
 ) -> Result<omni_providers::oauth::FlowResult> {
@@ -1084,7 +1087,7 @@ mod tests {
                 .await
                 .expect("store"),
         );
-        let host = Arc::new(crate::refresh::Refresher::new(
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
             store.clone(),
             key.clone(),
             Arc::new(ExpiryEndpoint(case.seconds)),
@@ -1155,7 +1158,7 @@ mod tests {
         if case.expired_at_one {
             assert_eq!(ranked.excluded[0].reason, "expired");
         }
-        let sweeper = Arc::new(crate::refresh::Refresher::new(
+        let sweeper = Arc::new(crate::oauth::refresh::Refresher::new(
             store,
             key,
             Arc::new(ExpiryEndpoint(case.seconds)),
@@ -1425,14 +1428,14 @@ mod tests {
             .expect("store"),
         );
         let key = omni_crypto::field::derive_key("test-key");
-        let host = Arc::new(crate::refresh::Refresher::new(
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
             store.clone(),
             key.clone(),
             Arc::new(Scripted {
                 status: 200,
                 body: r#"{"access_token":"a","refresh_token":"r","expires_in":3600}"#,
             }),
-            crate::clock::now_ms,
+            crate::runtime::clock::now_ms,
         ));
         let holder = Arc::new(
             omni_gateway_core::snapshot::SnapshotHolder::build(
@@ -1532,11 +1535,11 @@ mod tests {
             entered: tokio::sync::Notify::new(),
             release: tokio::sync::Notify::new(),
         });
-        let host = Arc::new(crate::refresh::Refresher::new(
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
             store.clone(),
             key.clone(),
             http.clone(),
-            crate::clock::now_ms,
+            crate::runtime::clock::now_ms,
         ));
         let flow = parse_js(r#"{"provider":"anthropic","label":"survivor","pending":{"verifier":"v","challenge":"c","state":"s","redirectUri":""}}"#).expect("flow");
         let flows = Arc::new(ConnectFlows::default());
@@ -1615,11 +1618,11 @@ mod tests {
             )
             .expect("snapshot"),
         );
-        let host = Arc::new(crate::refresh::Refresher::new(
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
             Arc::new(store),
             omni_crypto::field::derive_key("test-key"),
             http.clone(),
-            crate::clock::now_ms,
+            crate::runtime::clock::now_ms,
         ));
         let flows = Arc::new(ConnectFlows::default());
         flows.coord.kv_set("oauth:pending:test",r#"{"provider":"openai","label":"test","pending":{"verifier":"v","challenge":"c","state":"s","redirectUri":"http://localhost:1455/auth/callback"}}"#,600_000).await.expect("put");
@@ -1639,18 +1642,18 @@ mod tests {
     /// dispatch arm: the fake HttpClient's answer decides pending / terminal /
     /// success, so the device machinery is exercised without a real provider.
     pub(super) async fn device_fixture(
-        host: &crate::refresh::Refresher,
+        host: &crate::oauth::refresh::Refresher,
         pending: &PendingFlow,
         prior: &serde_json::Value,
     ) -> std::result::Result<FlowResult, DeviceError> {
         let _ = pending;
-        let mut runner = crate::oauth_runner::ExchangeRunner::new(
+        let mut runner = crate::oauth::runner::ExchangeRunner::new(
             host.http.as_ref(),
-            crate::oauth_runner::ExchangeConfig {
+            crate::oauth::runner::ExchangeConfig {
                 provider: "device-fixture",
                 step: "exchange",
                 max_requests: 1,
-                origins: crate::oauth_runner::Origins::Allowlist(&["https://device.fixture"]),
+                origins: crate::oauth::runner::Origins::Allowlist(&["https://device.fixture"]),
             },
         );
         let response = runner
@@ -1709,7 +1712,7 @@ mod tests {
         http: Arc<dyn omni_providers::http::HttpClient>,
     ) -> (
         tempfile::TempDir,
-        Arc<crate::refresh::Refresher>,
+        Arc<crate::oauth::refresh::Refresher>,
         Arc<omni_gateway_core::snapshot::SnapshotHolder>,
         Arc<ConnectFlows>,
     ) {
@@ -1733,11 +1736,11 @@ mod tests {
             )
             .expect("snapshot"),
         );
-        let host = Arc::new(crate::refresh::Refresher::new(
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
             store,
             key,
             http,
-            crate::clock::now_ms,
+            crate::runtime::clock::now_ms,
         ));
         let flows = Arc::new(ConnectFlows::default());
         flows
@@ -2085,7 +2088,7 @@ mod tests {
         http: Arc<dyn omni_providers::http::HttpClient>,
     ) -> (
         tempfile::TempDir,
-        Arc<crate::refresh::Refresher>,
+        Arc<crate::oauth::refresh::Refresher>,
         Arc<omni_gateway_core::snapshot::SnapshotHolder>,
         Arc<ConnectFlows>,
     ) {
@@ -2109,9 +2112,12 @@ mod tests {
             )
             .expect("snapshot"),
         );
-        let host = Arc::new(crate::refresh::Refresher::new(store, key, http, || {
-            1_000_000
-        }));
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
+            store,
+            key,
+            http,
+            || 1_000_000,
+        ));
         let flows = Arc::new(ConnectFlows::default());
         flows
             .coord
@@ -2129,7 +2135,7 @@ mod tests {
         tempfile::TempDir,
         Arc<omni_store::Store>,
         omni_crypto::field::FieldKey,
-        Arc<crate::refresh::Refresher>,
+        Arc<crate::oauth::refresh::Refresher>,
         Arc<Captured>,
         omni_store::credentials::Credential,
     ) {
@@ -2146,7 +2152,7 @@ mod tests {
         );
         let key = omni_crypto::field::derive_key("test-key");
         let http = Captured::new(status, body);
-        let host = Arc::new(crate::refresh::Refresher::new(
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
             store.clone(),
             key.clone(),
             http.clone(),
@@ -2565,7 +2571,7 @@ mod tests {
         flow: &'static str,
     ) -> (
         tempfile::TempDir,
-        Arc<crate::refresh::Refresher>,
+        Arc<crate::oauth::refresh::Refresher>,
         Arc<omni_gateway_core::snapshot::SnapshotHolder>,
         Arc<ConnectFlows>,
     ) {
@@ -2589,9 +2595,12 @@ mod tests {
             )
             .expect("snapshot"),
         );
-        let host = Arc::new(crate::refresh::Refresher::new(store, key, http, || {
-            1_000_000
-        }));
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
+            store,
+            key,
+            http,
+            || 1_000_000,
+        ));
         let flows = Arc::new(ConnectFlows::default());
         flows
             .coord
@@ -3023,7 +3032,7 @@ mod tests {
         tempfile::TempDir,
         Arc<omni_store::Store>,
         omni_crypto::field::FieldKey,
-        Arc<crate::refresh::Refresher>,
+        Arc<crate::oauth::refresh::Refresher>,
         Arc<KiloStub>,
         omni_store::credentials::Credential,
     ) {
@@ -3040,7 +3049,7 @@ mod tests {
         );
         let key = omni_crypto::field::derive_key("test-key");
         let http = KiloStub::new(Vec::new());
-        let host = Arc::new(crate::refresh::Refresher::new(
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
             store.clone(),
             key.clone(),
             http.clone(),
@@ -3205,7 +3214,7 @@ mod tests {
         http: Arc<dyn omni_providers::http::HttpClient>,
     ) -> (
         tempfile::TempDir,
-        Arc<crate::refresh::Refresher>,
+        Arc<crate::oauth::refresh::Refresher>,
         Arc<omni_gateway_core::snapshot::SnapshotHolder>,
     ) {
         let dir = tempfile::tempdir().expect("dir");
@@ -3228,9 +3237,12 @@ mod tests {
             )
             .expect("snapshot"),
         );
-        let host = Arc::new(crate::refresh::Refresher::new(store, key, http, || {
-            1_000_000
-        }));
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
+            store,
+            key,
+            http,
+            || 1_000_000,
+        ));
         (dir, host, holder)
     }
 
@@ -3242,7 +3254,7 @@ mod tests {
         tempfile::TempDir,
         Arc<omni_store::Store>,
         omni_crypto::field::FieldKey,
-        Arc<crate::refresh::Refresher>,
+        Arc<crate::oauth::refresh::Refresher>,
         omni_store::credentials::Credential,
     ) {
         grok_refresh_harness_with(http, r#"{"agentId":"agent-1"}"#).await
@@ -3257,7 +3269,7 @@ mod tests {
         tempfile::TempDir,
         Arc<omni_store::Store>,
         omni_crypto::field::FieldKey,
-        Arc<crate::refresh::Refresher>,
+        Arc<crate::oauth::refresh::Refresher>,
         omni_store::credentials::Credential,
     ) {
         let dir = tempfile::tempdir().expect("dir");
@@ -3272,7 +3284,7 @@ mod tests {
             .expect("store"),
         );
         let key = omni_crypto::field::derive_key("test-key");
-        let host = Arc::new(crate::refresh::Refresher::new(
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
             store.clone(),
             key.clone(),
             http,
@@ -3718,13 +3730,13 @@ mod tests {
         // runs them: one bounded discovery GET, then the local PKCE mint.
         let http = GrokStub::new((200, GROK_OK_TOKEN));
         let (_dir, host, _holder) = grok_harness(http.clone()).await;
-        let mut runner = crate::oauth_runner::ExchangeRunner::new(
+        let mut runner = crate::oauth::runner::ExchangeRunner::new(
             host.http.as_ref(),
-            crate::oauth_runner::ExchangeConfig {
+            crate::oauth::runner::ExchangeConfig {
                 provider: "grok",
                 step: "start",
                 max_requests: 1,
-                origins: crate::oauth_runner::Origins::Validator(
+                origins: crate::oauth::runner::Origins::Validator(
                     &omni_providers::grok::oauth::trusted_origin,
                 ),
             },
@@ -4376,7 +4388,7 @@ mod tests {
         // The expiry sweep never touches it.
         assert_eq!(
             host.sweep(Some(&holder)).await.expect("sweep"),
-            crate::refresh::SweepOutcome {
+            crate::oauth::refresh::SweepOutcome {
                 refreshed: 0,
                 touched: 0
             }
@@ -4389,13 +4401,13 @@ mod tests {
             status: 200,
             body: "{}",
         };
-        let mut runner = crate::oauth_runner::ExchangeRunner::new(
+        let mut runner = crate::oauth::runner::ExchangeRunner::new(
             &http,
-            crate::oauth_runner::ExchangeConfig {
+            crate::oauth::runner::ExchangeConfig {
                 provider: "muse",
                 step: "exchange",
                 max_requests: 2,
-                origins: crate::oauth_runner::Origins::Allowlist(
+                origins: crate::oauth::runner::Origins::Allowlist(
                     omni_providers::muse::oauth::AUTH_ORIGINS,
                 ),
             },
@@ -4425,13 +4437,13 @@ mod tests {
             status: 200,
             body: "{}",
         };
-        let mut runner = crate::oauth_runner::ExchangeRunner::new(
+        let mut runner = crate::oauth::runner::ExchangeRunner::new(
             &http,
-            crate::oauth_runner::ExchangeConfig {
+            crate::oauth::runner::ExchangeConfig {
                 provider: "muse",
                 step: "exchange",
                 max_requests: 2,
-                origins: crate::oauth_runner::Origins::Allowlist(
+                origins: crate::oauth::runner::Origins::Allowlist(
                     omni_providers::muse::oauth::AUTH_ORIGINS,
                 ),
             },
@@ -4462,7 +4474,7 @@ mod tests {
         tempfile::TempDir,
         Arc<omni_store::Store>,
         omni_crypto::field::FieldKey,
-        Arc<crate::refresh::Refresher>,
+        Arc<crate::oauth::refresh::Refresher>,
         omni_store::credentials::Credential,
     ) {
         let dir = tempfile::tempdir().expect("dir");
@@ -4477,7 +4489,7 @@ mod tests {
             .expect("store"),
         );
         let key = omni_crypto::field::derive_key("test-key");
-        let host = Arc::new(crate::refresh::Refresher::new(
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
             store.clone(),
             key.clone(),
             http,
@@ -5112,13 +5124,13 @@ mod tests {
             status: 200,
             body: "{}",
         };
-        let mut runner = crate::oauth_runner::ExchangeRunner::new(
+        let mut runner = crate::oauth::runner::ExchangeRunner::new(
             &http,
-            crate::oauth_runner::ExchangeConfig {
+            crate::oauth::runner::ExchangeConfig {
                 provider: "qoder",
                 step: "exchange",
                 max_requests: 5,
-                origins: crate::oauth_runner::Origins::Allowlist(
+                origins: crate::oauth::runner::Origins::Allowlist(
                     omni_providers::qoder::oauth::AUTH_ORIGINS,
                 ),
             },
@@ -5148,13 +5160,13 @@ mod tests {
             status: 200,
             body: "{}",
         };
-        let mut runner = crate::oauth_runner::ExchangeRunner::new(
+        let mut runner = crate::oauth::runner::ExchangeRunner::new(
             &http,
-            crate::oauth_runner::ExchangeConfig {
+            crate::oauth::runner::ExchangeConfig {
                 provider: "qoder",
                 step: "exchange",
                 max_requests: 5,
-                origins: crate::oauth_runner::Origins::Allowlist(
+                origins: crate::oauth::runner::Origins::Allowlist(
                     omni_providers::qoder::oauth::AUTH_ORIGINS,
                 ),
             },
@@ -5187,7 +5199,7 @@ mod tests {
         tempfile::TempDir,
         Arc<omni_store::Store>,
         omni_crypto::field::FieldKey,
-        Arc<crate::refresh::Refresher>,
+        Arc<crate::oauth::refresh::Refresher>,
         omni_store::credentials::Credential,
     ) {
         let dir = tempfile::tempdir().expect("dir");
@@ -5202,7 +5214,7 @@ mod tests {
             .expect("store"),
         );
         let key = omni_crypto::field::derive_key("test-key");
-        let host = Arc::new(crate::refresh::Refresher::new(
+        let host = Arc::new(crate::oauth::refresh::Refresher::new(
             store.clone(),
             key.clone(),
             http,
@@ -5564,7 +5576,7 @@ mod tests {
     /// exactly what `ConnectFlows::finish` does between the HTTP layers.
     async fn finish_flow(
         flows: &ConnectFlows,
-        host: Arc<crate::refresh::Refresher>,
+        host: Arc<crate::oauth::refresh::Refresher>,
         holder: Arc<omni_gateway_core::snapshot::SnapshotHolder>,
         id: &str,
         code: &str,

@@ -152,7 +152,7 @@ test("the log levels rank as the CLI's console reader ranks them", () => {
   // And the gateway's own filter, which compares positions in this list: the
   // console's ordering must be the same sequence.
   const order = owned(
-    "crates/omni-gateway/src/console.rs",
+    "crates/omni-gateway/src/observability/console.rs",
     /fn level\(s: &str\) -> Option<usize> \{\s*\[([^\]]*)\]/,
   );
   const names = [...order.matchAll(/"(\w+)"/g)].map((m) => m[1] ?? "");

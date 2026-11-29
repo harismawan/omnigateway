@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used)]
-use omni_gateway::body_capture::{Collector, FrameSink};
+use omni_gateway::inference::body_capture::{Collector, FrameSink};
 use omni_ir::jsjson::{parse_js, stringify};
 #[test]
 fn client_capture_frames_exclude_sse_record_delimiters() {
     let fixture = common::fixture(&["c0"]);
-    let mut capture = omni_gateway::body_capture::CaptureCompletion {
+    let mut capture = omni_gateway::inference::body_capture::CaptureCompletion {
         collector: Collector::new(true),
         sink: FrameSink::default(),
         store: std::sync::Arc::new(omni_store::Store::Sqlite {

@@ -14,7 +14,7 @@ use omni_gateway_core::ratelimit::Admission;
 use omni_ir::error::GatewayError;
 use omni_store::writer::{FinishSlot, RequestLog, WriterHandle};
 
-use crate::dispatch::report_rejection;
+use crate::inference::dispatch::report_rejection;
 
 /// Where in the request the finisher stands, which decides what a hang-up
 /// records.
@@ -28,11 +28,11 @@ enum Phase {
 }
 
 pub struct Finisher {
-    pub capture: Option<crate::body_capture::CaptureCompletion>,
+    pub capture: Option<crate::inference::body_capture::CaptureCompletion>,
     writer: WriterHandle,
     pub slot: Option<FinishSlot>,
     /// `telemetry.record` after the row is handed to the writer.
-    telemetry: Option<Arc<crate::telemetry::Telemetry>>,
+    telemetry: Option<Arc<crate::observability::telemetry::Telemetry>>,
     request_id: String,
     started_at: i64,
     surface: &'static str,
@@ -92,7 +92,10 @@ impl Finisher {
 
     /// Records each completed request in `telemetry`.
     #[must_use]
-    pub fn with_telemetry(mut self, telemetry: Arc<crate::telemetry::Telemetry>) -> Self {
+    pub fn with_telemetry(
+        mut self,
+        telemetry: Arc<crate::observability::telemetry::Telemetry>,
+    ) -> Self {
         self.telemetry = Some(telemetry);
         self
     }

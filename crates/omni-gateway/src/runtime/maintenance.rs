@@ -54,7 +54,7 @@ pub fn start(
                     let node = node.clone();
                     jobs.spawn_blocking(move || {
                         let _access = omni_store::lifecycle::access();
-                        let result = omni_store::open_connection(&path).and_then(|c| omni_store::maintenance::heartbeat(&c, &node, crate::clock::now_ms()));
+                        let result = omni_store::open_connection(&path).and_then(|c| omni_store::maintenance::heartbeat(&c, &node, crate::runtime::clock::now_ms()));
                         if let Err(e) = result { tracing::warn!(reason = %e, "heartbeat failed"); }
                     });
                 }
@@ -91,7 +91,7 @@ pub fn start_postgres(
                     biased;
                     _ = stopped.changed() => break,
                     _ = tick.tick() => {
-                        if let Err(e) = pg.heartbeat(&node, crate::clock::now_ms()).await {
+                        if let Err(e) = pg.heartbeat(&node, crate::runtime::clock::now_ms()).await {
                             tracing::warn!(reason = %e, "heartbeat failed");
                         }
                     }
@@ -123,7 +123,7 @@ async fn sweep_postgres(
     committed: impl Fn(Vec<omni_store::writer::Completion>),
 ) {
     use omni_store::writer::recover_dead_nodes_postgres;
-    let now = crate::clock::now_ms();
+    let now = crate::runtime::clock::now_ms();
     match recover_dead_nodes_postgres(pg, node, now, committed).await {
         Ok(count) if count > 0 => tracing::info!(count, "retired interrupted requests"),
         Ok(_) => {}
@@ -158,7 +158,12 @@ async fn run_sweep(path: PathBuf, offset: i64, node: String, writer: WriterHandl
         move || {
             let _access = omni_store::lifecycle::access();
             let mut c = omni_store::open_connection(&path)?;
-            omni_store::writer::recover_pending(&mut c, &node, crate::clock::now_ms(), offset)
+            omni_store::writer::recover_pending(
+                &mut c,
+                &node,
+                crate::runtime::clock::now_ms(),
+                offset,
+            )
         }
     })
     .await;
@@ -179,12 +184,15 @@ async fn run_sweep(path: PathBuf, offset: i64, node: String, writer: WriterHandl
                     .map_err(|e| e.to_string())?;
                 let snapshots = omni_control::database::prune_snapshots(
                     &path,
-                    crate::clock::now_ms(),
+                    crate::runtime::clock::now_ms(),
                     s.snapshot_keep_latest,
                     s.snapshot_max_age_days,
                 )?;
                 Ok(snapshots
-                    + omni_control::database::sweep_staging(&path, crate::clock::now_ms())?)
+                    + omni_control::database::sweep_staging(
+                        &path,
+                        crate::runtime::clock::now_ms(),
+                    )?)
             })();
             match result {
                 Ok(count) => tracing::debug!(count, "snapshots and staging files swept"),
@@ -194,7 +202,7 @@ async fn run_sweep(path: PathBuf, offset: i64, node: String, writer: WriterHandl
     });
     let logs = tokio::task::spawn_blocking(move || {
         let _access = omni_store::lifecycle::access();
-        match prune_logs(&path, offset, crate::clock::now_ms()) {
+        match prune_logs(&path, offset, crate::runtime::clock::now_ms()) {
             Ok([raw, daily, quota, bodies]) => tracing::debug!(
                 rawCount = raw,
                 dailyCount = daily,
@@ -244,7 +252,10 @@ mod tests {
         let admin = omni_store::pg::PgStore::open(omni_store::pg::PgConfig::new(url.clone()), 0)
             .await
             .expect("fixture server");
-        let database = format!("d4_sweep_{}", crate::clock::uuid_v4().replace('-', ""));
+        let database = format!(
+            "d4_sweep_{}",
+            crate::runtime::clock::uuid_v4().replace('-', "")
+        );
         admin
             .client()
             .await
@@ -258,16 +269,16 @@ mod tests {
         let pg = omni_store::pg::PgStore::open(omni_store::pg::PgConfig::new(url.to_string()), 0)
             .await
             .expect("fixture store");
-        let now = crate::clock::now_ms();
-        let here = crate::clock::uuid_v4();
-        let peer = crate::clock::uuid_v4();
-        let dead = crate::clock::uuid_v4();
+        let now = crate::runtime::clock::now_ms();
+        let here = crate::runtime::clock::uuid_v4();
+        let peer = crate::runtime::clock::uuid_v4();
+        let dead = crate::runtime::clock::uuid_v4();
         pg.heartbeat(&here, now).await.expect("local heartbeat");
         pg.heartbeat(&peer, now).await.expect("peer heartbeat");
         let ids = [
-            crate::clock::uuid_v4(),
-            crate::clock::uuid_v4(),
-            crate::clock::uuid_v4(),
+            crate::runtime::clock::uuid_v4(),
+            crate::runtime::clock::uuid_v4(),
+            crate::runtime::clock::uuid_v4(),
         ];
         let client = pg.client().await.expect("fixture connection");
         for (id, node) in ids.iter().zip([&here, &peer, &dead]) {

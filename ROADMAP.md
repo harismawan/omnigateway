@@ -12,7 +12,7 @@ Derive the `Secure` cookie policy from the configured public `OMNI_BASE_URL`, no
 request URL. TLS-terminating reverse proxies otherwise risk receiving privileged session cookies
 without `Secure`.
 
-Evidence: `crates/omni-gateway/src/api.rs` (`session_cookie`, `base_url_is_https`),
+Evidence: `crates/omni-gateway/src/api/mod.rs` (`session_cookie`, `base_url_is_https`),
 `docs/deploying.md`.
 
 ### Causally ordered credential-health transitions
@@ -20,7 +20,7 @@ Evidence: `crates/omni-gateway/src/api.rs` (`session_cookie`, `base_url_is_https
 Prevent an older, slow success from clearing breaker or rate-limit protection established by a
 newer failure. Add an ordering token or transition revision across both store implementations.
 
-Evidence: `crates/omni-gateway/src/dispatch.rs`, `crates/omni-gateway/src/overlay.rs`,
+Evidence: `crates/omni-gateway/src/inference/dispatch.rs`, `crates/omni-gateway/src/inference/overlay.rs`,
 `crates/omni-store/src/pg/health.rs`.
 
 ## Near-term features
@@ -34,7 +34,7 @@ last outcome in database status.
 **Value:** High  
 **Estimated scope:** 3–5 days
 
-Evidence: `README.md`, `crates/omni-gateway/src/maintenance.rs`,
+Evidence: `README.md`, `crates/omni-gateway/src/runtime/maintenance.rs`,
 `crates/omni-control/src/database/mod.rs`.
 
 ### 2. Store-aware readiness endpoint
@@ -46,7 +46,7 @@ credentials by default.
 **Value:** High for Kubernetes and clustered deployments  
 **Estimated scope:** 2–5 days
 
-Evidence: `crates/omni-gateway/src/server.rs`, `k8s/deployment.yaml`, `docs/deploying.md`.
+Evidence: `crates/omni-gateway/src/http/server.rs`, `k8s/deployment.yaml`, `docs/deploying.md`.
 
 ### 3. Paginated request-log investigation and export
 
@@ -68,7 +68,7 @@ rotation scheduler.
 **Value:** High for routine and emergency secret rotation  
 **Estimated scope:** 4–7 days
 
-Evidence: `crates/omni-control/src/keys/mod.rs`, `crates/omni-gateway/src/admin_routes.rs`,
+Evidence: `crates/omni-control/src/keys/mod.rs`, `crates/omni-gateway/src/api/admin.rs`,
 `crates/omni-cli/src/registry.rs`.
 
 ### 5. Manual quota refresh
@@ -80,7 +80,7 @@ probe failure never disables a credential.
 **Value:** Medium–high  
 **Estimated scope:** 2–4 days
 
-Evidence: `crates/omni-control/src/quota/runtime.rs`, `crates/omni-gateway/src/quota.rs`,
+Evidence: `crates/omni-control/src/quota/runtime.rs`, `crates/omni-gateway/src/runtime/quota.rs`,
 `crates/omni-cli/src/commands/quota_operations.rs`.
 
 ### 6. Bounded scheduled OAuth refresh
@@ -91,7 +91,7 @@ Retain per-credential coalescing and cluster coordination.
 **Value:** Medium–high for installations with several OAuth accounts  
 **Estimated scope:** 2–4 days
 
-Evidence: `crates/omni-gateway/src/refresh.rs`, `crates/omni-control/src/quota/runtime.rs`.
+Evidence: `crates/omni-gateway/src/oauth/refresh.rs`, `crates/omni-control/src/quota/runtime.rs`.
 
 ### 7. Plugin starter repository
 

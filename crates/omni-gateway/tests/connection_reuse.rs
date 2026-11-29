@@ -42,33 +42,33 @@ enum Mode {
 // The real HTTP ingress/egress fixture from dispatch_depth::server_stream.
 async fn client_request(
     f: &common::Fixture,
-    deps: Arc<omni_gateway::dispatch::Deps>,
+    deps: Arc<omni_gateway::inference::dispatch::Deps>,
     anthropic: bool,
     streaming: bool,
     cancel: bool,
     complete: bool,
 ) {
-    use omni_gateway::{admin_auth, admin_routes, server};
+    use omni_gateway::{api::admin, api::auth, http::server};
     use omni_gateway_core::{
         ratelimit::RateLimiter,
         snapshot::{MissConfig, MissResolver},
     };
     use std::sync::Mutex;
-    omni_gateway::clock::init_request_ids().expect("request ids");
+    omni_gateway::runtime::clock::init_request_ids().expect("request ids");
     let store = || omni_store::SqliteStore::open(&f.path, 0).expect("store");
-    let now: admin_auth::Clock = Arc::new(|| 0);
+    let now: auth::Clock = Arc::new(|| 0);
     let app = Arc::new(server::App {
         quota: omni_control::quota::runtime::Quota::new(Arc::new(
-            omni_gateway::quota::GatewayHost {
+            omni_gateway::runtime::quota::GatewayHost {
                 completed: None,
                 holder: None,
                 refresh: deps.refresher.clone(),
-                control: admin_routes::ControlStore::new(store()),
+                control: admin::ControlStore::new(store()),
             },
         )),
         database_swap: tokio::sync::Mutex::new(()),
-        quiesce: Arc::new(omni_gateway::quiesce::Quiesce::default()),
-        lifecycle: omni_gateway::lifecycle::Lifecycle::default(),
+        quiesce: Arc::new(omni_gateway::http::quiesce::Quiesce::default()),
+        lifecycle: omni_gateway::runtime::lifecycle::Lifecycle::default(),
         version: "0.0.0-dev".into(),
         cluster: false,
         redis: None,
@@ -88,16 +88,16 @@ async fn client_request(
         bench_flush_timeout: Duration::from_secs(1),
         metrics_token: None,
         static_root: None,
-        admin: admin_auth::AdminAuth::new(
+        admin: auth::AdminAuth::new(
             store(),
-            Arc::new(admin_auth::MemoryKv::new(now.clone())),
+            Arc::new(auth::MemoryKv::new(now.clone())),
             now,
-            admin_auth::SESSION_TTL_MS,
+            auth::SESSION_TTL_MS,
         ),
         base_url_https: false,
-        control: admin_routes::ControlStore::new(store()),
+        control: admin::ControlStore::new(store()),
         credential_key: common::key(),
-        connect: Arc::new(omni_gateway::connect::ConnectFlows::default()),
+        connect: Arc::new(omni_gateway::oauth::connect::ConnectFlows::default()),
         body_logging_allowed: false,
         day_offset_minutes: 0,
         reported_catalog_problems: Mutex::default(),
@@ -157,7 +157,7 @@ async fn client_request(
     }
 }
 
-// Persistent request parser follows server.rs. TCP isolates body lifecycle;
+// Persistent request parser follows http/server.rs. TCP isolates body lifecycle;
 // that fixture has no TLS setup.
 async fn run(anthropic: bool, streaming: bool, mode: Mode) {
     let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");

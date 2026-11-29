@@ -7,7 +7,7 @@
 
 use std::collections::HashMap;
 
-use omni_gateway::{Options, logging, start};
+use omni_gateway::{Options, observability::logging, start};
 use omni_gateway_core::config::{load_config, process_env};
 
 #[global_allocator]

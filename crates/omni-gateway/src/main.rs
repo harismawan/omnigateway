@@ -1,6 +1,6 @@
 //! `omnigateway`: the gateway process.
 
-use omni_gateway::{Options, logging, start};
+use omni_gateway::{Options, observability::logging, start};
 use omni_gateway_core::config::{LogLevel, load_config, process_env};
 
 /// mimalloc rather than glibc malloc: the request path allocates small
@@ -98,7 +98,7 @@ async fn run() -> std::process::ExitCode {
     // The bench harness's writer barrier, off unless asked for.
     let options = Options {
         bench_endpoints: env.get("OMNI_BENCH").is_some_and(|v| v == "1"),
-        version: omni_gateway::telemetry::version(&env),
+        version: omni_gateway::observability::telemetry::version(&env),
         root: env.get("OMNI_ROOT").cloned(),
         ..Options::default()
     };

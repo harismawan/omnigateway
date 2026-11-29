@@ -12,9 +12,9 @@ use std::sync::{Arc, Mutex};
 
 use common::*;
 use futures_util::StreamExt as _;
-use omni_gateway::dispatch::{Request, dispatch};
-use omni_gateway::finish::Finisher;
-use omni_gateway::logging::TsFormat;
+use omni_gateway::inference::dispatch::{Request, dispatch};
+use omni_gateway::inference::finish::Finisher;
+use omni_gateway::observability::logging::TsFormat;
 use tracing::Level;
 use tracing_subscriber::layer::SubscriberExt as _;
 
@@ -55,7 +55,7 @@ async fn dropped_log_events_write_no_line_per_request() {
             format!("req_{i}"),
             1000,
             "openai",
-            omni_gateway::clock::now_ms,
+            omni_gateway::runtime::clock::now_ms,
         );
         fin.complete(false, None);
     }

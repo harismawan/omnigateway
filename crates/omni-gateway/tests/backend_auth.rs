@@ -1,4 +1,4 @@
-use omni_gateway::admin_auth::{AdminAuth, CoordKv, Principal, SESSION_TTL_MS};
+use omni_gateway::api::auth::{AdminAuth, CoordKv, Principal, SESSION_TTL_MS};
 use std::sync::Arc;
 
 #[tokio::test]
@@ -28,7 +28,7 @@ async fn actual_pg_auth_and_redis_sessions_cross_process_dependencies() {
             .await
             .expect("coord B"),
     );
-    let now: omni_gateway::admin_auth::Clock = Arc::new(|| 1000);
+    let now: omni_gateway::api::auth::Clock = Arc::new(|| 1000);
     let a = AdminAuth::from_backend(
         store.clone(),
         Arc::new(CoordKv::new(one.clone())),
@@ -72,7 +72,7 @@ async fn backend_auth_shares_setup_password_and_session_invalidation() {
         .await
         .expect("store"),
     );
-    let now: omni_gateway::admin_auth::Clock = Arc::new(|| 1000);
+    let now: omni_gateway::api::auth::Clock = Arc::new(|| 1000);
     let kv = Arc::new(CoordKv::new(Arc::new(omni_coord::MemoryCoord::new(
         Arc::new(|| 1000.0),
     ))));

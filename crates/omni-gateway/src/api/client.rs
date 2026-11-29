@@ -5,18 +5,18 @@ use hyper::{Request, Response};
 use omni_ir::error::ErrorCode;
 
 use crate::api::{self, ApiError};
-use crate::server::{App, Body};
+use crate::http::server::{App, Body};
 
 pub async fn history(app: &App, req: Request<Incoming>) -> Result<Response<Body>, ApiError> {
     api::require_client(req.headers(), &app.admin).await?;
     let raw = req.uri().query().unwrap_or_default().to_owned();
     let reader = app.control.reader().await?;
-    let now = crate::clock::now_ms() as f64;
+    let now = crate::runtime::clock::now_ms() as f64;
     if let Some(pg) = reader.postgres() {
         return Ok(api::json_ok(
             omni_control::quota::client::history_postgres(pg, &raw, now)
                 .await
-                .map_err(crate::admin_routes::failure)?,
+                .map_err(crate::api::admin::failure)?,
         ));
     }
     Ok(api::json_ok(
@@ -29,12 +29,12 @@ pub async fn history(app: &App, req: Request<Incoming>) -> Result<Response<Body>
 pub async fn quota(app: &App, req: Request<Incoming>) -> Result<Response<Body>, ApiError> {
     api::require_client(req.headers(), &app.admin).await?;
     let reader = app.control.reader().await?;
-    let now = crate::clock::now_ms() as f64;
+    let now = crate::runtime::clock::now_ms() as f64;
     if let Some(pg) = reader.postgres() {
         return Ok(api::json_ok(
             omni_control::quota::client::accounts_postgres(pg, now)
                 .await
-                .map_err(crate::admin_routes::failure)?,
+                .map_err(crate::api::admin::failure)?,
         ));
     }
     Ok(api::json_ok(
@@ -48,12 +48,12 @@ pub async fn usage(app: &App, req: Request<Incoming>) -> Result<Response<Body>, 
     let id = api::require_client(req.headers(), &app.admin).await?;
     let raw = req.uri().query().unwrap_or_default().to_owned();
     let reader = app.control.reader().await?;
-    let now = crate::clock::now_ms() as f64;
+    let now = crate::runtime::clock::now_ms() as f64;
     if let Some(pg) = reader.postgres() {
         return Ok(api::json_ok(
             omni_control::logs::reports::usage_postgres(pg, &raw, now, Some(&id))
                 .await
-                .map_err(crate::admin_routes::failure)?,
+                .map_err(crate::api::admin::failure)?,
         ));
     }
     Ok(api::json_ok(
@@ -71,7 +71,7 @@ pub async fn logs(app: &App, req: Request<Incoming>) -> Result<Response<Body>, A
         return Ok(api::json_ok(
             omni_control::logs::client_page_postgres(pg, &raw, &id)
                 .await
-                .map_err(crate::admin_routes::failure)?,
+                .map_err(crate::api::admin::failure)?,
         ));
     }
     Ok(api::json_ok(
@@ -85,12 +85,12 @@ pub async fn summary(app: &App, req: Request<Incoming>) -> Result<Response<Body>
     let id = api::require_client(req.headers(), &app.admin).await?;
     let reader = app.control.reader().await?;
     let offset = app.day_offset_minutes;
-    let now = crate::clock::now_ms();
+    let now = crate::runtime::clock::now_ms();
     if let Some(pg) = reader.postgres() {
         return Ok(api::json_ok(
             omni_control::api::client_summary_postgres(pg, &id, now, offset)
                 .await
-                .map_err(crate::admin_routes::failure)?,
+                .map_err(crate::api::admin::failure)?,
         ));
     }
     Ok(api::json_ok(

@@ -172,7 +172,7 @@ mod tests {
             "/v1/./responses/",
             "/v1\\x\\..\\chat/completions",
         ] {
-            let path = crate::server::route_path(path);
+            let path = crate::http::server::route_path(path);
             assert!(matches!(
                 path.as_ref(),
                 "/v1/chat/completions" | "/v1/messages" | "/v1/responses"
@@ -283,7 +283,7 @@ mod tests {
             let claim = Claim(claims.clone());
             async move {
                 let _claim = claim;
-                std::future::pending::<Result<hyper::Response<crate::server::Body>, Infallible>>()
+                std::future::pending::<Result<hyper::Response<crate::http::server::Body>, Infallible>>()
                     .await
             }
         });

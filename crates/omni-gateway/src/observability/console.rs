@@ -172,7 +172,7 @@ impl Fleet {
         if tokio::time::Instant::now() >= deadline {
             return Err(remote_timeout());
         }
-        let id = crate::clock::uuid_v4();
+        let id = crate::runtime::clock::uuid_v4();
         let (tx, mut rx) = tokio::sync::mpsc::channel(1);
         let _subscription = self.coord.subscribe(
             &format!("console:answer:{id}"),
@@ -425,7 +425,7 @@ fn tail(path: &str, lines: usize) -> Option<String> {
     Some(String::from_utf8_lossy(&bytes).into_owned())
 }
 
-fn publish(hub: &crate::stream_transport::Hub, topics: &[String], lines: Vec<Value>, reset: bool) {
+fn publish(hub: &crate::push::transport::Hub, topics: &[String], lines: Vec<Value>, reset: bool) {
     if !lines.is_empty() {
         let payload = json!({"lines":lines});
         for topic in topics {
@@ -439,7 +439,7 @@ fn publish(hub: &crate::stream_transport::Hub, topics: &[String], lines: Vec<Val
     }
 }
 
-pub fn start(hub: Arc<crate::stream_transport::Hub>, node: &str) -> tokio::task::JoinHandle<()> {
+pub fn start(hub: Arc<crate::push::transport::Hub>, node: &str) -> tokio::task::JoinHandle<()> {
     let topics = vec!["stream:console".into(), format!("stream:console:{node}")];
     tokio::spawn(async move {
         match hub.console.clone() {
@@ -448,7 +448,7 @@ pub fn start(hub: Arc<crate::stream_transport::Hub>, node: &str) -> tokio::task:
                 for topic in &topics {
                     hub.declare(topic);
                 }
-                let mut cursor = crate::clock::now_ms() as f64;
+                let mut cursor = crate::runtime::clock::now_ms() as f64;
                 let mut seen = std::collections::HashSet::new();
                 loop {
                     tokio::time::sleep(std::time::Duration::from_millis(1000)).await;
@@ -494,7 +494,7 @@ pub fn start(hub: Arc<crate::stream_transport::Hub>, node: &str) -> tokio::task:
 }
 
 #[cfg(target_os = "linux")]
-async fn file_stream(hub: Arc<crate::stream_transport::Hub>, topics: Vec<String>, path: String) {
+async fn file_stream(hub: Arc<crate::push::transport::Hub>, topics: Vec<String>, path: String) {
     use nix::sys::inotify::{AddWatchFlags as F, InitFlags, Inotify};
     use std::os::fd::{AsFd, AsRawFd};
     struct Watch(Inotify);
@@ -599,7 +599,7 @@ async fn file_stream(hub: Arc<crate::stream_transport::Hub>, topics: Vec<String>
     }
 }
 #[cfg(not(target_os = "linux"))]
-async fn file_stream(hub: Arc<crate::stream_transport::Hub>, topics: Vec<String>, path: String) {
+async fn file_stream(hub: Arc<crate::push::transport::Hub>, topics: Vec<String>, path: String) {
     portable_file_stream(hub, topics, path).await;
 }
 
@@ -607,7 +607,7 @@ async fn file_stream(hub: Arc<crate::stream_transport::Hub>, topics: Vec<String>
 // floor when quiet; unlike a no-op it preserves declaration, deltas and replay.
 #[cfg(any(not(target_os = "linux"), test))]
 async fn portable_file_stream(
-    hub: Arc<crate::stream_transport::Hub>,
+    hub: Arc<crate::push::transport::Hub>,
     topics: Vec<String>,
     path: String,
 ) {
@@ -695,7 +695,7 @@ mod tests {
         let dir = tempfile::tempdir().expect("scratch");
         let path = dir.path().join("console");
         std::fs::write(&path, "boot\n").expect("seed");
-        let hub = Arc::new(crate::stream_transport::Hub::default());
+        let hub = Arc::new(crate::push::transport::Hub::default());
         let topic = "stream:console".to_owned();
         let task = tokio::spawn(portable_file_stream(
             hub.clone(),

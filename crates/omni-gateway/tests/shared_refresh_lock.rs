@@ -1,4 +1,4 @@
-use omni_gateway::refresh::{CoordLock, RefreshLock};
+use omni_gateway::oauth::refresh::{CoordLock, RefreshLock};
 use std::sync::Arc;
 
 #[tokio::test]

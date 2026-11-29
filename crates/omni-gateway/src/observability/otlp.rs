@@ -5,7 +5,7 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use omni_providers::http::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use serde_json::{Value, json};
 
-use crate::telemetry::{Metric, Registry};
+use crate::observability::telemetry::{Metric, Registry};
 
 fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
     m.lock().unwrap_or_else(PoisonError::into_inner)
@@ -680,7 +680,7 @@ mod tests {
                 .unwrap()
                 .sampled
         );
-        let t = crate::telemetry::Telemetry::disabled();
+        let t = crate::observability::telemetry::Telemetry::disabled();
         assert!(t.trace("no-trace").is_none());
         assert!(t.tracing.is_none());
     }

@@ -6,7 +6,7 @@ use std::collections::VecDeque;
 pub const VERDICT_TTL_MS: i64 = 3_600_000;
 pub const VERDICT_CACHE_MAX: usize = 10_000;
 
-use crate::dispatch::{self, Deps, DispatchOptions, Refusal, Request};
+use crate::inference::dispatch::{self, Deps, DispatchOptions, Refusal, Request};
 use futures_util::{StreamExt, stream::FuturesUnordered};
 use omni_ir::{error::ErrorCode, stream::StreamEvent};
 use omni_store::writer::RequestLog;
@@ -329,7 +329,7 @@ async fn judge_with_model(
             Request {
                 request: serde_json::from_value(classifier_request(model, policy, &judged))
                     .expect("classifier IR"),
-                request_id: crate::clock::request_id(),
+                request_id: crate::runtime::clock::request_id(),
                 api_key_id: req.api_key_id.clone(),
                 route_started_at: (deps.now)(),
             },
@@ -589,7 +589,7 @@ async fn check_with_slot(
             notes: vec!["smart-router:public".into()],
         };
     }
-    let mut row = RequestLog::new(crate::clock::request_id(), (deps.now)(), 200);
+    let mut row = RequestLog::new(crate::runtime::clock::request_id(), (deps.now)(), 200);
     row.api_key_id.clone_from(&req.api_key_id);
     row.requested_model = classifier.to_owned();
     row.degradations = vec!["smart-router:classifier".into()];
@@ -617,7 +617,7 @@ async fn check_with_slot(
                 deps.clone(),
                 Request {
                     request,
-                    request_id: crate::clock::request_id(),
+                    request_id: crate::runtime::clock::request_id(),
                     api_key_id: None,
                     route_started_at: (deps.now)(),
                 },

@@ -45,10 +45,10 @@ impl RestoreStore for RuntimeStore<'_, '_> {
 }
 
 pub async fn serve(
-    app: &std::sync::Arc<crate::server::App>,
+    app: &std::sync::Arc<crate::http::server::App>,
     req: hyper::Request<hyper::body::Incoming>,
     id: Option<String>,
-) -> Result<hyper::Response<crate::server::Body>, crate::api::ApiError> {
+) -> Result<hyper::Response<crate::http::server::Body>, crate::api::ApiError> {
     use crate::api::{ApiError, require_admin};
     require_admin(req.headers(), &app.admin).await?;
     if app.cluster {
@@ -77,7 +77,7 @@ pub async fn serve(
             .unwrap_or_else(|| Path::new("."))
             .join(format!(
                 "omni-import-{}.sqlite.part",
-                crate::clock::uuid_v4()
+                crate::runtime::clock::uuid_v4()
             ));
         let cleanup = Staged(staged.clone());
         let reserve = (std::fs::metadata(&path).map_or(0, |m| m.len()) as f64 * 1.1).ceil() as u64;
@@ -142,7 +142,7 @@ pub async fn serve(
                     &mut db::LocalRestoreFiles,
                     &path,
                     &id,
-                    &crate::clock::now_ms,
+                    &crate::runtime::clock::now_ms,
                 )
             } else {
                 db::import_snapshot(
@@ -150,7 +150,7 @@ pub async fn serve(
                     &mut db::LocalRestoreFiles,
                     &path,
                     &upload.as_ref().expect("staged upload").0,
-                    &crate::clock::now_ms,
+                    &crate::runtime::clock::now_ms,
                 )
             }
         })
@@ -163,7 +163,7 @@ pub async fn serve(
                 app.admin.invalidate_sessions().await?;
             } else if result["viewerPasswordChanged"] == true {
                 app.admin
-                    .invalidate_kind(crate::admin_auth::Kind::Viewer)
+                    .invalidate_kind(crate::api::auth::Kind::Viewer)
                     .await?;
             }
             let holder = app.deps.holder.clone();

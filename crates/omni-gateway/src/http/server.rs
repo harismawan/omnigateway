@@ -27,9 +27,9 @@ use omni_ir::error::{ErrorCode, GatewayError};
 use omni_ir::stream::StreamEvent;
 use omni_ratelimit::{HeadroomByDimension, after_this_request};
 
-use crate::dispatch::{self, Deps};
-use crate::finish::Finisher;
-use crate::telemetry::WriterRefusal;
+use crate::inference::dispatch::{self, Deps};
+use crate::inference::finish::Finisher;
+use crate::observability::telemetry::WriterRefusal;
 
 /// The `/v1/*` request-body limit (spec: at least several MiB).
 pub const BODY_LIMIT: usize = 32 * 1024 * 1024;
@@ -264,7 +264,7 @@ mod deadline_ownership {
                 "gated".into(),
                 0,
                 "test",
-                crate::clock::now_ms,
+                crate::runtime::clock::now_ms,
             )),
             released: Some(dropped),
         };
@@ -360,13 +360,13 @@ mod deadline_ownership {
 pub struct App {
     pub quota: std::sync::Arc<omni_control::quota::runtime::Quota>,
     pub database_swap: tokio::sync::Mutex<()>,
-    pub quiesce: Arc<crate::quiesce::Quiesce>,
-    pub lifecycle: crate::lifecycle::Lifecycle,
+    pub quiesce: Arc<crate::http::quiesce::Quiesce>,
+    pub lifecycle: crate::runtime::lifecycle::Lifecycle,
     pub version: String,
     pub cluster: bool,
     pub redis: Option<Arc<omni_coord::redis::RedisCoord>>,
     pub stop: tokio::sync::watch::Sender<bool>,
-    pub connect: Arc<crate::connect::ConnectFlows>,
+    pub connect: Arc<crate::oauth::connect::ConnectFlows>,
     pub deadline_workers: DeadlineWorkers,
     pub deps: Arc<Deps>,
     pub limiter: Arc<RateLimiter>,
@@ -385,12 +385,12 @@ pub struct App {
     /// `realpath` of the dashboard directory at boot; `None` when absent.
     pub static_root: Option<std::path::PathBuf>,
     /// The session authority behind every `/api` route.
-    pub admin: crate::admin_auth::AdminAuth,
-    pub stream: Arc<crate::stream_transport::Hub>,
+    pub admin: crate::api::auth::AdminAuth,
+    pub stream: Arc<crate::push::transport::Hub>,
     /// Whether `baseUrl` (`OMNI_BASE_URL`) is https: `Secure` on the cookie.
     pub base_url_https: bool,
     /// The admin routes' own store connection (keys, models, settings).
-    pub control: crate::admin_routes::ControlStore,
+    pub control: crate::api::admin::ControlStore,
     pub credential_key: omni_crypto::field::FieldKey,
     /// `OMNI_BODY_LOGGING_ALLOWED`, reported on `/api/settings`.
     pub body_logging_allowed: bool,
@@ -401,7 +401,7 @@ pub struct App {
 }
 
 impl App {
-    pub(crate) fn routing_committed(&self, change: crate::routing::RoutingChange) {
+    pub(crate) fn routing_committed(&self, change: crate::runtime::routing::RoutingChange) {
         self.deps.refresher.routing_committed(change);
     }
     /// `provider catalog repaired`, once per
@@ -502,7 +502,7 @@ fn not_found_other() -> Response<Body> {
 /// normalization; the one copy below is needed because handlers take `req`
 /// by value.
 pub(crate) fn route_path(raw: &str) -> std::borrow::Cow<'_, str> {
-    let mut path = crate::static_files::pathname(raw);
+    let mut path = crate::http::static_files::pathname(raw);
     // A route with one trailing slash matches as the route itself.
     if path.len() > 1 && path.ends_with('/') && !path.ends_with("//") {
         let len = path.len() - 1;
@@ -551,7 +551,7 @@ pub async fn handle(app: Arc<App>, req: Request<Incoming>) -> Result<Response<Bo
 /// Preserve the wrapped body's length hint and EOF semantics (notably models).
 struct AdmittedBody {
     body: Body,
-    admission: Option<crate::quiesce::Admission>,
+    admission: Option<crate::http::quiesce::Admission>,
 }
 
 impl http_body::Body for AdmittedBody {
@@ -579,7 +579,7 @@ async fn handle_admitted(
     app: Arc<App>,
     req: Request<Incoming>,
 ) -> Result<Response<Body>, Infallible> {
-    let path = crate::static_files::pathname(req.uri().path()).into_owned();
+    let path = crate::http::static_files::pathname(req.uri().path()).into_owned();
     let route = route_path(req.uri().path());
     let method = req.method().clone();
     // A declared body over 128 MiB is refused with 413 before routing,
@@ -590,7 +590,7 @@ async fn handle_admitted(
     let get = matches!(method, Method::GET | Method::HEAD);
     let res = match (method.clone(), route.as_ref()) {
         (Method::GET | Method::HEAD, "/api/stream") => {
-            crate::stream_transport::route(app, req).await
+            crate::push::transport::route(app, req).await
         }
         (Method::GET | Method::HEAD, "/health") => health(&app),
         (Method::POST, "/__omni/bench/flush") if app.bench_endpoints => bench_flush(&app).await,
@@ -607,7 +607,7 @@ async fn handle_admitted(
             crate::api::serve(app, api, req).await
         }
         (Method::GET | Method::HEAD, r) if is_plugin_asset(&path, r) => plugin_asset_not_found(),
-        _ if get => crate::static_files::serve(app.static_root.as_deref(), &path, &req).await,
+        _ if get => crate::http::static_files::serve(app.static_root.as_deref(), &path, &req).await,
         _ => not_found_other(),
     };
     let mut res = res;
@@ -742,7 +742,10 @@ fn append_writer_metrics(text: &mut String, stats: omni_store::writer::WriterSta
     }
 }
 
-fn append_writer_refusals(text: &mut String, telemetry: &crate::telemetry::Telemetry) {
+fn append_writer_refusals(
+    text: &mut String,
+    telemetry: &crate::observability::telemetry::Telemetry,
+) {
     use std::fmt::Write as _;
     const METRIC: &str = "omni_request_log_writer_reservation_refused_total";
     writeln!(text, "# TYPE {METRIC} counter").expect("writing to a String cannot fail");
@@ -1037,7 +1040,7 @@ fn headers_of(req: &Request<Incoming>) -> Headers {
 }
 
 /// `ingest`, with the fixed answer for an unparseable body: 500 INTERNAL
-/// carrying the JavaScriptCore-style parse message (see [`crate::jsc_json`]).
+/// carrying the JavaScriptCore-style parse message (see [`crate::http::jsc_json`]).
 fn ingest_body(
     surface: Surface,
     body: &str,
@@ -1050,7 +1053,7 @@ fn ingest_body(
     ingest(surface, body, headers, &mut opts).map_err(|e| {
         if e.code == ErrorCode::BadRequest
             && e.message == "request body must be valid JSON"
-            && let Some(message) = crate::jsc_json::parse_error(body)
+            && let Some(message) = crate::http::jsc_json::parse_error(body)
         {
             return GatewayError::new(ErrorCode::Internal, message);
         }
@@ -1083,7 +1086,11 @@ type FinishSlots = [Option<omni_store::writer::FinishSlot>; 3];
 
 fn writer_overload(app: &App, reason: WriterRefusal) -> GatewayError {
     app.deps.telemetry.record_writer_refusal(reason);
-    GatewayError::new(ErrorCode::Overloaded, crate::screening::WRITER_OVERLOAD).gateway_authored()
+    GatewayError::new(
+        ErrorCode::Overloaded,
+        crate::inference::screening::WRITER_OVERLOAD,
+    )
+    .gateway_authored()
 }
 
 fn screens(auth: &ProxyAuth, primary: Option<&omni_store::Settings>) -> (bool, bool) {
@@ -1238,7 +1245,7 @@ async fn prepare_proxy(
 async fn proxy(app: Arc<App>, surface: Surface, req: Request<Incoming>) -> Response<Body> {
     let now = app.deps.now;
     // The UUIDv7 timestamp must not be later than the logged arrival.
-    let request_id = crate::clock::request_id();
+    let request_id = crate::runtime::clock::request_id();
     let started_at = now();
     let dialect = dialect_of(surface);
     let sname = surface_name(surface);
@@ -1308,8 +1315,8 @@ async fn proxy(app: Arc<App>, surface: Surface, req: Request<Incoming>) -> Respo
             && !key.body_logging_opt_out
             && snapshot.routing.settings.body_logging_enabled
         {
-            fin.capture = Some(crate::body_capture::CaptureCompletion {
-                collector: crate::body_capture::Collector::new(
+            fin.capture = Some(crate::inference::body_capture::CaptureCompletion {
+                collector: crate::inference::body_capture::Collector::new(
                     snapshot.routing.settings.body_logging_capture_stream_chunks,
                 ),
                 sink: Default::default(),
@@ -1406,7 +1413,7 @@ async fn proxy(app: Arc<App>, surface: Surface, req: Request<Incoming>) -> Respo
                 app.limiter
                     .record_override(&key.id, &key.limits, classifier);
             }
-            crate::screening::screen_first(
+            crate::inference::screening::screen_first(
                 request_deps,
                 dreq,
                 key.guardrail_policy.clone(),
@@ -1423,7 +1430,7 @@ async fn proxy(app: Arc<App>, surface: Surface, req: Request<Incoming>) -> Respo
         let retain = !stream || surface == Surface::Responses;
         let mut upstream = dispatched.events;
         let bounded_events: dispatch::EventsStream = Box::pin(async_stream::stream! {
-            let mut budget = crate::output_budget::OutputBudget::default();
+            let mut budget = crate::inference::output_budget::OutputBudget::default();
             while let Some(item) = upstream.next().await {
                 if retain && let Ok(event) = &item && let Err(error) = budget.charge(event) {
                     drop(upstream);
@@ -1614,7 +1621,10 @@ mod reservation_tests {
         let base = omni_store::pg::PgStore::open(omni_store::pg::PgConfig::new(&pg), 0)
             .await
             .unwrap();
-        let db = format!("d4_fix2_{}", crate::clock::uuid_v4().replace('-', ""));
+        let db = format!(
+            "d4_fix2_{}",
+            crate::runtime::clock::uuid_v4().replace('-', "")
+        );
         base.client()
             .await
             .unwrap()
@@ -2034,7 +2044,7 @@ mod reservation_tests {
             .unwrap();
         let waiting = request(server.addr, CHAT).await;
         tokio::time::sleep(Duration::from_millis(200)).await;
-        let released_at = crate::clock::now_ms();
+        let released_at = crate::runtime::clock::now_ms();
         drop(held);
         let (_, body) = reply(waiting, Duration::from_secs(2)).await;
         assert_eq!(body["error"]["code"], "service_unavailable", "{body}");
@@ -2048,7 +2058,7 @@ mod reservation_tests {
             .unwrap()
             .id
             .clone();
-        let now = crate::clock::now_ms() as f64;
+        let now = crate::runtime::clock::now_ms() as f64;
         let window = server
             .app
             .redis
@@ -2292,7 +2302,7 @@ async fn models(app: &App, req: &Request<Incoming>) -> Response<Body> {
             json_response(
                 200,
                 JSON_UTF8,
-                crate::models::list_body(&visible, &snapshot.routing.credentials),
+                crate::http::models::list_body(&visible, &snapshot.routing.credentials),
                 &[],
             )
         }

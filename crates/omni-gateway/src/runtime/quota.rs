@@ -5,8 +5,8 @@ use serde_json::Value;
 use std::sync::Arc;
 pub struct GatewayHost {
     pub completed: Option<Arc<dyn Fn() + Send + Sync>>,
-    pub refresh: Arc<crate::refresh::Refresher>,
-    pub control: crate::admin_routes::ControlStore,
+    pub refresh: Arc<crate::oauth::refresh::Refresher>,
+    pub control: crate::api::admin::ControlStore,
     pub holder: Option<Arc<omni_gateway_core::snapshot::SnapshotHolder>>,
 }
 fn internal() -> GatewayError {
@@ -97,7 +97,7 @@ impl Host for GatewayHost {
                     .await
                     .map_err(|_| internal())?;
                 self.refresh
-                    .routing_committed(crate::routing::RoutingChange::Quota { id });
+                    .routing_committed(crate::runtime::routing::RoutingChange::Quota { id });
                 return Ok(());
             }
             self.control
@@ -136,7 +136,7 @@ impl Host for GatewayHost {
 }
 pub fn start(
     quota: Arc<Quota>,
-    hub: Arc<crate::stream_transport::Hub>,
+    hub: Arc<crate::push::transport::Hub>,
     interval: f64,
     lease: Option<(Arc<dyn omni_coord::Coord>, String)>,
 ) -> Option<tokio::task::JoinHandle<()>> {
@@ -184,11 +184,11 @@ pub fn route(method: &hyper::Method, path: &str) -> Option<(String, Option<Strin
     None
 }
 pub async fn serve(
-    app: &Arc<crate::server::App>,
+    app: &Arc<crate::http::server::App>,
     operation: String,
     id: Option<String>,
     req: hyper::Request<hyper::body::Incoming>,
-) -> Result<hyper::Response<crate::server::Body>, crate::api::ApiError> {
+) -> Result<hyper::Response<crate::http::server::Body>, crate::api::ApiError> {
     use crate::api::{ApiError, json_ok, require_admin};
     if operation == "history" {
         crate::api::require_reader(req.headers(), &app.admin).await?;
@@ -200,16 +200,20 @@ pub async fn serve(
                 omni_control::quota::ops::history_postgres(
                     pg,
                     &query,
-                    crate::clock::now_ms() as f64,
+                    crate::runtime::clock::now_ms() as f64,
                 )
                 .await
-                .map_err(crate::admin_routes::failure)?,
+                .map_err(crate::api::admin::failure)?,
             ));
         }
         return Ok(json_ok(
             app.control
                 .run(move |s| {
-                    omni_control::quota::ops::history(s, &query, crate::clock::now_ms() as f64)
+                    omni_control::quota::ops::history(
+                        s,
+                        &query,
+                        crate::runtime::clock::now_ms() as f64,
+                    )
                 })
                 .await?,
         ));
@@ -317,7 +321,7 @@ mod tests {
         let pg = omni_store::pg::PgStore::open(omni_store::pg::PgConfig::new(pg_url), 0)
             .await
             .expect("primary");
-        let id = crate::clock::uuid_v4();
+        let id = crate::runtime::clock::uuid_v4();
         let key = omni_crypto::field::derive_key("fixture");
         pg.save_oauth(
             &key,
@@ -333,7 +337,7 @@ mod tests {
                     api_key: None,
                     id_token: None,
                     expires_at: None,
-                    updated_at: crate::clock::now_ms(),
+                    updated_at: crate::runtime::clock::now_ms(),
                 },
                 reconnect: false,
             },
@@ -360,21 +364,25 @@ mod tests {
             .await
             .expect("routing snapshot"),
         );
-        let (route, sub, task) = crate::routing::Routing::start(
+        let (route, sub, task) = crate::runtime::routing::Routing::start(
             b.clone(),
-            crate::clock::uuid_v4(),
+            crate::runtime::clock::uuid_v4(),
             backend.clone(),
             holder.clone(),
         );
         let stub = Arc::new(Stub(AtomicUsize::new(0)));
-        let mut refresh =
-            crate::refresh::Refresher::new(backend, key, stub.clone(), crate::clock::now_ms);
+        let mut refresh = crate::oauth::refresh::Refresher::new(
+            backend,
+            key,
+            stub.clone(),
+            crate::runtime::clock::now_ms,
+        );
         refresh.routing = Some(route);
         let quota = Quota::coordinated(
             Arc::new(GatewayHost {
                 completed: None,
                 refresh: Arc::new(refresh),
-                control: crate::admin_routes::ControlStore::from_postgres(pg.clone()),
+                control: crate::api::admin::ControlStore::from_postgres(pg.clone()),
                 holder: None,
             }),
             b.clone(),
@@ -443,7 +451,7 @@ mod tests {
         let path = root.path().join("db");
         let store = omni_store::SqliteStore::open(&path, 0).expect("store");
         store.connection().execute_batch("INSERT INTO credentials(id,provider,label,auth_type,created_at,updated_at) VALUES('c','openai','c','oauth',1,1)").expect("credential");
-        let control = crate::admin_routes::ControlStore::new(store);
+        let control = crate::api::admin::ControlStore::new(store);
         let backend =
             omni_store::Store::open(omni_store::StoreConfig::Sqlite { path: path.clone() }, 0)
                 .await
@@ -452,7 +460,7 @@ mod tests {
             completed: None,
             control,
             holder: None,
-            refresh: Arc::new(crate::refresh::Refresher::new(
+            refresh: Arc::new(crate::oauth::refresh::Refresher::new(
                 Arc::new(backend),
                 omni_crypto::field::derive_key("fixture"),
                 Arc::new(omni_providers::http::Client::new()),

@@ -23,7 +23,7 @@ use omni_ir::jsjson::JsValue;
 use omni_store::SqliteStore;
 
 use crate::api::{ApiError, json_ok, read_json, read_json_fields, require_admin, require_reader};
-use crate::server::{App, Body};
+use crate::http::server::{App, Body};
 
 /// The connection the admin routes' config reads and writes use: its own,
 /// opened at boot, behind a mutex (admin traffic is light), and only ever
@@ -289,7 +289,7 @@ pub fn decode_param(raw: &str) -> Option<String> {
     if !raw.contains('%') {
         return Some(raw.to_owned());
     }
-    crate::static_files::decode_uri_component(raw)
+    crate::http::static_files::decode_uri_component(raw)
 }
 
 /// The admin route for a method and normalized path, if it is one.
@@ -379,7 +379,7 @@ pub async fn serve(
     req: Request<Incoming>,
 ) -> Result<Response<Body>, ApiError> {
     let topic = route.resource_topic();
-    use crate::routing::RoutingChange;
+    use crate::runtime::routing::RoutingChange;
     let change = match &route {
         Admin::PatchCredential(Some(id)) | Admin::RemoveCredential(Some(id)) => {
             Some(RoutingChange::Credential { id: id.clone() })
@@ -408,13 +408,13 @@ async fn serve_inner(
     req: Request<Incoming>,
 ) -> Result<Response<Body>, ApiError> {
     let control = app.control.clone();
-    let now = crate::clock::now_ms();
+    let now = crate::runtime::clock::now_ms();
     match route {
         Admin::Console => {
             require_reader(req.headers(), &app.admin).await?;
             let source = app.stream.console.clone();
             let raw = req.uri().query().unwrap_or("");
-            let query = crate::console::Query::from_query(raw);
+            let query = crate::observability::console::Query::from_query(raw);
             if let Some(fleet) = &app.stream.console_fleet {
                 let node = url::form_urlencoded::parse(raw.as_bytes())
                     .filter(|(k, _)| k == "node")
@@ -474,9 +474,9 @@ async fn serve_inner(
                     .await?,
             ))
         }
-        Admin::ConnectStart => Box::pin(crate::connect::serve(app, req, "start")).await,
-        Admin::ConnectFinish => Box::pin(crate::connect::serve(app, req, "finish")).await,
-        Admin::ConnectPoll => Box::pin(crate::connect::serve(app, req, "poll")).await,
+        Admin::ConnectStart => Box::pin(crate::oauth::connect::serve(app, req, "start")).await,
+        Admin::ConnectFinish => Box::pin(crate::oauth::connect::serve(app, req, "finish")).await,
+        Admin::ConnectPoll => Box::pin(crate::oauth::connect::serve(app, req, "poll")).await,
         Admin::ExportLogs => {
             require_reader(req.headers(), &app.admin).await?;
             let (query, jsonl) = omni_control::logs::export_query(req.uri().query().unwrap_or(""))
@@ -653,13 +653,18 @@ async fn serve_inner(
                     omni_control::credentials::create_postgres(pg, &key, &body, now)
                         .await
                         .map_err(failure)?;
-                app.routing_committed(crate::routing::RoutingChange::Credential { id });
+                app.routing_committed(crate::runtime::routing::RoutingChange::Credential { id });
                 return Ok(json_ok(response));
             }
             Ok(json_ok(
                 control
                     .run(move |s| {
-                        omni_control::credentials::create(s, &key, &body, crate::clock::now_ms())
+                        omni_control::credentials::create(
+                            s,
+                            &key,
+                            &body,
+                            crate::runtime::clock::now_ms(),
+                        )
                     })
                     .await?,
             ))
@@ -679,7 +684,7 @@ async fn serve_inner(
                         s,
                         id.as_deref(),
                         &body,
-                        crate::clock::now_ms(),
+                        crate::runtime::clock::now_ms(),
                     )
                 })
                 .await?;
@@ -786,12 +791,12 @@ async fn serve_inner(
         Admin::CreateKey => {
             require_admin(req.headers(), &app.admin).await?;
             let body = read_json(req, app.idle_timeout).await?;
-            let now = crate::clock::now_ms();
+            let now = crate::runtime::clock::now_ms();
             if let Some(pg) = control.postgres() {
                 let (id, response) = ops::create_key_postgres(pg, &body, now)
                     .await
                     .map_err(failure)?;
-                app.routing_committed(crate::routing::RoutingChange::Key { id });
+                app.routing_committed(crate::runtime::routing::RoutingChange::Key { id });
                 return Ok(json_ok(response));
             }
             Ok(json_ok(
@@ -801,7 +806,7 @@ async fn serve_inner(
         Admin::EditKey(id, edit) => {
             require_admin(req.headers(), &app.admin).await?;
             let body = read_json(req, app.idle_timeout).await?;
-            let now = crate::clock::now_ms();
+            let now = crate::runtime::clock::now_ms();
             if let Some(pg) = control.postgres() {
                 return Ok(json_ok(
                     ops::edit_key_postgres(pg, id.as_deref(), edit, &body, now)
@@ -817,7 +822,7 @@ async fn serve_inner(
         }
         Admin::RevokeKey(id) => {
             require_admin(req.headers(), &app.admin).await?;
-            let now = crate::clock::now_ms();
+            let now = crate::runtime::clock::now_ms();
             if let Some(pg) = control.postgres() {
                 if let Some(id) = id {
                     pg.edit_key(&id, omni_store::keys::KeyEdit::Revoke(now))
@@ -897,8 +902,8 @@ async fn change_password(app: &App, req: Request<Incoming>) -> Result<Response<B
     let changed = match app.admin.change_password(current, password).await {
         Ok(changed) => changed,
         Err(
-            crate::admin_auth::AuthError::Password(message)
-            | crate::admin_auth::AuthError::Internal(message),
+            crate::api::auth::AuthError::Password(message)
+            | crate::api::auth::AuthError::Internal(message),
         ) => {
             return Err(ApiError::gateway(ErrorCode::BadRequest, message));
         }
@@ -960,8 +965,8 @@ async fn viewer_password(app: &App, req: Request<Incoming>) -> Result<Response<B
     match app.admin.set_viewer_password(text.as_deref()).await {
         Ok(()) => {}
         Err(
-            crate::admin_auth::AuthError::Password(message)
-            | crate::admin_auth::AuthError::Internal(message),
+            crate::api::auth::AuthError::Password(message)
+            | crate::api::auth::AuthError::Internal(message),
         ) => return Err(ApiError::gateway(ErrorCode::BadRequest, message)),
     }
     tracing::info!(

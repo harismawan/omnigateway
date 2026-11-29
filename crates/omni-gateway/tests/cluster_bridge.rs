@@ -12,22 +12,22 @@ async fn completion_bridge_requires_postcommit_identity() {
         debit_model: true,
         commit_id: None,
     };
-    assert!(omni_gateway::cluster::committed_debit(&row).is_none());
+    assert!(omni_gateway::runtime::cluster::committed_debit(&row).is_none());
     let mut row = row;
     row.commit_id = Some("12345678901".into());
-    let debit = omni_gateway::cluster::committed_debit(&row).expect("committed row");
+    let debit = omni_gateway::runtime::cluster::committed_debit(&row).expect("committed row");
     assert_eq!(debit.commit, "12345678901");
     assert_eq!(debit.at, 1001.0);
     assert_eq!(debit.tokens, 7.0);
     row.debit_model = false;
     assert_eq!(
-        omni_gateway::cluster::committed_debit(&row)
+        omni_gateway::runtime::cluster::committed_debit(&row)
             .expect("key debit")
             .model,
         None
     );
 }
-use omni_gateway::cluster::PgUsage;
+use omni_gateway::runtime::cluster::PgUsage;
 use std::sync::Arc;
 
 #[tokio::test]
@@ -157,7 +157,7 @@ async fn actual_writer_seed_and_ignored_before_seed_recover_without_double_debit
             break rows.remove(0);
         }
     };
-    let debit = omni_gateway::cluster::committed_debit(&row).expect("committed");
+    let debit = omni_gateway::runtime::cluster::committed_debit(&row).expect("committed");
     runtime.apply(omni_store::writer::Committed::Completions(vec![
         row.clone(),
     ]));

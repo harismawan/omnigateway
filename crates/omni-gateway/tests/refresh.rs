@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)]
-use omni_gateway::refresh::Refresher;
+use omni_gateway::oauth::refresh::Refresher;
 
 #[test]
 fn refresher_is_a_shared_service() {
@@ -217,14 +217,15 @@ fn deep_token_host_subprocess() {
     );
 }
 struct Unavailable;
-impl omni_gateway::refresh::RefreshLock for Unavailable {
+impl omni_gateway::oauth::refresh::RefreshLock for Unavailable {
     fn acquire(
         &self,
         _: String,
     ) -> std::pin::Pin<
         Box<
-            dyn std::future::Future<Output = Option<Box<dyn omni_gateway::refresh::RefreshGuard>>>
-                + Send
+            dyn std::future::Future<
+                    Output = Option<Box<dyn omni_gateway::oauth::refresh::RefreshGuard>>,
+                > + Send
                 + '_,
         >,
     > {

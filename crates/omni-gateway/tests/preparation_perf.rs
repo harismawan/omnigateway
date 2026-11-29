@@ -14,9 +14,9 @@ async fn custom_buffered_preparation_ns() {
     for round in 0..5 {
         let start = std::time::Instant::now();
         for _ in 0..200_000 {
-            let d = omni_gateway::dispatch::dispatch(
+            let d = omni_gateway::inference::dispatch::dispatch(
                 h.deps.clone(),
-                omni_gateway::dispatch::Request {
+                omni_gateway::inference::dispatch::Request {
                     request: common::chat("m1", false),
                     request_id: "perf".into(),
                     api_key_id: Some("k1".into()),

@@ -209,7 +209,7 @@ impl LoadSlot {
                 &self.key,
                 &self.provider,
                 ttft_ms,
-                crate::clock::now_ms() as f64,
+                crate::runtime::clock::now_ms() as f64,
             );
         }
     }
@@ -313,7 +313,7 @@ impl Drop for ProbeClaim {
 
 #[allow(clippy::cast_precision_loss)]
 fn probe_now() -> f64 {
-    crate::clock::now_ms() as f64
+    crate::runtime::clock::now_ms() as f64
 }
 
 #[cfg(test)]

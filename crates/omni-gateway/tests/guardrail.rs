@@ -1,10 +1,10 @@
 mod common;
 use common::*;
-use omni_gateway::{dispatch::Request, screening::judge};
+use omni_gateway::{inference::dispatch::Request, inference::screening::judge};
 
 #[tokio::test]
 async fn pending_failover_is_attributed_sweepable_and_completed_once_on_cancel() {
-    omni_gateway::clock::init_request_ids().expect("RNG");
+    omni_gateway::runtime::clock::init_request_ids().expect("RNG");
     let f = fixture(&["c0", "c1"]);
     set_setting(&f.path, "guardrailModel", "\"m1\"");
     let h = harness(&f, vec![status(503, "unavailable"), Reply::Hang]);
@@ -46,7 +46,7 @@ async fn pending_failover_is_attributed_sweepable_and_completed_once_on_cancel()
 
 #[tokio::test]
 async fn capped_surrogate_is_preserved_in_classifier_wire_bytes() {
-    omni_gateway::clock::init_request_ids().expect("RNG");
+    omni_gateway::runtime::clock::init_request_ids().expect("RNG");
     let f = fixture(&["c0"]);
     set_setting(&f.path, "guardrailModel", "\"m1\"");
     let h = harness(&f, vec![sse_ok(1)]);
@@ -91,7 +91,7 @@ async fn unconfigured_never_dispatches() {
 
 #[tokio::test]
 async fn allow_and_deny_are_cached_and_independently_logged() {
-    omni_gateway::clock::init_request_ids().expect("RNG");
+    omni_gateway::runtime::clock::init_request_ids().expect("RNG");
     for (word, note) in [("ALLOW", "allowed"), ("DENY", "denied")] {
         let f = fixture(&["c0"]);
         set_setting(&f.path, "guardrailModel", "\"m1\"");

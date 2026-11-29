@@ -4,7 +4,7 @@
 //! `POST /api/setup`, `POST /api/login`, `POST /api/logout`.
 //!
 //! Bare hyper, not axum, like the rest of the server: routes are matched by
-//! [`crate::server::handle`] on the normalized path (dot segments
+//! [`crate::http::server::handle`] on the normalized path (dot segments
 //! resolved, one trailing slash folded), and everything unmatched keeps the
 //! exact fallthrough it has today (the plugin 501, the `/api` 404 guard, the
 //! `NOT_FOUND` text for other methods). axum's router, rejections and 404/405
@@ -15,6 +15,11 @@
 //! `application/json;charset=utf-8`; an error as `{"error":{"code","message"}}`
 //! with the code's fixed HTTP status, and anything that is not a
 //! `GatewayError` as `500 INTERNAL "internal error"`.
+
+pub mod admin;
+pub mod auth;
+pub mod client;
+pub mod database;
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -27,8 +32,8 @@ use hyper::{Method, Request, Response, StatusCode};
 use omni_ir::error::{ErrorCode, GatewayError};
 use omni_ir::jsjson::JsValue;
 
-use crate::admin_auth::{ADMIN_COOKIE, AdminAuth, AuthError, Principal};
-use crate::server::{App, Body, full};
+use crate::api::auth::{ADMIN_COOKIE, AdminAuth, AuthError, Principal};
+use crate::http::server::{App, Body, full};
 
 /// The request-body limit (128 MiB): a request declaring more
 /// is refused 413 before any route; a body that grows past it while a route
@@ -52,12 +57,12 @@ pub enum Route {
     ClientQuota,
     ClientHistory,
     /// Keys, models, catalog, settings and passwords (A5).
-    Admin(crate::admin_routes::Admin),
+    Admin(crate::api::admin::Admin),
     Lifecycle,
     Restart,
     Shutdown,
     Swap(Option<String>),
-    Database(crate::database_routes::Route),
+    Database(crate::api::database::Route),
 }
 
 /// The `/api` route for a method and normalized path, if one is implemented.
@@ -88,32 +93,34 @@ pub fn route(method: &Method, path: &str) -> Option<Route> {
         (&Method::GET | &Method::HEAD, "/api/client/usage") => Some(Route::ClientUsage),
         (&Method::GET | &Method::HEAD, "/api/client/quota") => Some(Route::ClientQuota),
         (&Method::GET | &Method::HEAD, "/api/client/quota/history") => Some(Route::ClientHistory),
-        _ => crate::database_routes::route(method, path)
+        _ => crate::api::database::route(method, path)
             .map(Route::Database)
-            .or_else(|| crate::quota::route(method, path).map(|(op, id)| Route::Quota(op, id)))
-            .or_else(|| crate::admin_routes::route(method, path).map(Route::Admin)),
+            .or_else(|| {
+                crate::runtime::quota::route(method, path).map(|(op, id)| Route::Quota(op, id))
+            })
+            .or_else(|| crate::api::admin::route(method, path).map(Route::Admin)),
     }
 }
 
 /// Serves a matched route.
 pub async fn serve(app: Arc<App>, route: Route, req: Request<Incoming>) -> Response<Body> {
     let result = match route {
-        Route::Quota(op, id) => crate::quota::serve(&app, op, id, req).await,
+        Route::Quota(op, id) => crate::runtime::quota::serve(&app, op, id, req).await,
         Route::Status => status(&app, &req).await,
         Route::Setup => setup(&app, req).await,
         Route::Login => login(&app, req).await,
         Route::Logout => logout(&app, &req).await,
-        Route::ClientLogin => crate::client_routes::login(&app, req).await,
-        Route::ClientSummary => crate::client_routes::summary(&app, req).await,
-        Route::ClientLogs => crate::client_routes::logs(&app, req).await,
-        Route::ClientUsage => crate::client_routes::usage(&app, req).await,
-        Route::ClientQuota => crate::client_routes::quota(&app, req).await,
-        Route::ClientHistory => crate::client_routes::history(&app, req).await,
-        Route::Admin(admin) => crate::admin_routes::serve(&app, admin, req).await,
+        Route::ClientLogin => crate::api::client::login(&app, req).await,
+        Route::ClientSummary => crate::api::client::summary(&app, req).await,
+        Route::ClientLogs => crate::api::client::logs(&app, req).await,
+        Route::ClientUsage => crate::api::client::usage(&app, req).await,
+        Route::ClientQuota => crate::api::client::quota(&app, req).await,
+        Route::ClientHistory => crate::api::client::history(&app, req).await,
+        Route::Admin(admin) => crate::api::admin::serve(&app, admin, req).await,
         Route::Lifecycle | Route::Restart | Route::Shutdown => lifecycle(&app, route, &req).await,
-        Route::Database(database) => crate::database_routes::serve(&app, database, req).await,
+        Route::Database(database) => crate::api::database::serve(&app, database, req).await,
         Route::Swap(id) => {
-            tokio::spawn(async move { crate::database_swap::serve(&app, req, id).await })
+            tokio::spawn(async move { crate::runtime::database_swap::serve(&app, req, id).await })
                 .await
                 .unwrap_or_else(|_| Err(ApiError::internal()))
         }
@@ -374,7 +381,7 @@ async fn read_text(req: Request<Incoming>, idle: Duration) -> Result<String, Api
     let mut bytes = bytes::BytesMut::new();
     loop {
         match tokio::time::timeout(idle, body.frame()).await {
-            Err(_) => return Err(ApiError::Response(Box::new(crate::server::hang_up()))),
+            Err(_) => return Err(ApiError::Response(Box::new(crate::http::server::hang_up()))),
             Ok(None) => break,
             Ok(Some(Err(e))) => {
                 if e.downcast_ref::<http_body_util::LengthLimitError>()
@@ -751,7 +758,7 @@ mod tests {
     /// principal, no cookie, an unknown token, and an expired session.
     #[tokio::test]
     async fn guards_admit_exactly_their_principals() {
-        use crate::admin_auth::{AdminAuth, Clock, MemoryKv};
+        use crate::api::auth::{AdminAuth, Clock, MemoryKv};
         use std::sync::atomic::{AtomicI64, Ordering};
         let dir = tempfile::tempdir().expect("tempdir");
         let path = dir.path().join("omni.db");

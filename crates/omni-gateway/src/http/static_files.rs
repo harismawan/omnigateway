@@ -30,7 +30,7 @@ use hyper::body::{Frame, Incoming};
 use hyper::header::HeaderValue;
 use hyper::{Method, Request, Response, StatusCode};
 
-use crate::server::{Body, full, not_found_get};
+use crate::http::server::{Body, full, not_found_get};
 
 /// [`normalize_path`] without allocating when nothing would change: no dot
 /// segment, escape, backslash or byte the path encode set rewrites.
@@ -161,7 +161,7 @@ struct Mime {
 fn mime() -> &'static Mime {
     static TABLE: OnceLock<Mime> = OnceLock::new();
     TABLE.get_or_init(|| {
-        let text: &'static str = include_str!("../data/static-mime.tsv");
+        let text: &'static str = include_str!("../../data/static-mime.tsv");
         let mut m = Mime {
             unknown: "application/octet-stream",
             by_ext: HashMap::new(),

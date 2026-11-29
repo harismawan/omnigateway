@@ -1,4 +1,4 @@
-use omni_gateway::console::{Fleet, Query, Source};
+use omni_gateway::observability::console::{Fleet, Query, Source};
 use std::sync::Arc;
 
 #[tokio::test]

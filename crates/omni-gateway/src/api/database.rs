@@ -1,7 +1,7 @@
 //! Database panel's non-swap operations. Reuses E1 maintenance operations.
 use crate::{
     api::{ApiError, json_ok, read_json, require_admin},
-    server::{App, Body},
+    http::server::{App, Body},
 };
 use hyper::{Method, Request, Response, body::Incoming};
 use omni_control::{api::Failure, database as db};
@@ -182,7 +182,7 @@ async fn postgres(
         }
         Route::Bodies => {
             #[allow(clippy::cast_precision_loss)]
-            let cutoff = crate::clock::now_ms() as f64;
+            let cutoff = crate::runtime::clock::now_ms() as f64;
             let removed = pg.prune_bodies(cutoff).await?;
             // PG stores the artifacts inline; there are no orphan files.
             Ok(json!({"ok":true,"removed":removed,"orphans":0}))
@@ -216,14 +216,14 @@ pub async fn serve(
     require_admin(req.headers(), &app.admin).await?;
     let retention = if route == Route::Retention {
         let body = read_json(req, app.idle_timeout).await?;
-        Some(parse_retention(&body).map_err(|e| crate::admin_routes::failure(failure(e)))?)
+        Some(parse_retention(&body).map_err(|e| crate::api::admin::failure(failure(e)))?)
     } else {
         None
     };
     if let Some(pg) = app.control.postgres() {
         let result = postgres(pg, route, retention)
             .await
-            .map_err(crate::admin_routes::failure)?;
+            .map_err(crate::api::admin::failure)?;
         return Ok(json_ok(result.to_string()));
     }
     let result = app
@@ -235,7 +235,7 @@ pub async fn serve(
             let operation = || -> Result<Value, String> {
                 match route {
                     Route::Vacuum => {
-                        let mut result = db::vacuum(conn, path, &crate::clock::now_ms)?;
+                        let mut result = db::vacuum(conn, path, &crate::runtime::clock::now_ms)?;
                         result["ok"] = json!(true);
                         Ok(result)
                     }
@@ -243,14 +243,14 @@ pub async fn serve(
                         let mut result = db::clear_bodies(
                             conn,
                             &dir.join("request_bodies"),
-                            crate::clock::now_ms(),
+                            crate::runtime::clock::now_ms(),
                         )?;
                         result["ok"] = json!(true);
                         Ok(result)
                     }
                     Route::Snapshots => Ok(json!({"snapshots":snapshots(path)})),
                     Route::Create => {
-                        db::create_snapshot(conn, path, &crate::clock::now_ms, &|| {
+                        db::create_snapshot(conn, path, &crate::runtime::clock::now_ms, &|| {
                             let settings = omni_control::settings::value::read(store)?;
                             Ok((
                                 db::retention_number(omni_control::settings::value::get(

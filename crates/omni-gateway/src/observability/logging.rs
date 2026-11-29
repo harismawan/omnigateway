@@ -240,7 +240,7 @@ impl<S: Subscriber> Layer<S> for TsFormat {
         }
         let mut f = Fields::default();
         event.record(&mut f);
-        let mut line = render(level, crate::clock::now_ms(), &f);
+        let mut line = render(level, crate::runtime::clock::now_ms(), &f);
         if let Some(sink) = &self.sink {
             sink(&line);
             return;

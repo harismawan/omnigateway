@@ -78,7 +78,7 @@ impl RefreshLock for MemoryLock {
     }
 }
 pub struct Refresher {
-    pub(crate) routing: Option<crate::routing::Routing>,
+    pub(crate) routing: Option<crate::runtime::routing::Routing>,
     pub store: Arc<Backend>,
     pub key: FieldKey,
     pub http: Arc<dyn HttpClient>,
@@ -90,7 +90,7 @@ fn storage(_: omni_store::StoreError) -> GatewayError {
     GatewayError::new(ErrorCode::Internal, "credential persistence failed")
 }
 impl Refresher {
-    pub(crate) fn routing_committed(&self, change: crate::routing::RoutingChange) {
+    pub(crate) fn routing_committed(&self, change: crate::runtime::routing::RoutingChange) {
         if let Some(routing) = &self.routing {
             routing.committed(change);
         }
@@ -139,7 +139,7 @@ impl Refresher {
                         .disable_credential(&c.id, now, "expiredNoRefresh")
                         .await
                         .map_err(storage)?;
-                    self.routing_committed(crate::routing::RoutingChange::Credential {
+                    self.routing_committed(crate::runtime::routing::RoutingChange::Credential {
                         id: c.id.clone(),
                     });
                     touched += 1;
@@ -169,7 +169,7 @@ impl Refresher {
     pub fn start_scheduler(
         self: &Arc<Self>,
         holder: Arc<omni_gateway_core::snapshot::SnapshotHolder>,
-        hub: Arc<crate::stream_transport::Hub>,
+        hub: Arc<crate::push::transport::Hub>,
         lease: Option<(Arc<dyn omni_coord::Coord>, String)>,
     ) -> tokio::task::JoinHandle<()> {
         let this = self.clone();
@@ -293,7 +293,9 @@ impl Refresher {
                 .disable_rejected_token(&c.id, (self.now)())
                 .await
                 .map_err(storage)?;
-            self.routing_committed(crate::routing::RoutingChange::Credential { id: c.id.clone() });
+            self.routing_committed(crate::runtime::routing::RoutingChange::Credential {
+                id: c.id.clone(),
+            });
             return Err(error);
         }
         // One identity per refresh: minting separately for the request and the
@@ -400,7 +402,7 @@ impl Refresher {
                         .disable_rejected_token(&c.id, (self.now)())
                         .await
                         .map_err(storage)?;
-                    self.routing_committed(crate::routing::RoutingChange::Credential {
+                    self.routing_committed(crate::runtime::routing::RoutingChange::Credential {
                         id: c.id.clone(),
                     });
                 }
@@ -450,7 +452,9 @@ impl Refresher {
                 )
                 .await
                 .map_err(storage)?;
-            self.routing_committed(crate::routing::RoutingChange::Credential { id: c.id.clone() });
+            self.routing_committed(crate::runtime::routing::RoutingChange::Credential {
+                id: c.id.clone(),
+            });
         }
         self.store
             .credential(&self.key, &c.id)
@@ -482,13 +486,13 @@ async fn grok_refresh(
     c: &Credential,
     token: &str,
 ) -> std::result::Result<omni_providers::oauth::FlowResult, GatewayError> {
-    let mut runner = crate::oauth_runner::ExchangeRunner::new(
+    let mut runner = crate::oauth::runner::ExchangeRunner::new(
         host.http.as_ref(),
-        crate::oauth_runner::ExchangeConfig {
+        crate::oauth::runner::ExchangeConfig {
             provider: "grok",
             step: "refresh",
             max_requests: 2,
-            origins: crate::oauth_runner::Origins::Validator(
+            origins: crate::oauth::runner::Origins::Validator(
                 &omni_providers::grok::oauth::trusted_origin,
             ),
         },
@@ -511,13 +515,13 @@ async fn muse_refresh(
     host: &Refresher,
     token: &str,
 ) -> std::result::Result<omni_providers::oauth::FlowResult, GatewayError> {
-    let mut runner = crate::oauth_runner::ExchangeRunner::new(
+    let mut runner = crate::oauth::runner::ExchangeRunner::new(
         host.http.as_ref(),
-        crate::oauth_runner::ExchangeConfig {
+        crate::oauth::runner::ExchangeConfig {
             provider: "muse",
             step: "refresh",
             max_requests: 2,
-            origins: crate::oauth_runner::Origins::Allowlist(
+            origins: crate::oauth::runner::Origins::Allowlist(
                 omni_providers::muse::oauth::AUTH_ORIGINS,
             ),
         },
@@ -544,13 +548,13 @@ async fn qoder_refresh(
 ) -> std::result::Result<omni_providers::oauth::FlowResult, GatewayError> {
     let (request, machine_id) =
         omni_providers::qoder::oauth::refresh_request(token, c.provider_data.as_object())?;
-    let mut runner = crate::oauth_runner::ExchangeRunner::new(
+    let mut runner = crate::oauth::runner::ExchangeRunner::new(
         host.http.as_ref(),
-        crate::oauth_runner::ExchangeConfig {
+        crate::oauth::runner::ExchangeConfig {
             provider: "qoder",
             step: "refresh",
             max_requests: 5,
-            origins: crate::oauth_runner::Origins::Allowlist(
+            origins: crate::oauth::runner::Origins::Allowlist(
                 omni_providers::qoder::oauth::AUTH_ORIGINS,
             ),
         },

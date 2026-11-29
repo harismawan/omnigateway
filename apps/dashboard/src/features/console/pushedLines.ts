@@ -7,7 +7,7 @@ import { LEVELS } from "../../lib/domain.ts";
  *
  * ## Why the filter is written twice
  *
- * `crates/omni-gateway/src/console.rs` holds the original — the one reader the
+ * `crates/omni-gateway/src/observability/console.rs` holds the original — the one reader the
  * REST read and the stream source share, so both select and filter
  * identically. This console cannot call Rust, and reaches the gateway over
  * `/api/*` alone.
@@ -37,7 +37,7 @@ function isLevel(value: unknown): value is keyof typeof LEVELS {
 /**
  * Whether a pushed line survives the panel's level filter.
  *
- * Mirrors the level filter in `crates/omni-gateway/src/console.rs`. An
+ * Mirrors the level filter in `crates/omni-gateway/src/observability/console.rs`. An
  * unrecognised filter value keeps everything, which is the same direction the
  * gateway errs in: showing an operator a line they did not ask for is visible,
  * hiding one they did is not.

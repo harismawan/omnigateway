@@ -1,8 +1,8 @@
 mod common;
 use common::*;
 use omni_gateway::{
-    dispatch::Request,
-    screening::{SmartDecision, check_confidentiality},
+    inference::dispatch::Request,
+    inference::screening::{SmartDecision, check_confidentiality},
 };
 use omni_providers::http::{HttpClient, HttpError, HttpRequest, HttpResponse};
 use std::sync::{
@@ -49,7 +49,7 @@ impl HttpClient for Together {
 
 #[tokio::test]
 async fn stopped_ready_sibling_is_dropped_without_caching() {
-    omni_gateway::clock::init_request_ids().expect("RNG");
+    omni_gateway::runtime::clock::init_request_ids().expect("RNG");
     let f = fixture(&["c0"]);
     set_setting(&f.path, "smartRouterClassifierModel", "\"m1\"");
     set_setting(&f.path, "smartRouterLocalModel", "\"m1\"");
@@ -166,7 +166,7 @@ async fn configured_external_classifier_is_rejected_without_transport() {
 
 #[tokio::test]
 async fn public_verdict_is_cached_and_only_one_aggregate_row_is_written() {
-    omni_gateway::clock::init_request_ids().expect("RNG");
+    omni_gateway::runtime::clock::init_request_ids().expect("RNG");
     let f = fixture(&["c0"]);
     set_setting(&f.path, "smartRouterClassifierModel", "\"m1\"");
     set_setting(&f.path, "smartRouterLocalModel", "\"m1\"");

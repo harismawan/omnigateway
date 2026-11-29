@@ -154,7 +154,7 @@ export function servesTarget(target: TargetAddress, account: ServingAccount): bo
  * The log levels in rank order, as the gateway's own output names them.
  *
  * Mirrors `rank` in `crates/omni-cli/src/service/console.rs` (and the level list in
- * `crates/omni-gateway/src/console.rs`).
+ * `crates/omni-gateway/src/observability/console.rs`).
  */
 export const LEVELS = { debug: 10, info: 20, warn: 30, error: 40 } as const;
 

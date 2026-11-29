@@ -5,12 +5,12 @@ mod common;
 
 use common::*;
 use futures_util::StreamExt as _;
-use omni_gateway::dispatch::{Request, dispatch};
+use omni_gateway::inference::dispatch::{Request, dispatch};
 use omni_ir::error::ErrorCode;
 use omni_ir::stream::StreamEvent;
 use std::time::Duration;
 
-async fn drain(d: &mut omni_gateway::dispatch::Dispatched) -> Vec<StreamEvent> {
+async fn drain(d: &mut omni_gateway::inference::dispatch::Dispatched) -> Vec<StreamEvent> {
     let mut out = Vec::new();
     while let Some(ev) = d.events.next().await {
         out.push(ev.expect("no throw"));
@@ -176,7 +176,7 @@ async fn fractional_expiry_just_outside_lead_does_not_refresh() {
     let mut h = harness(&f, vec![Reply::Http(200, vec![], vec![body.into()])]);
     // The end of the lead is 1ms. Truncating 1.5ms makes refresh due.
     std::sync::Arc::get_mut(&mut h.deps).expect("deps").now =
-        || 1 - omni_gateway::dispatch::REFRESH_LEAD_MS;
+        || 1 - omni_gateway::inference::dispatch::REFRESH_LEAD_MS;
     let mut request = req("claude-opus-5-5");
     request.route_started_at = (h.deps.now)();
     let mut d = dispatch(h.deps.clone(), request);
@@ -508,7 +508,7 @@ async fn a_429_parks_the_credential_with_its_retry_after() {
     let snap = h.deps.holder.load();
     let hc = snap.routing.health_of("c0", "up0").expect("health");
     let until = hc.rate_limited_until.expect("parked");
-    let now = omni_gateway::clock::now_ms() as f64;
+    let now = omni_gateway::runtime::clock::now_ms() as f64;
     assert!(
         until > now + 6_000.0 && until < now + 8_000.0,
         "{until} vs {now}"
@@ -904,7 +904,7 @@ async fn a_cancel_after_commit_releases_the_slot_with_the_observed_ttft() {
 async fn one_non_delta_event_over_the_byte_cap_commits_at_once() {
     // A single tool-call start whose name alone is over 1 MiB, then the
     // stream ends without `[DONE]`.
-    let name = "n".repeat(omni_gateway::dispatch::PENDING_MAX_BYTES + 10);
+    let name = "n".repeat(omni_gateway::inference::dispatch::PENDING_MAX_BYTES + 10);
     let f = fixture(&["c0", "c1"]);
     let h = harness(
         &f,

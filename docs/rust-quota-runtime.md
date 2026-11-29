@@ -35,7 +35,7 @@ within the shared shutdown grace. Quota invalidation is emitted after writes/pas
   `Host::completed` is an injected completion callback, with no transport in control.
 - `omni_control::quota::ops::history`: bounded operator history plus gateway rates,
   retained-span clamp and optional account filter applied before the sample cap.
-- `omni_gateway::quota::{GatewayHost,start,route,serve}`: runtime adapter, timer,
+- `omni_gateway::runtime::quota::{GatewayHost,start,route,serve}`: runtime adapter, timer,
   route table/HTTP handler; admin-only network mutations, reader history.
 - Existing E3 `QuotaRequest` and provider parsers are reused unchanged; no new
   provider assembly API. CLI quota commands use an injected control host too;
@@ -47,5 +47,5 @@ is added here. Frozen cross-process successful-reading suppression is not claime
 for this single-node implementation.
 
 Tests: `quota::runtime::tests` covers shared probes, cancellation/drain and quota-only
-cooldown; `quota::tests::quota_host_uses_registered_owner_after_restore` covers owner
-re-entry.
+cooldown; `runtime::quota::tests::quota_host_uses_registered_owner_after_restore` covers
+owner re-entry.

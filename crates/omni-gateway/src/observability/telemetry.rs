@@ -704,7 +704,7 @@ fn push_number(out: &mut String, v: f64) {
 pub struct Telemetry {
     enabled: bool,
     registry: Arc<Registry>,
-    pub tracing: Option<Arc<crate::otlp::Tracing>>,
+    pub tracing: Option<Arc<crate::observability::otlp::Tracing>>,
     writer_refusals: [std::sync::atomic::AtomicU64; WriterRefusal::ALL.len()],
     /// Open breakers: per provider, in first-seen order.
     open_breakers: Mutex<Vec<(String, f64)>>,
@@ -799,12 +799,19 @@ impl Telemetry {
         sample: f64,
         version: &str,
     ) -> Self {
-        self.tracing = endpoint
-            .map(|e| crate::otlp::Tracing::new(e, headers, sample, version, self.registry.clone()));
+        self.tracing = endpoint.map(|e| {
+            crate::observability::otlp::Tracing::new(
+                e,
+                headers,
+                sample,
+                version,
+                self.registry.clone(),
+            )
+        });
         self
     }
 
-    pub fn trace(&self, request_id: &str) -> Option<crate::otlp::SharedTrace> {
+    pub fn trace(&self, request_id: &str) -> Option<crate::observability::otlp::SharedTrace> {
         self.tracing.as_ref().and_then(|t| t.get(request_id))
     }
 
