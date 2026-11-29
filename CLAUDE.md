@@ -53,29 +53,31 @@ version source. Before claiming done, run the changed-behaviour tests and every 
 pinned by `test/lib/domain.test.ts` on the Rust cases:
 - `ApiKey::usable` (`omni-store/src/keys.rs`): revoked or expired unusable; `expires_at == now` is
   expired. Pin: `omni-store/tests/key_mutations.rs`. `client_key_usable`
-  (`omni-control/src/admin_password.rs`) restates it for raw rows; change both.
+  (`omni-control/src/settings/password.rs`) restates it for raw rows; change both.
 - `credential_expired` (`omni-router/src/filters.rs`): only an OAuth token past expiry **without**
   a refresh token excludes.
 - `serves_target` (`filters.rs`): provider, custom endpoint and pin are one question; router,
   `model_limits`, `diagnostics.rs`, `setup.rs` all ask it. Pin: `omni-router/tests/filters.rs`.
 - `rolled_over` (`omni-router/src/quota.rs`): null `resets_at` is not rolled over. Inlined (not
-  shared) in `omni-control` `client_quota.rs`/`credentials.rs`, `omni-cli` `quota.rs`/`status.rs`.
+  shared) in `omni-control` `quota/client.rs`/`credentials.rs`, `omni-cli`
+  `commands/quota.rs`/`commands/status.rs`.
 - Client read scope: routes pass the session's `api_key_id` explicitly; `client_query`
-  (`omni-control/src/logs.rs`) writes it **after** the caller's filters.
+  (`omni-control/src/logs/mod.rs`) writes it **after** the caller's filters.
 
 1. Pure crates (`omni-ir`, `omni-router`, `omni-ratelimit`, `omni-rtk`): no I/O, clock, `rand`,
    `tracing`, `std::env` — pass them in. `omni-router` uses `omni-store` for types only.
 2. Wire formats, headers, signing, stream decoding live in `omni-providers`. Provider directories
    never import each other; shared code at crate root (`http/`, `sse.rs`, `codec.rs`, …).
-3. Dispatch (`omni-gateway/src/dispatch.rs`) owns side effects, retries, refresh, deadlines,
-   failover and the commit point (first `BlockDelta` or `PENDING_MAX_EVENTS`/`_BYTES`). Pin:
-   `omni-gateway/tests/dispatch.rs`.
+3. Dispatch (`omni-gateway/src/inference/dispatch.rs`) owns side effects, retries, refresh,
+   deadlines, failover and the commit point (first `BlockDelta` or `PENDING_MAX_EVENTS`/`_BYTES`).
+   Pin: `omni-gateway/tests/dispatch.rs`.
 4. Routes authenticate, parse, apply key policy, call dispatch or `omni-control`, render. Admin
    rules live in `omni-control`, which knows nothing of hyper, cookies, argv or terminals.
-   Long-lived timers stay in `omni-gateway` (`maintenance.rs`, `refresh.rs`, `quota.rs`).
+   Long-lived timers stay in `omni-gateway` (`runtime/maintenance.rs`, `oauth/refresh.rs`,
+   `runtime/quota.rs`).
 5. Store access only through `omni-store`. Every read/write exists for **both** SQLite and `pg/`,
    with a case in `omni-store/tests/contract.rs`. Postgres routing changes reach replicas on the
-   `routing` topic (`omni-gateway/src/routing.rs`) plus a 500 ms version poll.
+   `routing` topic (`omni-gateway/src/runtime/routing.rs`) plus a 500 ms version poll.
 6. All outbound provider HTTP (and OTLP) goes through `omni_providers::http::HttpClient`, which
    writes headers in the given order and casing and decodes `Content-Encoding` incrementally. Pins:
    `tests/http_client.rs`, `tests/http_decompress.rs`.
@@ -99,16 +101,22 @@ pinned by `test/lib/domain.test.ts` on the Rust cases:
 11. `omni-ratelimit/src/limits.rs` owns the limit JSON schema. Limiter state:
     `omni-gateway-core/src/ratelimit.rs` (single node), `omni-cluster-limit` (fleet).
 12. Provider literals outside `omni-providers` are a known, closed list — don't add to it:
-    `omni-router` `providers.rs`/`resolve.rs`; `omni-control` `model_schema.rs`, `models.rs`,
-    `diagnostics.rs`, `quota_runtime.rs`, `api.rs`; `omni-gateway` `dispatch.rs`, `price.rs`,
-    `connect.rs`, `refresh.rs`; `omni-store/src/bodies.rs` (masking, never extensible).
+    `omni-router` `providers.rs`/`resolve.rs`; `omni-control` `models/schema.rs`, `models/mod.rs`,
+    `diagnostics.rs`, `quota/runtime.rs`, `api.rs`; `omni-gateway` `inference/dispatch.rs`,
+    `inference/price.rs`, `oauth/connect.rs`, `oauth/refresh.rs`; `omni-store/src/bodies.rs`
+    (masking, never extensible).
 13. Plugins unsupported in 1.x: `plugins/` warned once, never run; `/api/plugins*` 501,
     `/plugin-assets/*` 404, `omni plugin *` exits 1. Pins: `tests/drop_warnings.rs`,
     `plugin_routes_are_unsupported`.
-14. `Principal` (`admin_auth.rs`): `Admin`, `Viewer`, `Client{api_key_id}` share one cookie; a
+14. `Principal` (`api/auth.rs`): `Admin`, `Viewer`, `Client{api_key_id}` share one cookie; a
     `machine` session reads as none. One guard per route (`require_admin`/`_reader`/`_client`);
     mutations, snapshot download, `/api/connect/*`, request bodies are admin-only. Pins:
     `guards_admit_exactly_their_principals`, `routes_match_elysia_s_table`.
+15. Layout: modules live in area folders; a crate's `src/` root holds only its entry points and a
+    fixed allowlist. Pin: `omni-gateway/tests/layout.rs`.
+    - `omni-gateway`: `api/`, `http/`, `inference/`, `push/`, `oauth/`, `runtime/`, `observability/`
+    - `omni-control`: `keys/`, `models/`, `quota/`, `database/`, `settings/`, `logs/`, `support/`
+    - `omni-cli`: `commands/`, `service/`
 
 ## Performance
 
@@ -123,11 +131,11 @@ pinned by `test/lib/domain.test.ts` on the Rust cases:
 
 ## Adding a provider
 
-Codec in `omni-providers/src/<id>/` on the `codec.rs` contract; `dispatch.rs` `send_provider`
-**and** the served-set guard; catalog rows in `provider-catalog.json` + `Providers::builtin`
-(`omni-router/src/providers.rs`); served set in `diagnostics.rs`; OAuth in
-`connect.rs`/`refresh.rs`; `omni-router/tests/<id>_catalog.rs`. `rustMirrors.test.ts` checks every
-catalog key.
+Codec in `omni-providers/src/<id>/` on the `codec.rs` contract; `inference/dispatch.rs`
+`send_provider` **and** the served-set guard; catalog rows in `provider-catalog.json` +
+`Providers::builtin` (`omni-router/src/providers.rs`); served set in `diagnostics.rs`; OAuth in
+`oauth/connect.rs`/`oauth/refresh.rs`; `omni-router/tests/<id>_catalog.rs`. `rustMirrors.test.ts`
+checks every catalog key.
 
 ## Code style
 
@@ -156,10 +164,10 @@ catalog key.
 ## Security and privacy
 
 - Never log bodies, tokens, keys, passwords or arbitrary headers. Log fields are the closed
-  allowlist `FIELD_ORDER` (`omni-gateway/src/logging.rs`); a new free-text field is a security
-  change. Pin: `fields_outside_the_allowlist_never_reach_the_line`.
+  allowlist `FIELD_ORDER` (`omni-gateway/src/observability/logging.rs`); a new free-text field is a
+  security change. Pin: `fields_outside_the_allowlist_never_reach_the_line`.
 - `GatewayError::gateway_authored` defaults false; set it only for repository-written text
-  (`reason_shown` in `dispatch.rs` hides provider-named messages otherwise). Unpinned.
+  (`reason_shown` in `inference/dispatch.rs` hides provider-named messages otherwise). Unpinned.
 - Raw API keys returned once, stored hashed (`omni-crypto/src/apikey.rs`). Credentials encrypted
   with required `OMNI_ENCRYPTION_KEY`; no default secrets; never commit `.env` or databases.
 - `providerData` keys used only to key upstream ids (`SECRET_PROVIDER_DATA_KEYS` = `idSalt`,
@@ -168,10 +176,10 @@ catalog key.
 - Client errors omit provider tokens, credential ids, stacks.
 - Every `/api/*` route preserves the admin session except setup/status/login and the two password
   routes, which end sessions by design.
-- Passwords: two, neither default; `MIN_PASSWORD_LENGTH` 12 (`admin_password.rs`, mirrored in
+- Passwords: two, neither default; `MIN_PASSWORD_LENGTH` 12 (`settings/password.rs`, mirrored in
   `features/settings/policy.ts`). Wrong current password is `AUTH "current password is incorrect"`;
   success clears every session. Viewer password: string sets, `null` deletes, absent is
-  `BAD_REQUEST`; clears viewer sessions only. Pins: `admin_auth.rs` tests.
+  `BAD_REQUEST`; clears viewer sessions only. Pins: `api/auth.rs` tests.
 
 ## Client contracts
 
@@ -184,7 +192,7 @@ catalog key.
 - `GET /health` unauthenticated; `/metrics` only with `OMNI_METRICS_TOKEN`.
 - `/v1/*` auth: Bearer or `x-api-key`; disagreeing pair is `AUTH "conflicting API key headers"`
   (`snapshot.rs` `api_key_header`). `null` allowlist = unrestricted, `[]` = deny all.
-- `/api/client/*` (`client_routes.rs`): the key holder's own reads. Scope from the verified session,
+- `/api/client/*` (`api/client.rs`): the key holder's own reads. Scope from the verified session,
   never a parameter; the key is re-read on every verify. No `credentialId` on client logs.
   `summary.dayOffsetMinutes`: absent ≠ zero. Client quota: ratios `0..1`, `stale` ≠ `rolledOver`,
   history capped at `MAX_SAMPLES` (query `cap + 1`, report `truncated`).
@@ -276,11 +284,12 @@ catalog key.
   cap; probe slots expire at 180 s.
 - Kilo usage the stream never reports is estimated (`kilo:usage-estimated`), never zero; decoder
   notes reach the row via `StreamDecoder::degradations`.
-- Key fields editable after minting, each written whole (`body_schema.rs`): `limits`, `models`
+- Key fields editable after minting, each written whole (`keys/schema.rs`): `limits`, `models`
   (`null` ≠ `[]`), `expiry` (past allowed — never add a `> now` guard), `guardrail`,
   `smart-routing`. Absent field refused, never defaulted. `bodyLoggingOptOut` not editable.
-- Guardrail fails closed: only a bare `ALLOW` from a finished reply admits (`screening.rs`); the
-  classifier runs with `request_transforms: false`. Smart routing never falls back external.
+- Guardrail fails closed: only a bare `ALLOW` from a finished reply admits
+  (`inference/screening.rs`); the classifier runs with `request_transforms: false`. Smart routing
+  never falls back external.
 - `Target.credential_id` is a hard filter (no spill); `pin:missing` and `provider:missing` fire once
   per target; doctor reports dangling pins. Pinned limits use the pinned account's auth;
   `ServingCredentials::new` counts enabled credentials only. Console draft clears the pin on
@@ -300,8 +309,8 @@ catalog key.
   `OGBA`; readers also accept gzip and legacy `enc:v1:`; `MAX_ENVELOPE_BYTES` caps reads.
 - Database swap and restart: read `ARCHITECTURE.md` first. Restart asks systemd (`--no-block`),
   never self-signals; the quiesce latch gates `/v1/*` only; nothing runs between the swap and the
-  password-hash comparison (`database.rs` `swap_exact_sequence_*`). `omni db restore` refuses while
-  the gateway runs.
+  password-hash comparison (`omni-control/src/database/mod.rs` `swap_exact_sequence_*`).
+  `omni db restore` refuses while the gateway runs.
 - `vacuum` checkpoints the WAL (`PRAGMA wal_checkpoint(TRUNCATE)`). Unpinned.
 - Log filters: text fields case-insensitive escaped substring; ids (esp. `apiKeyId`) use `=`.
 - `normalize_path` resolves dot segments before routing; `canonicalize` decides containment. Pin:
