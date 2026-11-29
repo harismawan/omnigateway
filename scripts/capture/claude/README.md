@@ -70,7 +70,7 @@ committed**.
      env -i HOME=$W/home PATH=/usr/bin:/bin USER=capture LANG=C.UTF-8 SHELL=/bin/bash \
        ANTHROPIC_BASE_URL=http://127.0.0.1:18766 _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1 \
        DISABLE_AUTOUPDATER=1 CLAUDE_BIN=$CLAUDE_BIN CLAUDE_WORKDIR=$W/work \
-       $BUN $R/tui.ts 50 'say hi' 15
+       $BUN --no-env-file $R/tui.ts 50 'say hi' 15
      kill \$S"
    ```
 
@@ -108,7 +108,7 @@ committed**.
      env -i HOME=$W/lhome PATH=/usr/bin:/bin USER=capture LANG=C.UTF-8 \
        NODE_EXTRA_CA_CERTS=$W/tls/ca.pem DISABLE_AUTOUPDATER=1 CLAUDE_CODE_FULL_SIGN_IN_LINK=1 \
        CLAUDE_BIN=$CLAUDE_BIN CLAUDE_WORKDIR=$W/work LOGIN_URL_FILE=$W/url.txt \
-       $BUN $R/login.ts 60
+       $BUN --no-env-file $R/login.ts 60
      kill \$S"
    ```
 

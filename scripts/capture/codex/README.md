@@ -66,7 +66,7 @@ committed**.
 
    ```bash
    CODEX_BIN=$CODEX_BIN CODEX_HOME=$W/home CODEX_CA_CERTIFICATE=$W/tls/ca.pem \
-     CODEX_WORKDIR=$W/work bun scripts/capture/codex/tui.ts 40 gpt-6-astra "say hi"
+     CODEX_WORKDIR=$W/work bun --no-env-file scripts/capture/codex/tui.ts 40 gpt-6-astra "say hi"
    ```
 
    For a history replay, restart the server with `CAPTURE_TOOL=1` into a fresh

@@ -6,10 +6,10 @@ release builder and one operator tool. Commands run from the repository root.
 | Folder | What lives there | Entry points |
 |---|---|---|
 | `bench/` | Whole-gateway benchmark harness: scripted upstreams, provider matrix, rounds, comparison; method in `docs/benchmarks/provider-matrix.md` | `bash scripts/bench/matrix.sh --gateway <argv> --cli <argv> --out <file>`; `BASE_GATEWAY=… HEAD_GATEWAY=… CLI=… bash scripts/bench/rounds.sh …`; `bun scripts/bench/compare.ts <base> <head>`; `sh scripts/bench/run-rust-gateway.sh` (launcher) |
-| `capture/<client>/` | Fingerprint capture harnesses, one folder per client (`antigravity`, `claude`, `codex`, `muse`); procedure in each `README.md`; `capture/pty.ts` runs a client TUI under a pseudo-terminal | `bun scripts/capture/codex/capture.ts <port> <out-dir>`, then `show.ts <NNN> <capture-dir>` |
+| `capture/<client>/` | Fingerprint capture harnesses, one folder per client (`antigravity`, `claude`, `codex`, `muse`); procedure in each `README.md`; `capture/pty.ts` runs a client TUI under a pseudo-terminal | `bun scripts/capture/codex/capture.ts <port> <out-dir>`, then that folder's `show.ts` (arguments in its README) |
 | `hygiene/` | Branch checks over git history: comments naming removed symbols, exports nothing imports | `bun run check:claims`; `bun run check:dead` |
 | `release/` | Builds the npm platform packages from release archives | `bun run build:npm v1.2.3 <assets-dir>` |
-| `ops/` | Operator tools run against a live install | `OMNI_REDIS_URL=… bash scripts/ops/cluster-bucket-sweep.sh [--apply]` (`docs/rust-cluster-bucket-sweep.md`) |
+| `ops/` | Operator tools for an install (the sweep wants the fleet stopped; see its doc) | `OMNI_REDIS_URL=… bash scripts/ops/cluster-bucket-sweep.sh [--apply]` (`docs/rust-cluster-bucket-sweep.md`) |
 | `lib/` | Helpers shared by more than one script (`history.ts`, `subprocess.ts`, `tree.ts`) | imported only |
 | `test/` | Repo-wide suites that test no single script: Bun pin, dashboard toolchain and server, `install.sh`, npm launcher | `bun run test:scripts` |
 

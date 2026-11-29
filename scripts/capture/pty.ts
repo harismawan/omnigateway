@@ -18,6 +18,8 @@
  * `OLDPWD` at startup, so both are put back as the caller had them; `SHLVL` it
  * cannot leave alone, and a client started without one sees `SHLVL=0`.
  */
+import { existsSync } from "node:fs";
+import { join } from "node:path";
 import type { Subprocess } from "bun";
 
 const CURSOR_QUERY = "\x1b[6n";
@@ -117,8 +119,28 @@ export function seconds(arg: string | undefined, fallback?: number): number {
   return value;
 }
 
-/** The environment with `TERM=xterm-256color`; exits when a named variable is empty. */
+/** The env files Bun loads from the cwd into `process.env` unless run with `--no-env-file`. */
+const BUN_ENV_FILES = [".env", ".env.local"].concat(
+  ["development", "production", "test"].flatMap((mode) => [`.env.${mode}`, `.env.${mode}.local`]),
+);
+
+/**
+ * The environment with `TERM=xterm-256color`; exits when a named variable is empty.
+ *
+ * Refuses to run when Bun may have merged an env file into `process.env`: the client would
+ * inherit it (an `OMNI_*` secret, a provider key that changes what it sends), which the
+ * procedures' `env -i` exists to prevent. Run with `bun --no-env-file`.
+ */
 export function tuiEnv(required: string[]): Record<string, string | undefined> {
+  const loaded = process.execArgv.includes("--no-env-file")
+    ? []
+    : BUN_ENV_FILES.filter((name) => existsSync(join(process.cwd(), name)));
+  if (loaded.length > 0) {
+    console.error(
+      `${loaded.join(", ")} in ${process.cwd()} would reach the client: run with bun --no-env-file`,
+    );
+    process.exit(1);
+  }
   for (const name of required) {
     if (!process.env[name]) {
       console.error(`${name} must be set`);

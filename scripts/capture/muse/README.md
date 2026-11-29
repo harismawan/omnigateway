@@ -72,7 +72,7 @@ session ids and local paths, so **raw captures are never committed**.
 
    ```bash
    MUSE_BIN=$W/bin/muse MUSE_HOME=$W/home MUSE_WORKDIR=$W/work MUSE_SCREEN=$W/screen \
-     bun scripts/capture/muse/tui.ts 45 --model muse-spark-1.3 "say hi"
+     bun --no-env-file scripts/capture/muse/tui.ts 45 --model muse-spark-1.3 "say hi"
    ```
 
    For the API-key leg, run the same with `META_API_KEY=synthetic-capture-key` (it
