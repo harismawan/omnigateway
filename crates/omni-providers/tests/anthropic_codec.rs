@@ -264,6 +264,13 @@ mod identity {
             header(&salted, "x-client-request-id"),
             id(&salt, "request:r7")
         );
+        // Built again (the prompt id now kept per session), the same ids.
+        let again = build_as(
+            conversation,
+            &oauth("token-1", serde_json::json!({"idSalt": salt})),
+            "r7",
+        );
+        assert_eq!(again.request, salted.request);
 
         let two_blocks = r#"{"model":"m","stream":true,"messages":[{"role":"user","content":[{"type":"text","text":"read"},{"type":"text","text":"this"}]},{"role":"assistant","content":[{"type":"text","text":"ok"}]},{"role":"user","content":[{"type":"text","text":"more"}]}]}"#;
         let request: omni_ir::request::ChatRequest =
