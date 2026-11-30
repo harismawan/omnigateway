@@ -54,7 +54,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError, RwLock};
 use std::time::Duration;
 
-use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 
 pub use omni_ratelimit::WindowCounter;
 pub use omni_ratelimit::buckets::Counts;
@@ -131,35 +131,54 @@ impl LockToken {
 pub type Handler = Arc<dyn Fn(&str, &str) + Send + Sync>;
 
 /// The coordinator. The comments below are the contract.
-#[async_trait]
+///
+/// Used as `Arc<dyn Coord>`, so the async methods are written out as what an
+/// `async fn` would be: a boxed `Send` future borrowing the arguments. Every
+/// implementation returns `Box::pin(async move { … })` and does nothing at
+/// call time: the body runs on the first poll, and dropping an unpolled
+/// future does nothing.
 pub trait Coord: Send + Sync {
     // --- window -------------------------------------------------------------
 
     /// Records one event at `now` and reports what the window held before it.
     /// Unconditional: the caller judges the ceiling.
-    async fn window_claim(&self, key: &str, window_ms: f64, now: f64) -> WindowClaim;
+    fn window_claim<'a>(
+        &'a self,
+        key: &'a str,
+        window_ms: f64,
+        now: f64,
+    ) -> BoxFuture<'a, WindowClaim>;
     /// Gives back one stamp. Silent when it already aged out.
-    async fn window_rollback(&self, key: &str, stamp: f64);
+    fn window_rollback<'a>(&'a self, key: &'a str, stamp: f64) -> BoxFuture<'a, ()>;
 
     // --- gauge --------------------------------------------------------------
 
     /// Raises the gauge; reports what it held before (excluding the caller's
     /// own named slot). A slot lapses after `ttl_ms` in every implementation.
-    async fn gauge_acquire(
-        &self,
-        key: &str,
+    fn gauge_acquire<'a>(
+        &'a self,
+        key: &'a str,
         ttl_ms: u64,
-        holder: Option<&str>,
-    ) -> Result<u64, CoordError>;
+        holder: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, CoordError>>;
     /// Moves a named slot's expiry. Silent when the holder holds none — it is
     /// never resurrected.
-    async fn gauge_renew(&self, key: &str, holder: &str, ttl_ms: u64) -> Result<(), CoordError>;
+    fn gauge_renew<'a>(
+        &'a self,
+        key: &'a str,
+        holder: &'a str,
+        ttl_ms: u64,
+    ) -> BoxFuture<'a, Result<(), CoordError>>;
     /// Lowers the gauge, never below zero. Named: that slot; unnamed: the slot
     /// nearest its expiry.
-    async fn gauge_release(&self, key: &str, holder: Option<&str>) -> Result<(), CoordError>;
-    async fn gauge_read(&self, key: &str) -> u64;
+    fn gauge_release<'a>(
+        &'a self,
+        key: &'a str,
+        holder: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), CoordError>>;
+    fn gauge_read<'a>(&'a self, key: &'a str) -> BoxFuture<'a, u64>;
     /// Every held key under `prefix` with its count; zero counts are absent.
-    async fn gauge_snapshot(&self, prefix: &str) -> BTreeMap<String, u64>;
+    fn gauge_snapshot<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, BTreeMap<String, u64>>;
 
     // --- mutex --------------------------------------------------------------
 
@@ -169,51 +188,73 @@ pub trait Coord: Send + Sync {
     /// token-safe release for the attempt, which frees the lock on the same
     /// connection; across a retirement the attempt's `SET` may land after it
     /// and hold the lock until `ttl_ms` (see [`with_lock`]).
-    async fn lock(&self, key: &str, ttl_ms: u64, wait: Duration) -> Result<LockToken, CoordError>;
+    fn lock<'a>(
+        &'a self,
+        key: &'a str,
+        ttl_ms: u64,
+        wait: Duration,
+    ) -> BoxFuture<'a, Result<LockToken, CoordError>>;
     /// Gives a lock back. Only the token's own holding is released: a lock
     /// that lapsed and was taken by another holder is left alone. The
     /// release is queued on the first poll, so cancelling the returned
     /// future afterwards still releases; awaiting it waits (bounded by the
     /// command deadline) for the server to have run it.
-    async fn unlock(&self, token: LockToken);
+    fn unlock<'a>(&'a self, token: LockToken) -> BoxFuture<'a, ()>;
     /// [`Coord::unlock`] from a synchronous context (a drop): the release is
     /// sent without being awaited.
     fn unlock_detached(&self, token: LockToken);
 
     // --- buckets ------------------------------------------------------------
 
-    async fn buckets_add(&self, key: &str, grain_ms: f64, window_ms: f64, now: f64, delta: Counts);
+    fn buckets_add<'a>(
+        &'a self,
+        key: &'a str,
+        grain_ms: f64,
+        window_ms: f64,
+        now: f64,
+        delta: Counts,
+    ) -> BoxFuture<'a, ()>;
     /// `None` for a key nothing has seeded — distinct from zero.
-    async fn buckets_sum(
-        &self,
-        key: &str,
+    fn buckets_sum<'a>(
+        &'a self,
+        key: &'a str,
         grain_ms: f64,
         window_ms: f64,
         now: f64,
-    ) -> Option<Counts>;
+    ) -> BoxFuture<'a, Option<Counts>>;
     /// Installs a starting picture, replacing whatever was there.
-    async fn buckets_seed(
-        &self,
-        key: &str,
+    fn buckets_seed<'a>(
+        &'a self,
+        key: &'a str,
         grain_ms: f64,
         window_ms: f64,
         now: f64,
-        rows: &[BucketRow],
-    );
+        rows: &'a [BucketRow],
+    ) -> BoxFuture<'a, ()>;
 
     // --- lease --------------------------------------------------------------
 
     /// Whether `holder_id` holds `name` afterwards. A lease that cannot be
     /// confirmed is not held.
-    async fn lease_acquire(&self, name: &str, holder_id: &str, ttl_ms: u64) -> bool;
-    async fn lease_release(&self, name: &str, holder_id: &str);
+    fn lease_acquire<'a>(
+        &'a self,
+        name: &'a str,
+        holder_id: &'a str,
+        ttl_ms: u64,
+    ) -> BoxFuture<'a, bool>;
+    fn lease_release<'a>(&'a self, name: &'a str, holder_id: &'a str) -> BoxFuture<'a, ()>;
 
     // --- pubsub -------------------------------------------------------------
 
-    async fn publish(&self, topic: &str, payload: &str);
+    fn publish<'a>(&'a self, topic: &'a str, payload: &'a str) -> BoxFuture<'a, ()>;
     /// Publishes `<seq>:<payload>` with `seq` taken from `seq_key` in the same
     /// step. [`split_sequenced`] reads it back.
-    async fn publish_sequenced(&self, topic: &str, payload: &str, seq_key: &str) -> u64;
+    fn publish_sequenced<'a>(
+        &'a self,
+        topic: &'a str,
+        payload: &'a str,
+        seq_key: &'a str,
+    ) -> BoxFuture<'a, u64>;
     /// `pattern` may end in `*`, matching any suffix. Every publish reaches
     /// the publisher's own subscribers too.
     fn subscribe(&self, pattern: &str, handler: Handler) -> Subscription;
@@ -221,14 +262,19 @@ pub trait Coord: Send + Sync {
     // --- counters and kv ----------------------------------------------------
 
     /// A counter shared by every process, starting at 1.
-    async fn incr(&self, key: &str) -> u64;
+    fn incr<'a>(&'a self, key: &'a str) -> BoxFuture<'a, u64>;
 
-    async fn kv_set(&self, key: &str, value: &str, ttl_ms: u64) -> Result<(), CoordError>;
+    fn kv_set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a str,
+        ttl_ms: u64,
+    ) -> BoxFuture<'a, Result<(), CoordError>>;
     /// A value at or past its TTL is never served.
-    async fn kv_get(&self, key: &str) -> Result<Option<String>, CoordError>;
-    async fn kv_del(&self, key: &str) -> Result<(), CoordError>;
+    fn kv_get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<String>, CoordError>>;
+    fn kv_del<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), CoordError>>;
     /// Every key under `prefix`. For ending sessions of one kind, not listing.
-    async fn kv_del_prefix(&self, prefix: &str) -> Result<(), CoordError>;
+    fn kv_del_prefix<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<(), CoordError>>;
 }
 
 /// Runs `body` while holding `key`, releasing on success, on

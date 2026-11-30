@@ -1,4 +1,5 @@
 //! Production adapters between the primary store and reviewed cluster limiter.
+use futures_util::future::BoxFuture;
 use omni_cluster_limit::{SeedRead, UsageSource};
 
 pub(crate) fn debit_recovered(
@@ -58,41 +59,42 @@ impl PgUsage {
     }
 }
 
-#[async_trait::async_trait]
 impl UsageSource for PgUsage {
-    async fn seed_read(
-        &self,
-        key_id: &str,
+    fn seed_read<'a>(
+        &'a self,
+        key_id: &'a str,
         since_ms: f64,
         grain_ms: f64,
-        model: Option<&str>,
-    ) -> Result<SeedRead, String> {
-        if !grain_ms.is_finite()
-            || grain_ms.fract() != 0.0
-            || !(1.0..=3_600_000.0).contains(&grain_ms)
-        {
-            return Err("invalid cluster seed grain".into());
-        }
-        #[allow(clippy::cast_possible_truncation)]
-        let grain = grain_ms as i64;
-        let read = self
-            .primary
-            .cluster_seed_read(key_id, since_ms, grain, model)
-            .await
-            .map_err(|e| e.to_string())?;
-        #[allow(clippy::cast_precision_loss)]
-        Ok(SeedRead {
-            snapshot: read.snapshot,
-            rows: read
-                .rows
-                .into_iter()
-                .map(|(at, counts)| (at as f64, counts))
-                .collect(),
-            ranges: read
-                .ranges
-                .into_iter()
-                .map(|(bucket, low, high)| (bucket as f64, low as f64, high as f64))
-                .collect(),
+        model: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<SeedRead, String>> {
+        Box::pin(async move {
+            if !grain_ms.is_finite()
+                || grain_ms.fract() != 0.0
+                || !(1.0..=3_600_000.0).contains(&grain_ms)
+            {
+                return Err("invalid cluster seed grain".into());
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            let grain = grain_ms as i64;
+            let read = self
+                .primary
+                .cluster_seed_read(key_id, since_ms, grain, model)
+                .await
+                .map_err(|e| e.to_string())?;
+            #[allow(clippy::cast_precision_loss)]
+            Ok(SeedRead {
+                snapshot: read.snapshot,
+                rows: read
+                    .rows
+                    .into_iter()
+                    .map(|(at, counts)| (at as f64, counts))
+                    .collect(),
+                ranges: read
+                    .ranges
+                    .into_iter()
+                    .map(|(bucket, low, high)| (bucket as f64, low as f64, high as f64))
+                    .collect(),
+            })
         })
     }
 }

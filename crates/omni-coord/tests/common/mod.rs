@@ -2,6 +2,8 @@
 //! and per-test logical databases.
 #![allow(dead_code)]
 
+pub mod log_capture;
+
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 

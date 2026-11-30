@@ -47,8 +47,8 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use async_trait::async_trait;
 use futures_util::StreamExt;
+use futures_util::future::BoxFuture;
 use redis::Value;
 use tokio::sync::watch;
 
@@ -967,70 +967,97 @@ fn blank(holder: Option<&str>) -> Result<(), CoordError> {
     }
 }
 
-#[async_trait]
 impl Coord for RedisCoord {
-    async fn window_claim(&self, key: &str, window_ms: f64, now: f64) -> WindowClaim {
-        match self.remote.window_claim(key, window_ms, now).await {
-            Ok(claim) => claim,
-            Err(_) => self.fallback.window_claim(key, window_ms, now).await,
-        }
+    fn window_claim<'a>(
+        &'a self,
+        key: &'a str,
+        window_ms: f64,
+        now: f64,
+    ) -> BoxFuture<'a, WindowClaim> {
+        Box::pin(async move {
+            match self.remote.window_claim(key, window_ms, now).await {
+                Ok(claim) => claim,
+                Err(_) => self.fallback.window_claim(key, window_ms, now).await,
+            }
+        })
     }
 
-    async fn window_rollback(&self, key: &str, stamp: f64) {
-        if self.remote.window_rollback(key, stamp).await.is_err() {
-            self.fallback.window_rollback(key, stamp).await;
-        }
+    fn window_rollback<'a>(&'a self, key: &'a str, stamp: f64) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if self.remote.window_rollback(key, stamp).await.is_err() {
+                self.fallback.window_rollback(key, stamp).await;
+            }
+        })
     }
 
-    async fn gauge_acquire(
-        &self,
-        key: &str,
+    fn gauge_acquire<'a>(
+        &'a self,
+        key: &'a str,
         ttl_ms: u64,
-        holder: Option<&str>,
-    ) -> Result<u64, CoordError> {
-        blank(holder)?;
-        match self
-            .remote
-            .gauge_acquire(key, self.now(), ttl_ms, holder)
-            .await
-        {
-            Ok(before) => Ok(before),
-            Err(_) => self.fallback.gauge_acquire(key, ttl_ms, holder).await,
-        }
+        holder: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, CoordError>> {
+        Box::pin(async move {
+            blank(holder)?;
+            match self
+                .remote
+                .gauge_acquire(key, self.now(), ttl_ms, holder)
+                .await
+            {
+                Ok(before) => Ok(before),
+                Err(_) => self.fallback.gauge_acquire(key, ttl_ms, holder).await,
+            }
+        })
     }
 
-    async fn gauge_renew(&self, key: &str, holder: &str, ttl_ms: u64) -> Result<(), CoordError> {
-        blank(Some(holder))?;
-        match self
-            .remote
-            .gauge_renew(key, self.now(), holder, ttl_ms)
-            .await
-        {
-            Ok(()) => Ok(()),
-            Err(_) => self.fallback.gauge_renew(key, holder, ttl_ms).await,
-        }
+    fn gauge_renew<'a>(
+        &'a self,
+        key: &'a str,
+        holder: &'a str,
+        ttl_ms: u64,
+    ) -> BoxFuture<'a, Result<(), CoordError>> {
+        Box::pin(async move {
+            blank(Some(holder))?;
+            match self
+                .remote
+                .gauge_renew(key, self.now(), holder, ttl_ms)
+                .await
+            {
+                Ok(()) => Ok(()),
+                Err(_) => self.fallback.gauge_renew(key, holder, ttl_ms).await,
+            }
+        })
     }
 
-    async fn gauge_release(&self, key: &str, holder: Option<&str>) -> Result<(), CoordError> {
-        blank(holder)?;
-        match self.remote.gauge_release(key, self.now(), holder).await {
-            Ok(()) => Ok(()),
-            Err(_) => self.fallback.gauge_release(key, holder).await,
-        }
+    fn gauge_release<'a>(
+        &'a self,
+        key: &'a str,
+        holder: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), CoordError>> {
+        Box::pin(async move {
+            blank(holder)?;
+            match self.remote.gauge_release(key, self.now(), holder).await {
+                Ok(()) => Ok(()),
+                Err(_) => self.fallback.gauge_release(key, holder).await,
+            }
+        })
     }
 
-    async fn gauge_read(&self, key: &str) -> u64 {
-        match self.remote.gauge_read(key, self.now()).await {
-            Ok(n) => n,
-            Err(_) => self.fallback.gauge_read(key).await,
-        }
+    fn gauge_read<'a>(&'a self, key: &'a str) -> BoxFuture<'a, u64> {
+        Box::pin(async move {
+            match self.remote.gauge_read(key, self.now()).await {
+                Ok(n) => n,
+                Err(_) => self.fallback.gauge_read(key).await,
+            }
+        })
     }
 
-    async fn gauge_snapshot(&self, prefix: &str) -> BTreeMap<String, u64> {
-        match self.remote.gauge_snapshot(prefix, self.now()).await {
-            Ok(map) => map,
-            Err(_) => self.fallback.gauge_snapshot(prefix).await,
-        }
+    fn gauge_snapshot<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, BTreeMap<String, u64>> {
+        Box::pin(async move {
+            match self.remote.gauge_snapshot(prefix, self.now()).await {
+                Ok(map) => map,
+                Err(_) => self.fallback.gauge_snapshot(prefix).await,
+            }
+        })
     }
 
     /// Polls `SET NX PX` until taken or `wait` passes.
@@ -1043,72 +1070,81 @@ impl Coord for RedisCoord {
     /// on the connection, so it can never remove another holder's lock. If
     /// the release itself cannot be queued it is counted and the lock lapses
     /// at `ttl_ms`.
-    async fn lock(&self, key: &str, ttl_ms: u64, wait: Duration) -> Result<LockToken, CoordError> {
-        struct Attempt<'a> {
-            remote: &'a Remote,
-            name: &'a str,
-            token: Option<String>,
-        }
-        impl Drop for Attempt<'_> {
-            fn drop(&mut self) {
-                if let Some(token) = self.token.take() {
-                    // Counted and logged inside on refusal.
-                    let _queued = self.remote.lock_release_detached(self.name, &token).is_ok();
+    fn lock<'a>(
+        &'a self,
+        key: &'a str,
+        ttl_ms: u64,
+        wait: Duration,
+    ) -> BoxFuture<'a, Result<LockToken, CoordError>> {
+        Box::pin(async move {
+            struct Attempt<'a> {
+                remote: &'a Remote,
+                name: &'a str,
+                token: Option<String>,
+            }
+            impl Drop for Attempt<'_> {
+                fn drop(&mut self) {
+                    if let Some(token) = self.token.take() {
+                        // Counted and logged inside on refusal.
+                        let _queued = self.remote.lock_release_detached(self.name, &token).is_ok();
+                    }
                 }
             }
-        }
-        let mut attempt = Attempt {
-            remote: &self.remote,
-            name: key,
-            token: Some(omni_crypto::codex::random_uuid_v4()),
-        };
-        let token = attempt.token.clone().unwrap_or_default();
-        // Real elapsed time: the wait is time spent polling, whatever the
-        // injected clock says.
-        let deadline = tokio::time::Instant::now() + wait;
-        let poll = self.remote.link.opts.lock_poll;
-        loop {
-            match self.remote.lock_try(key, &token, ttl_ms).await {
-                Ok(true) => {
+            let mut attempt = Attempt {
+                remote: &self.remote,
+                name: key,
+                token: Some(omni_crypto::codex::random_uuid_v4()),
+            };
+            let token = attempt.token.clone().unwrap_or_default();
+            // Real elapsed time: the wait is time spent polling, whatever the
+            // injected clock says.
+            let deadline = tokio::time::Instant::now() + wait;
+            let poll = self.remote.link.opts.lock_poll;
+            loop {
+                match self.remote.lock_try(key, &token, ttl_ms).await {
+                    Ok(true) => {
+                        attempt.token = None;
+                        return Ok(LockToken {
+                            name: key.to_owned(),
+                            token,
+                        });
+                    }
+                    Ok(false) => {}
+                    // `attempt` drops here and queues the cleanup.
+                    Err(_) => return Err(CoordError::LockUnavailable(key.to_owned())),
+                }
+                if tokio::time::Instant::now() >= deadline {
+                    // Not taken: nothing to clean up.
                     attempt.token = None;
-                    return Ok(LockToken {
-                        name: key.to_owned(),
-                        token,
-                    });
+                    return Err(CoordError::LockUnavailable(key.to_owned()));
                 }
-                Ok(false) => {}
-                // `attempt` drops here and queues the cleanup.
-                Err(_) => return Err(CoordError::LockUnavailable(key.to_owned())),
+                tokio::time::sleep(poll).await;
             }
-            if tokio::time::Instant::now() >= deadline {
-                // Not taken: nothing to clean up.
-                attempt.token = None;
-                return Err(CoordError::LockUnavailable(key.to_owned()));
-            }
-            tokio::time::sleep(poll).await;
-        }
+        })
     }
 
     /// Queues the token-safe release (so cancelling the caller cannot lose
     /// it) and waits — bounded by the command deadline — for the server to
     /// confirm it.
-    async fn unlock(&self, token: LockToken) {
-        if self
-            .remote
-            .lock_release_detached(&token.name, &token.token)
-            .is_err()
-        {
-            return;
-        }
-        // The release is ahead of this PING on the connection: when the PING
-        // answers, the release has run.
-        if let Err(fault) = self.remote.query(redis::cmd("PING")).await {
-            tracing::debug!(
-                coord = "redis",
-                reason = fault.reason(),
-                "unlock unconfirmed"
-            );
-        }
+    fn unlock<'a>(&'a self, token: LockToken) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if self
+                .remote
+                .lock_release_detached(&token.name, &token.token)
+                .is_err()
+            {
+                return;
+            }
+            // The release is ahead of this PING on the connection: when the PING
+            // answers, the release has run.
+            if let Err(fault) = self.remote.query(redis::cmd("PING")).await {
+                tracing::debug!(
+                    coord = "redis",
+                    reason = fault.reason(),
+                    "unlock unconfirmed"
+                );
+            }
+        })
     }
 
     fn unlock_detached(&self, token: LockToken) {
@@ -1119,125 +1155,171 @@ impl Coord for RedisCoord {
             .is_ok();
     }
 
-    async fn buckets_add(&self, key: &str, grain_ms: f64, window_ms: f64, now: f64, delta: Counts) {
-        if self
-            .remote
-            .buckets_add(key, grain_ms, window_ms, now, delta)
-            .await
-            .is_err()
-        {
-            // This debit is lost (memory ignores an unseeded key), so the
-            // shared picture is short: reseed on recovery.
-            self.remote.link.note_lost_debit();
-            self.fallback
+    fn buckets_add<'a>(
+        &'a self,
+        key: &'a str,
+        grain_ms: f64,
+        window_ms: f64,
+        now: f64,
+        delta: Counts,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if self
+                .remote
                 .buckets_add(key, grain_ms, window_ms, now, delta)
-                .await;
-        }
-    }
-
-    async fn buckets_sum(
-        &self,
-        key: &str,
-        grain_ms: f64,
-        window_ms: f64,
-        now: f64,
-    ) -> Option<Counts> {
-        match self.remote.buckets_sum(key, grain_ms, window_ms, now).await {
-            Ok(out) => out,
-            Err(_) => {
+                .await
+                .is_err()
+            {
+                // This debit is lost (memory ignores an unseeded key), so the
+                // shared picture is short: reseed on recovery.
+                self.remote.link.note_lost_debit();
                 self.fallback
-                    .buckets_sum(key, grain_ms, window_ms, now)
-                    .await
+                    .buckets_add(key, grain_ms, window_ms, now, delta)
+                    .await;
             }
-        }
+        })
     }
 
-    async fn buckets_seed(
-        &self,
-        key: &str,
+    fn buckets_sum<'a>(
+        &'a self,
+        key: &'a str,
         grain_ms: f64,
         window_ms: f64,
         now: f64,
-        rows: &[BucketRow],
-    ) {
-        if self
-            .remote
-            .buckets_seed(key, grain_ms, window_ms, now, rows)
-            .await
-            .is_err()
-        {
-            self.fallback
+    ) -> BoxFuture<'a, Option<Counts>> {
+        Box::pin(async move {
+            match self.remote.buckets_sum(key, grain_ms, window_ms, now).await {
+                Ok(out) => out,
+                Err(_) => {
+                    self.fallback
+                        .buckets_sum(key, grain_ms, window_ms, now)
+                        .await
+                }
+            }
+        })
+    }
+
+    fn buckets_seed<'a>(
+        &'a self,
+        key: &'a str,
+        grain_ms: f64,
+        window_ms: f64,
+        now: f64,
+        rows: &'a [BucketRow],
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if self
+                .remote
                 .buckets_seed(key, grain_ms, window_ms, now, rows)
-                .await;
-        }
-    }
-
-    async fn lease_acquire(&self, name: &str, holder_id: &str, ttl_ms: u64) -> bool {
-        // A lease that cannot be confirmed is not held.
-        self.remote
-            .lease_acquire(name, holder_id, ttl_ms)
-            .await
-            .unwrap_or(false)
-    }
-
-    async fn lease_release(&self, name: &str, holder_id: &str) {
-        let _released = self.remote.lease_release(name, holder_id).await;
-    }
-
-    async fn publish(&self, topic: &str, payload: &str) {
-        if self.remote.publish(topic, payload).await.is_err() {
-            self.fallback.publish(topic, payload).await;
-        }
-    }
-
-    async fn publish_sequenced(&self, topic: &str, payload: &str, seq_key: &str) -> u64 {
-        match self.remote.publish_sequenced(topic, payload, seq_key).await {
-            Ok(seq) => seq,
-            Err(_) => {
+                .await
+                .is_err()
+            {
                 self.fallback
-                    .publish_sequenced(topic, payload, seq_key)
-                    .await
+                    .buckets_seed(key, grain_ms, window_ms, now, rows)
+                    .await;
             }
-        }
+        })
+    }
+
+    fn lease_acquire<'a>(
+        &'a self,
+        name: &'a str,
+        holder_id: &'a str,
+        ttl_ms: u64,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            // A lease that cannot be confirmed is not held.
+            self.remote
+                .lease_acquire(name, holder_id, ttl_ms)
+                .await
+                .unwrap_or(false)
+        })
+    }
+
+    fn lease_release<'a>(&'a self, name: &'a str, holder_id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let _released = self.remote.lease_release(name, holder_id).await;
+        })
+    }
+
+    fn publish<'a>(&'a self, topic: &'a str, payload: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if self.remote.publish(topic, payload).await.is_err() {
+                self.fallback.publish(topic, payload).await;
+            }
+        })
+    }
+
+    fn publish_sequenced<'a>(
+        &'a self,
+        topic: &'a str,
+        payload: &'a str,
+        seq_key: &'a str,
+    ) -> BoxFuture<'a, u64> {
+        Box::pin(async move {
+            match self.remote.publish_sequenced(topic, payload, seq_key).await {
+                Ok(seq) => seq,
+                Err(_) => {
+                    self.fallback
+                        .publish_sequenced(topic, payload, seq_key)
+                        .await
+                }
+            }
+        })
     }
 
     fn subscribe(&self, pattern: &str, handler: Handler) -> Subscription {
         self.subscribers.add(pattern, handler)
     }
 
-    async fn incr(&self, key: &str) -> u64 {
-        match self.remote.incr(key).await {
-            Ok(n) => n,
-            Err(_) => self.fallback.incr(key).await,
-        }
+    fn incr<'a>(&'a self, key: &'a str) -> BoxFuture<'a, u64> {
+        Box::pin(async move {
+            match self.remote.incr(key).await {
+                Ok(n) => n,
+                Err(_) => self.fallback.incr(key).await,
+            }
+        })
     }
 
-    async fn kv_set(&self, key: &str, value: &str, ttl_ms: u64) -> Result<(), CoordError> {
-        self.remote
-            .kv_set(key, value, ttl_ms)
-            .await
-            .map_err(|_| CoordError::Unavailable)
+    fn kv_set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a str,
+        ttl_ms: u64,
+    ) -> BoxFuture<'a, Result<(), CoordError>> {
+        Box::pin(async move {
+            self.remote
+                .kv_set(key, value, ttl_ms)
+                .await
+                .map_err(|_| CoordError::Unavailable)
+        })
     }
 
-    async fn kv_get(&self, key: &str) -> Result<Option<String>, CoordError> {
-        self.remote
-            .kv_get(key)
-            .await
-            .map_err(|_| CoordError::Unavailable)
+    fn kv_get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<String>, CoordError>> {
+        Box::pin(async move {
+            self.remote
+                .kv_get(key)
+                .await
+                .map_err(|_| CoordError::Unavailable)
+        })
     }
 
-    async fn kv_del(&self, key: &str) -> Result<(), CoordError> {
-        self.remote
-            .kv_del(key)
-            .await
-            .map_err(|_| CoordError::Unavailable)
+    fn kv_del<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), CoordError>> {
+        Box::pin(async move {
+            self.remote
+                .kv_del(key)
+                .await
+                .map_err(|_| CoordError::Unavailable)
+        })
     }
 
-    async fn kv_del_prefix(&self, prefix: &str) -> Result<(), CoordError> {
-        self.remote
-            .kv_del_prefix(prefix)
-            .await
-            .map_err(|_| CoordError::Unavailable)
+    fn kv_del_prefix<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<(), CoordError>> {
+        Box::pin(async move {
+            self.remote
+                .kv_del_prefix(prefix)
+                .await
+                .map_err(|_| CoordError::Unavailable)
+        })
     }
 }
 

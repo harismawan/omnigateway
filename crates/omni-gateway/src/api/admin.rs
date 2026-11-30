@@ -485,17 +485,12 @@ async fn serve_inner(
             let first_query = omni_control::logs::parse_query(&first_query).map_err(failure)?;
             let (first, next) = control.export_page(first_query, jsonl).await?;
             let empty = jsonl && first.is_empty() && next.is_none();
-            let stream = async_stream::try_stream! {
-                if !jsonl {yield hyper::body::Frame::data(bytes::Bytes::from_static(omni_control::logs::CSV_HEADER.as_bytes()));}
-                yield hyper::body::Frame::data(bytes::Bytes::from(first));
-                let mut next=next;
-                while let Some(cursor)=next {
-                    let q=cursor;
-                    let (chunk,cursor)=control.export_page(q,jsonl).await.map_err(|_|std::io::Error::other("log export read failed"))?;
-                    next=cursor;
-                    yield hyper::body::Frame::data(bytes::Bytes::from(chunk));
-                }
+            let start = if jsonl {
+                Export::First(first, next)
+            } else {
+                Export::Header(first, next)
             };
+            let stream = export_stream(start, control, jsonl);
             use http_body_util::BodyExt;
             let body = if empty {
                 http_body_util::Full::new(bytes::Bytes::new())
@@ -980,10 +975,81 @@ async fn viewer_password(app: &App, req: Request<Incoming>) -> Result<Response<B
     Ok(json_ok(crate::api::OK.to_owned()))
 }
 
+/// Where a log export is: the CSV header still to send (CSV only), the
+/// first page, or a cursor for the next.
+enum Export {
+    Header(String, Option<omni_store::logs::Query>),
+    First(String, Option<omni_store::logs::Query>),
+    Page(omni_store::logs::Query),
+}
+
+/// A log export body: one item per poll, pages read while there is a cursor.
+/// A failed read is the last item. `control` is held until the poll that
+/// ends the stream. Fused: a poll after the end is `None` (a bare `unfold`
+/// panics there).
+fn export_stream(
+    start: Export,
+    control: ControlStore,
+    jsonl: bool,
+) -> impl futures_util::Stream<Item = Result<hyper::body::Frame<bytes::Bytes>, std::io::Error>> {
+    let stream =
+        futures_util::stream::unfold((Some(start), control), move |(phase, control)| async move {
+            let frame = |bytes| Ok(hyper::body::Frame::data(bytes));
+            match phase? {
+                Export::Header(first, next) => Some((
+                    frame(bytes::Bytes::from_static(
+                        omni_control::logs::CSV_HEADER.as_bytes(),
+                    )),
+                    (Some(Export::First(first, next)), control),
+                )),
+                Export::First(first, next) => Some((
+                    frame(bytes::Bytes::from(first)),
+                    (next.map(Export::Page), control),
+                )),
+                Export::Page(cursor) => match control.export_page(cursor, jsonl).await {
+                    Ok((chunk, next)) => Some((
+                        frame(bytes::Bytes::from(chunk)),
+                        (next.map(Export::Page), control),
+                    )),
+                    Err(_) => Some((
+                        Err(std::io::Error::other("log export read failed")),
+                        (None, control),
+                    )),
+                },
+            }
+        });
+    futures_util::StreamExt::fuse(stream)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use hyper::Method;
+
+    #[tokio::test]
+    async fn a_log_export_polled_past_its_end_stays_ended() {
+        use futures_util::StreamExt as _;
+        let dir = tempfile::tempdir().expect("tempdir");
+        let store = SqliteStore::open(dir.path().join("t.db"), 0).expect("store");
+        let control = ControlStore::new(store);
+        for jsonl in [false, true] {
+            let start = if jsonl {
+                Export::First("rows".to_owned(), None)
+            } else {
+                Export::Header("rows".to_owned(), None)
+            };
+            let mut stream = std::pin::pin!(export_stream(start, control.clone(), jsonl));
+            let mut items = 0;
+            while let Some(frame) = stream.next().await {
+                assert!(frame.is_ok());
+                items += 1;
+            }
+            assert_eq!(items, if jsonl { 1 } else { 2 });
+            for _ in 0..3 {
+                assert!(stream.next().await.is_none(), "a poll after the end");
+            }
+        }
+    }
 
     #[test]
     fn frozen_resource_publisher_routes() {

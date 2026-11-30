@@ -495,30 +495,40 @@ pub fn start(hub: Arc<crate::push::transport::Hub>, node: &str) -> tokio::task::
 
 #[cfg(target_os = "linux")]
 async fn file_stream(hub: Arc<crate::push::transport::Hub>, topics: Vec<String>, path: String) {
-    use nix::sys::inotify::{AddWatchFlags as F, InitFlags, Inotify};
-    use std::os::fd::{AsFd, AsRawFd};
-    struct Watch(Inotify);
-    impl AsRawFd for Watch {
-        fn as_raw_fd(&self) -> std::os::fd::RawFd {
-            self.0.as_fd().as_raw_fd()
-        }
-    }
-    impl AsFd for Watch {
-        fn as_fd(&self) -> std::os::fd::BorrowedFd<'_> {
-            self.0.as_fd()
-        }
-    }
+    use rustix::fs::inotify::{self, CreateFlags, ReadFlags, WatchFlags};
     let watch = || -> Option<_> {
-        let io = Inotify::init(InitFlags::IN_NONBLOCK | InitFlags::IN_CLOEXEC).ok()?;
-        io.add_watch(
+        let fd = inotify::init(CreateFlags::NONBLOCK | CreateFlags::CLOEXEC).ok()?;
+        inotify::add_watch(
+            &fd,
             path.as_str(),
-            F::IN_MODIFY | F::IN_MOVE_SELF | F::IN_DELETE_SELF | F::IN_ATTRIB,
+            WatchFlags::MODIFY
+                | WatchFlags::MOVE_SELF
+                | WatchFlags::DELETE_SELF
+                | WatchFlags::ATTRIB,
         )
         .ok()?;
-        // Watch owns its descriptor for the full AsyncFd lifetime. The newer
-        // register API requires unsafe; keep this safe owning adapter instead.
+        // The AsyncFd owns the `OwnedFd` for its whole life and closes it
+        // when the watch is replaced or the stream ends: what `register`'s
+        // safety contract asks. `register` is `unsafe` and the workspace
+        // forbids that; `new` is its safe (deprecated) spelling.
         #[allow(deprecated)]
-        tokio::io::unix::AsyncFd::new(Watch(io)).ok()
+        tokio::io::unix::AsyncFd::new(fd).ok()
+    };
+    // One read of what is queued (as many events as one 4 KiB read holds):
+    // whether any says the file moved or went. `EAGAIN` is `WouldBlock`.
+    let moved_or_gone = |fd: &tokio::io::unix::AsyncFd<std::os::fd::OwnedFd>| {
+        let mut buf = [std::mem::MaybeUninit::<u8>::uninit(); 4096];
+        let mut events = inotify::Reader::new(fd.get_ref(), &mut buf);
+        let mut gone = false;
+        loop {
+            let event = events.next().map_err(std::io::Error::from)?;
+            gone |= event
+                .events()
+                .intersects(ReadFlags::MOVE_SELF | ReadFlags::DELETE_SELF);
+            if events.is_buffer_empty() {
+                return Ok(gone);
+            }
+        }
     };
     let mut offset = std::fs::metadata(&path).map_or(0, |m| m.len());
     let Some(mut watcher) = watch() else {
@@ -533,16 +543,12 @@ async fn file_stream(hub: Arc<crate::push::transport::Hub>, topics: Vec<String>,
         let Ok(mut ready) = watcher.readable().await else {
             return;
         };
-        let events =
-            match ready.try_io(|io| io.get_ref().0.read_events().map_err(std::io::Error::from)) {
-                Ok(Ok(events)) => events,
-                Ok(Err(_)) => return,
-                Err(_) => continue,
-            };
-        if events
-            .iter()
-            .any(|e| e.mask.intersects(F::IN_MOVE_SELF | F::IN_DELETE_SELF))
-        {
+        let gone = match ready.try_io(moved_or_gone) {
+            Ok(Ok(gone)) => gone,
+            Ok(Err(_)) => return,
+            Err(_) => continue,
+        };
+        if gone {
             offset = 0;
             rotated = true;
             let mut replacement = watch();
@@ -719,6 +725,78 @@ mod tests {
         task.abort();
         drop(task.await);
     }
+    /// The inotify source (Linux): appended lines, a rename (`MOVE_SELF`)
+    /// that re-watches the new file at the path, and a truncation.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn inotify_source_append_rotation_truncation() {
+        async fn eventually(what: &str, mut ready: impl FnMut() -> bool) {
+            let until = tokio::time::Instant::now() + std::time::Duration::from_secs(5);
+            while !ready() {
+                assert!(tokio::time::Instant::now() < until, "never: {what}");
+                tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+            }
+        }
+        let dir = tempfile::tempdir().expect("scratch");
+        let path = dir.path().join("console");
+        std::fs::write(&path, "boot\n").expect("seed");
+        let hub = Arc::new(crate::push::transport::Hub::default());
+        let topic = "stream:console".to_owned();
+        let task = tokio::spawn(file_stream(
+            hub.clone(),
+            vec![topic.clone()],
+            path.to_string_lossy().into_owned(),
+        ));
+        let replay = |since: f64| hub.replay_for_test(&topic, since);
+        let raws = |v: &Value| -> Vec<String> {
+            v["frames"]
+                .as_array()
+                .into_iter()
+                .flatten()
+                .flat_map(|f| {
+                    f["payload"]["lines"]
+                        .as_array()
+                        .cloned()
+                        .unwrap_or_default()
+                })
+                .filter_map(|l| l["raw"].as_str().map(str::to_owned))
+                .collect()
+        };
+        // A current-thread runtime: one yield runs the task up to its first
+        // await, past `add_watch`.
+        tokio::task::yield_now().await;
+        tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+        std::fs::write(&path, "boot\nappended\n").expect("append");
+        eventually("the appended line", || raws(&replay(0.)) == ["appended"]).await;
+
+        // No await in between: the task reads `MODIFY` and `MOVE_SELF` in
+        // one batch, and the rename must not be lost behind the write.
+        std::fs::write(&path, "boot\nappended\nlast\n").expect("append before rotating");
+        std::fs::rename(&path, dir.path().join("old")).expect("rotate");
+        std::fs::write(&path, "replacement\n").expect("replace");
+        eventually("a gap at the rotation", || replay(0.)["kind"] == "gap").await;
+        // The new file at the path is the one watched now: what is appended
+        // to it streams, and nothing appended to the renamed one does.
+        let at = replay(0.)["seq"].as_f64().expect("seq");
+        std::fs::write(dir.path().join("old"), "boot\nappended\nstale\n").expect("old");
+        std::fs::write(&path, "replacement\nmore\n").expect("append to new");
+        eventually("the new file's line", || {
+            raws(&replay(at)).last().map(String::as_str) == Some("more")
+        })
+        .await;
+        assert!(!raws(&replay(at)).contains(&"stale".to_owned()));
+
+        let at = hub.replay_for_test(&topic, at)["frames"]
+            .as_array()
+            .and_then(|f| f.last())
+            .and_then(|f| f["seq"].as_f64())
+            .expect("seq");
+        std::fs::write(&path, "x\n").expect("truncate");
+        eventually("a gap at the truncation", || replay(at)["kind"] == "gap").await;
+        task.abort();
+        drop(task.await);
+    }
+
     #[test]
     fn console_query_parse_and_tail() {
         let q = Query::from_query("lines=1.9&level=error&since=1");

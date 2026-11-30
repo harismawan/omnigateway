@@ -16,15 +16,14 @@ use omni_gateway::inference::dispatch::{Request, dispatch};
 use omni_gateway::inference::finish::Finisher;
 use omni_gateway::observability::logging::TsFormat;
 use tracing::Level;
-use tracing_subscriber::layer::SubscriberExt as _;
 
 fn capture() -> (Arc<Mutex<Vec<String>>>, tracing::subscriber::DefaultGuard) {
     let lines = Arc::new(Mutex::new(Vec::new()));
     let seen = lines.clone();
-    let layer = TsFormat::with_sink(Level::DEBUG, move |l| {
+    let subscriber = TsFormat::with_sink(Level::DEBUG, move |l| {
         seen.lock().expect("lines").push(l.to_owned());
     });
-    let guard = tracing::subscriber::set_default(tracing_subscriber::registry().with(layer));
+    let guard = tracing::subscriber::set_default(subscriber);
     (lines, guard)
 }
 
@@ -92,11 +91,18 @@ fn plugin_directories_warn_once_each_and_never_run() {
     // A valid manifest whose server entry is a FIFO: opening it for reading
     // (let alone importing it) blocks until a writer appears, so a loader
     // that touched plugin code would hang this test instead of passing.
-    nix::unistd::mkfifo(
-        &plugins.join("gamma/blocker.js"),
-        nix::sys::stat::Mode::S_IRWXU,
-    )
-    .expect("fifo");
+    // POSIX `mkfifo(1)`: std has no call for it, and rustix has none on macOS.
+    let fifo = std::process::Command::new("mkfifo")
+        .args(["-m", "700"])
+        .arg(plugins.join("gamma/blocker.js"))
+        .status()
+        .expect("run mkfifo");
+    assert!(fifo.success(), "mkfifo: {fifo}");
+    {
+        use std::os::unix::fs::FileTypeExt as _;
+        let made = std::fs::symlink_metadata(plugins.join("gamma/blocker.js")).expect("fifo");
+        assert!(made.file_type().is_fifo(), "blocker.js is a FIFO");
+    }
     std::fs::write(
         plugins.join("gamma/omni-plugin.json"),
         r#"{"id":"gamma","name":"Gamma","version":"1.0.0","api":3,"server":"blocker.js"}"#,

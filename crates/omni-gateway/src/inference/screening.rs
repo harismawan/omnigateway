@@ -430,53 +430,99 @@ pub fn screen_first(
     )));
     locked(&own).requested_model = req.request.model.clone();
     let log = own.clone();
-    let events = Box::pin(async_stream::stream! {
-        let decision = if smart { check_with_slot(deps.clone(), &req, check_slot, primary.as_deref()).await } else {
-            SmartDecision::Proceed { local_model: None, classifier: None, notes: Vec::new() }
+    let events = Box::pin(crate::runtime::generator::generate(move |y| async move {
+        let decision = if smart {
+            check_with_slot(deps.clone(), &req, check_slot, primary.as_deref()).await
+        } else {
+            SmartDecision::Proceed {
+                local_model: None,
+                classifier: None,
+                notes: Vec::new(),
+            }
         };
         let (local_model, classifier, mut notes) = match decision {
             SmartDecision::Refused(refusal) => {
                 let mut refused = dispatch::refused(&deps, &req, &refusal, surface);
                 *locked(&log) = locked(&refused.log).clone();
-                while let Some(event) = refused.events.next().await { yield event; }
+                while let Some(event) = refused.events.next().await {
+                    y.emit(event).await;
+                }
                 return;
             }
-            SmartDecision::Proceed { local_model, classifier, notes } => (local_model, classifier, notes),
+            SmartDecision::Proceed {
+                local_model,
+                classifier,
+                notes,
+            } => (local_model, classifier, notes),
         };
         if let Some(policy) = policy {
-            let (refusal, judge_notes) = judge_with_model(deps.clone(), &req, &policy, classifier, smart.then_some(guardrail_model), judge_slot, primary.as_deref()).await;
+            let (refusal, judge_notes) = judge_with_model(
+                deps.clone(),
+                &req,
+                &policy,
+                classifier,
+                smart.then_some(guardrail_model),
+                judge_slot,
+                primary.as_deref(),
+            )
+            .await;
             notes.extend(judge_notes);
             if let Some(refusal) = refusal {
-            let mut refused = dispatch::refused(&deps, &req, &refusal, surface);
-            *locked(&log) = locked(&refused.log).clone();
-            locked(&log).degradations.extend(notes);
-            while let Some(event) = refused.events.next().await { yield event; }
-            return;
+                let mut refused = dispatch::refused(&deps, &req, &refusal, surface);
+                *locked(&log) = locked(&refused.log).clone();
+                locked(&log).degradations.extend(notes);
+                while let Some(event) = refused.events.next().await {
+                    y.emit(event).await;
+                }
+                return;
             }
         }
         let client_model = req.request.model.clone();
         // Already-local aliases retain the provider's response model. Only a
         // genuine reroute relabels, while both paths enforce local dispatch.
         let reroute = local_model.as_ref().filter(|model| **model != client_model);
-        if let Some(model) = &local_model { req.request.model.clone_from(model); }
-        let mut inner = dispatch::dispatch_with_options(deps, req, DispatchOptions { local_only: local_model.is_some(), ..DispatchOptions::default() });
+        if let Some(model) = &local_model {
+            req.request.model.clone_from(model);
+        }
+        let mut inner = dispatch::dispatch_with_options(
+            deps,
+            req,
+            DispatchOptions {
+                local_only: local_model.is_some(),
+                ..DispatchOptions::default()
+            },
+        );
         while let Some(mut event) = inner.events.next().await {
-            if let (Some(model), Ok(StreamEvent::Start { model: start_model, .. })) = (&reroute, &mut event) {
+            if let (
+                Some(model),
+                Ok(StreamEvent::Start {
+                    model: start_model, ..
+                }),
+            ) = (&reroute, &mut event)
+            {
                 *start_model = model.as_str().into();
             }
             {
                 let mut current = locked(&log);
                 *current = locked(&inner.log).clone();
                 current.requested_model.clone_from(&client_model);
-                for note in &notes { if !current.degradations.contains(note) { current.degradations.push(note.clone()); } }
+                for note in &notes {
+                    if !current.degradations.contains(note) {
+                        current.degradations.push(note.clone());
+                    }
+                }
             }
-            yield event;
+            y.emit(event).await;
         }
         let mut current = locked(&log);
         *current = locked(&inner.log).clone();
         current.requested_model = client_model;
-        for note in notes { if !current.degradations.contains(&note) { current.degradations.push(note); } }
-    });
+        for note in notes {
+            if !current.degradations.contains(&note) {
+                current.degradations.push(note);
+            }
+        }
+    }));
     dispatch::Dispatched {
         deadline: None,
         events,
