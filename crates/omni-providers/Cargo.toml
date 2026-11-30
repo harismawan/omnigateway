@@ -6,9 +6,60 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [lints]
 workspace = true
+
+# Integration tests. `tests/suite.rs` builds the in-process files as modules
+# of one binary, linked once instead of once per file. A file that needs a
+# process of its own is its own `[[test]]` below. With `autotests = false` a
+# file in neither place is never built; `omni-gateway/tests/layout.rs` fails
+# on one.
+[[test]]
+name = "suite"
+
+# Re-run themselves by bare test name (`--exact`), with a small stack or an environment
+# of their own.
+[[test]]
+name = "anthropic_decode"
+
+[[test]]
+name = "flow_result_depth"
+
+[[test]]
+name = "http_client"
+
+[[test]]
+name = "kilo_codec"
+
+[[test]]
+name = "kimi_codec"
+
+[[test]]
+name = "openai_decode"
+
+[[test]]
+name = "openai_depth"
+
+[[test]]
+name = "openai_oauth_depth"
+
+[[test]]
+name = "openai_request"
+
+[[test]]
+name = "outbound_depth"
+
+[[test]]
+name = "profile_overrides"
+
+# Measure ns/event; neighbours in the process would be in the number.
+[[test]]
+name = "provider_pipeline_perf"
+
+[[test]]
+name = "text_pipeline_perf"
 
 [dependencies]
 omni-ir = { path = "../omni-ir" }

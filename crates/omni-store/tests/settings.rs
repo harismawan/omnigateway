@@ -1,8 +1,6 @@
 //! Contract tests for `settings::get`: the same stored row
 //! reads back as the same object, byte for byte once stringified.
 
-mod common;
-
 use omni_store::SqliteStore;
 use omni_store::settings::{DEFAULT_SMART_ROUTER_POLICY, default_settings_json};
 

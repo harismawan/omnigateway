@@ -31,6 +31,15 @@ codegen-units = 1
 panic = "abort"
 strip = "symbols"
 
+# Dev and test builds: line tables for the workspace crates (file:line in
+# panics and backtraces), no debug info for dependencies. Full DWARF made each
+# test binary 100-300 MB. `CARGO_PROFILE_DEV_DEBUG=full` restores it for the
+# workspace crates. The per-package opt-levels below win over `"*"`.
+[profile.dev]
+debug = "line-tables-only"
+[profile.dev.package."*"]
+debug = false
+
 # `cch` signs every Anthropic request body; its cost tests
 # (`crates/omni-crypto/tests/cch_cost.rs`) compare it with a hash of the same
 # bytes, which only means something when both are optimised as they ship.

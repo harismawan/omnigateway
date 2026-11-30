@@ -3,7 +3,7 @@
 //! the report on whichever path completes the row. The classifier half: a
 //! guardrail judges the request as received.
 
-mod common;
+use crate::common;
 
 use common::*;
 use futures_util::StreamExt as _;

@@ -2,7 +2,7 @@
 //! reads seek `idx_request_logs_key_model_at` (migration 6), with sequential
 //! scans off so a small fixture plans as a large one would.
 
-mod common;
+use crate::common;
 
 use common::pg::{TestDb, base_url};
 use omni_store::pg::usage::{BUCKETS_MODEL, STAMPS_MODEL, SUM_SINCE_MODEL};

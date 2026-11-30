@@ -2,8 +2,6 @@
 //! statement splitter, and resuming from every partial state an older build
 //! could have left a database in.
 
-mod common;
-
 use omni_store::SqliteStore;
 use omni_store::migrate::{LATEST_MIGRATION, MIGRATIONS};
 use rusqlite::Connection;

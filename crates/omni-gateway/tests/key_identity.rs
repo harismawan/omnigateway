@@ -10,7 +10,7 @@
 //!
 //! Every expected answer here is the wire contract; pinned here.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

@@ -35,6 +35,7 @@ Rust, from repo root (toolchain pinned in `rust-toolchain.toml`):
 ```bash
 cargo build --workspace
 cargo test --locked --workspace
+cargo test --locked --workspace --test suite server::   # one test file (CLAUDE.md: Commands)
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 RUSTDOCFLAGS=-Dwarnings cargo doc --locked --workspace --no-deps

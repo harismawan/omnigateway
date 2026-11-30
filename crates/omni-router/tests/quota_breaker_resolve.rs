@@ -1,6 +1,6 @@
 //! Quota, breaker and resolution regressions.
 
-mod common;
+use crate::common;
 
 use common::*;
 use omni_ir::error::ErrorCode;

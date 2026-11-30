@@ -26,7 +26,7 @@ fn client_capture_frames_exclude_sse_record_delimiters() {
     );
 }
 
-mod common;
+use crate::common;
 
 #[test]
 fn attempts_record_wire_order_throw_and_buffered_response() {

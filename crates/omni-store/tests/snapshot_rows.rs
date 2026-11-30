@@ -1,8 +1,6 @@
 //! Contract tests for per-row snapshot degradation: one malformed
 //! virtual model does not take the others down, and quota windows are read.
 
-mod common;
-
 use omni_store::{QuotaWindow, SqliteStore, WindowType};
 use rusqlite::params;
 

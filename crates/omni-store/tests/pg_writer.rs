@@ -4,7 +4,7 @@
 //! batched; and the
 //! writer's ordering, retry and failure accounting are the SQLite writer's.
 
-mod common;
+use crate::common;
 
 use common::pg::{TestDb, base_url};
 use omni_store::StoreError;

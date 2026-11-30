@@ -6,7 +6,7 @@
 //! transition is written to Postgres immediately … through a dedicated
 //! bounded queue").
 
-mod common;
+use crate::common;
 
 use common::pg::{TestDb, base_url};
 use omni_store::pg::{PgConfig, PgStore};
