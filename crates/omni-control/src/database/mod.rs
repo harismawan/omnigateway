@@ -767,6 +767,7 @@ mod restore_sequence_tests {
     }
     #[test]
     fn restore_rejects_unchecked_ids_before_store_or_file_operations() {
+        let _serial = exclusive_test_serial();
         for id in ["../outside.sqlite", "..", "nested/candidate"] {
             let mut store = Fake::default();
             let mut files = store.clone();
@@ -784,24 +785,17 @@ mod restore_sequence_tests {
     }
     #[test]
     fn swap_exact_sequence_keeps_forced_undo_without_retention() {
+        let _serial = exclusive_test_serial();
         let mut store = Fake::default();
         let mut files = store.clone();
-        // Retry only latch contention with other maintenance unit tests.
-        let result = loop {
-            files.0.borrow_mut().clear();
-            match restore_snapshot(
-                &mut store,
-                &mut files,
-                Path::new("/fixture/db"),
-                "db_2026-11-01T00-00-00-000Z_manual.sqlite",
-                &|| 0,
-            ) {
-                Err(RestoreError::Ordinary(e)) if e.starts_with("CONFLICT:") => {
-                    std::thread::yield_now()
-                }
-                result => break result.expect("successful swap"),
-            }
-        };
+        let result = restore_snapshot(
+            &mut store,
+            &mut files,
+            Path::new("/fixture/db"),
+            "db_2026-11-01T00-00-00-000Z_manual.sqlite",
+            &|| 0,
+        )
+        .expect("successful swap");
         assert_eq!(
             *files.0.borrow(),
             [
@@ -934,6 +928,7 @@ mod restore_sequence_tests {
     }
     #[test]
     fn failures_preserve_frozen_half_swap_states_and_sequences() {
+        let _serial = exclusive_test_serial();
         // Unconditional: whatever file is at `live` now. Close, unlink
         // WAL/SHM, rename, reopen; catch retries reopen and throws
         // SwapFailedError. No cleanup or rollback. A half-written file goes
@@ -1022,21 +1017,14 @@ mod restore_sequence_tests {
                 state: Rc::default(),
                 failure,
             };
-            let error = loop {
-                *seam.state.borrow_mut() = FailureState::default();
-                match restore_snapshot(
-                    &mut seam.clone(),
-                    &mut seam,
-                    Path::new("/fixture/db"),
-                    "db_2026-11-01T00-00-00-000Z_manual.sqlite",
-                    &|| 0,
-                ) {
-                    Err(RestoreError::Ordinary(e)) if e.starts_with("CONFLICT:") => {
-                        std::thread::yield_now()
-                    }
-                    result => break result.expect_err("injected failure"),
-                }
-            };
+            let error = restore_snapshot(
+                &mut seam.clone(),
+                &mut seam,
+                Path::new("/fixture/db"),
+                "db_2026-11-01T00-00-00-000Z_manual.sqlite",
+                &|| 0,
+            )
+            .expect_err("injected failure");
             let state = seam.state.borrow();
             assert_eq!(
                 state.calls,
@@ -1119,6 +1107,18 @@ pub fn with_exclusive_or_skip<T>(
     operation().map(Some)
 }
 
+/// Serializes every unit test in this file that reaches the process-global
+/// `EXCLUSIVE` latch, so a test's CONFLICT can only come from its own thread.
+/// Recovers from poisoning: the latch releases on unwind, so one failing test
+/// reports its own result instead of failing the others.
+#[cfg(test)]
+fn exclusive_test_serial() -> std::sync::MutexGuard<'static, ()> {
+    static SERIAL: std::sync::Mutex<()> = std::sync::Mutex::new(());
+    SERIAL
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// Numeric coercion at the retention comparisons, without validating stored settings.
 pub fn retention_number(value: Option<&omni_ir::jsjson::JsValue>) -> Result<f64, String> {
     use omni_ir::jsjson::JsValue as V;
@@ -1165,11 +1165,10 @@ mod tests {
         }
     }
     use super::*;
-    static TEST_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
     #[test]
     fn exclusive_conflicts_skips_and_releases() {
-        let _serial = TEST_LOCK.lock().unwrap();
+        let _serial = exclusive_test_serial();
         with_exclusive("a snapshot", || {
             assert_eq!(
                 with_exclusive("a vacuum", || Ok(())).unwrap_err(),
@@ -1214,7 +1213,7 @@ mod tests {
 
     #[test]
     fn snapshot_free_space_threshold_and_unknown() {
-        let _serial = TEST_LOCK.lock().unwrap();
+        let _serial = exclusive_test_serial();
         for free_offset in [Some(-1_i64), Some(0), Some(1), None] {
             let root = tempfile::tempdir().unwrap();
             let path = root.path().join("db");
@@ -1249,7 +1248,7 @@ mod tests {
 
     #[test]
     fn corrupt_table_snapshot_failure_removes_output() {
-        let _serial = TEST_LOCK.lock().unwrap();
+        let _serial = exclusive_test_serial();
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("db");
         let conn = rusqlite::Connection::open(&path).unwrap();
@@ -1282,7 +1281,7 @@ mod tests {
     }
     #[test]
     fn forced_undo_inside_restore_guard_preserves_old_snapshot() {
-        let _serial = TEST_LOCK.lock().unwrap();
+        let _serial = exclusive_test_serial();
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("db");
         let store = omni_store::SqliteStore::open(&path, 0).unwrap();
@@ -1323,7 +1322,7 @@ mod tests {
 
     #[test]
     fn retention_is_read_after_snapshot_is_written() {
-        let _serial = TEST_LOCK.lock().unwrap();
+        let _serial = exclusive_test_serial();
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("db");
         let conn = rusqlite::Connection::open(&path).unwrap();
@@ -1353,7 +1352,7 @@ mod tests {
     }
     #[test]
     fn same_instant_refused_and_failed_snapshot_cleaned() {
-        let _serial = TEST_LOCK.lock().unwrap();
+        let _serial = exclusive_test_serial();
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("db");
         let conn = rusqlite::Connection::open(&path).unwrap();
