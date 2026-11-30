@@ -55,7 +55,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use omni_coord::redis::{Fault, Remote, gauge_index, key};
 use omni_coord::{BucketRow, Clock, Counts, MemoryCoord, RedisCoord, WindowCounter};
 use omni_ratelimit::limits::{LimitConfig, LimitScope};
@@ -79,7 +79,6 @@ pub const SEED_LOCK_MS: u64 = 5_000;
 /// Where the store's usage is read from: D1's `PgStore` plugs in here.
 /// Called only by the background seeder — never on the request path,
 /// admitted or refused — and always under `usage_timeout`.
-#[async_trait]
 pub trait UsageSource: Send + Sync {
     /// One consistent read of everything a seed installs (ruling I1/I2):
     ///
@@ -98,13 +97,13 @@ pub trait UsageSource: Send + Sync {
     /// = $m] AND state = 'done' AND at >= $since GROUP BY 1`. Debits must
     /// then carry the commit id of the transaction that completed their row
     /// (`pg_current_xact_id()` in the writer's batch transaction).
-    async fn seed_read(
-        &self,
-        key_id: &str,
+    fn seed_read<'a>(
+        &'a self,
+        key_id: &'a str,
         since_ms: f64,
         grain_ms: f64,
-        model: Option<&str>,
-    ) -> Result<SeedRead, String>;
+        model: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<SeedRead, String>>;
 }
 
 /// What one seed read returns (see [`UsageSource::seed_read`]).

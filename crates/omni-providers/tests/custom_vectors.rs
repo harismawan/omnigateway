@@ -3,7 +3,7 @@
 //! and the pinned literals. The vectors pin the exact wire bytes; regenerating
 //! them is a deliberate wire change.
 
-mod common;
+use crate::common;
 
 use std::sync::Mutex;
 

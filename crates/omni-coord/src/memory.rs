@@ -32,7 +32,7 @@ use std::collections::{BTreeMap, HashMap};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::Duration;
 
-use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use std::collections::VecDeque;
 use tokio::sync::Notify;
 
@@ -265,295 +265,375 @@ impl MemoryCoord {
     }
 }
 
-#[async_trait]
 impl Coord for MemoryCoord {
-    async fn window_claim(&self, key: &str, window_ms: f64, now: f64) -> WindowClaim {
-        let mut st = self.state();
-        Self::sweep(&mut st, now);
-        let ring = st
-            .windows
-            .entry(key.to_owned())
-            .or_insert_with(|| Ring::new(window_ms));
-        let before = WindowCounter {
-            used: ring.count(now) as f64,
-            reset_at: ring.reset_at(now),
-        };
-        if !ring.record(now) {
-            tracing::debug!(key, "window key at its cap; claim counted but not stored");
-        }
-        WindowClaim { stamp: now, before }
+    fn window_claim<'a>(
+        &'a self,
+        key: &'a str,
+        window_ms: f64,
+        now: f64,
+    ) -> BoxFuture<'a, WindowClaim> {
+        Box::pin(async move {
+            let mut st = self.state();
+            Self::sweep(&mut st, now);
+            let ring = st
+                .windows
+                .entry(key.to_owned())
+                .or_insert_with(|| Ring::new(window_ms));
+            let before = WindowCounter {
+                used: ring.count(now) as f64,
+                reset_at: ring.reset_at(now),
+            };
+            if !ring.record(now) {
+                tracing::debug!(key, "window key at its cap; claim counted but not stored");
+            }
+            WindowClaim { stamp: now, before }
+        })
     }
 
-    async fn window_rollback(&self, key: &str, stamp: f64) {
-        if let Some(ring) = self.state().windows.get_mut(key) {
-            ring.forget(stamp);
-        }
+    fn window_rollback<'a>(&'a self, key: &'a str, stamp: f64) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            if let Some(ring) = self.state().windows.get_mut(key) {
+                ring.forget(stamp);
+            }
+        })
     }
 
-    async fn gauge_acquire(
-        &self,
-        key: &str,
+    fn gauge_acquire<'a>(
+        &'a self,
+        key: &'a str,
         ttl_ms: u64,
-        holder: Option<&str>,
-    ) -> Result<u64, CoordError> {
-        blank(holder)?;
-        let at = (self.now)();
-        let expires_at = at + ttl_ms as f64;
-        let mut st = self.state();
-        Self::live_slots(&mut st, key, at);
-        let held = st.gauges.entry(key.to_owned()).or_default();
-        // Re-acquiring under the same name moves that slot rather than adding
-        // one; `before` excludes the caller's own slot.
-        if let Some(name) = holder
-            && let Some(mine) = held.iter_mut().find(|s| s.holder.as_deref() == Some(name))
-        {
-            mine.expires_at = expires_at;
-            return Ok(held.len() as u64 - 1);
-        }
-        let before = held.len() as u64;
-        held.push(Slot {
-            expires_at,
-            holder: holder.map(str::to_owned),
-        });
-        Ok(before)
-    }
-
-    async fn gauge_renew(&self, key: &str, holder: &str, ttl_ms: u64) -> Result<(), CoordError> {
-        blank(Some(holder))?;
-        let at = (self.now)();
-        let mut st = self.state();
-        // Absent is not an error: a renewal racing its own release, or landing
-        // after the slot lapsed, has nothing to move.
-        if let Some(held) = Self::live_slots(&mut st, key, at)
-            && let Some(mine) = held
-                .iter_mut()
-                .find(|s| s.holder.as_deref() == Some(holder))
-        {
-            mine.expires_at = at + ttl_ms as f64;
-        }
-        Ok(())
-    }
-
-    async fn gauge_release(&self, key: &str, holder: Option<&str>) -> Result<(), CoordError> {
-        blank(holder)?;
-        let at = (self.now)();
-        let mut st = self.state();
-        if let Some(held) = Self::live_slots(&mut st, key, at) {
-            let index = match holder {
-                // The slot nearest its own expiry goes.
-                None => held
-                    .iter()
-                    .enumerate()
-                    .min_by(|(_, x), (_, y)| x.expires_at.total_cmp(&y.expires_at))
-                    .map(|(i, _)| i),
-                Some(name) => held.iter().position(|s| s.holder.as_deref() == Some(name)),
-            };
-            if let Some(i) = index {
-                held.remove(i);
-            }
-            if held.is_empty() {
-                st.gauges.remove(key);
-            }
-        }
-        Ok(())
-    }
-
-    async fn gauge_read(&self, key: &str) -> u64 {
-        let at = (self.now)();
-        let mut st = self.state();
-        Self::live_slots(&mut st, key, at).map_or(0, |held| held.len() as u64)
-    }
-
-    async fn gauge_snapshot(&self, prefix: &str) -> BTreeMap<String, u64> {
-        let at = (self.now)();
-        let mut st = self.state();
-        let keys: Vec<String> = st
-            .gauges
-            .keys()
-            .filter(|k| k.starts_with(prefix))
-            .cloned()
-            .collect();
-        let mut out = BTreeMap::new();
-        for key in keys {
-            if let Some(held) = Self::live_slots(&mut st, &key, at) {
-                out.insert(key, held.len() as u64);
-            }
-        }
-        out
-    }
-
-    async fn lock(&self, key: &str, _ttl_ms: u64, wait: Duration) -> Result<LockToken, CoordError> {
-        // One deadline for the whole wait. Contenders race; no fairness.
-        let deadline = tokio::time::Instant::now() + wait;
-        let token = omni_crypto::codex::random_uuid_v4();
-        loop {
-            let notify = {
-                let mut st = self.state();
-                match st.locks.get(key) {
-                    None => {
-                        st.locks
-                            .insert(key.to_owned(), (token.clone(), Arc::new(Notify::new())));
-                        return Ok(LockToken {
-                            name: key.to_owned(),
-                            token,
-                        });
-                    }
-                    Some((_, notify)) => Arc::clone(notify),
-                }
-            };
-            #[cfg(test)]
-            if let Some(hook) = self
-                .lock_wait_hook
-                .lock()
-                .unwrap_or_else(PoisonError::into_inner)
-                .as_mut()
+        holder: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<u64, CoordError>> {
+        Box::pin(async move {
+            blank(holder)?;
+            let at = (self.now)();
+            let expires_at = at + ttl_ms as f64;
+            let mut st = self.state();
+            Self::live_slots(&mut st, key, at);
+            let held = st.gauges.entry(key.to_owned()).or_default();
+            // Re-acquiring under the same name moves that slot rather than adding
+            // one; `before` excludes the caller's own slot.
+            if let Some(name) = holder
+                && let Some(mine) = held.iter_mut().find(|s| s.holder.as_deref() == Some(name))
             {
-                hook();
+                mine.expires_at = expires_at;
+                return Ok(held.len() as u64 - 1);
             }
-            let notified = notify.notified();
-            tokio::pin!(notified);
-            notified.as_mut().enable();
-            // Re-check after enabling: the holder this waiter read must still
-            // be the holder, by identity. A release in between (key gone) or
-            // a release and a new holder (a different `Notify`, whose release
-            // would never wake this one) both mean read again.
-            let current = self
-                .state()
-                .locks
-                .get(key)
-                .is_some_and(|(_, n)| Arc::ptr_eq(n, &notify));
-            if !current {
-                continue;
-            }
-            if tokio::time::timeout_at(deadline, notified).await.is_err() {
-                return Err(CoordError::LockUnavailable(key.to_owned()));
-            }
-        }
+            let before = held.len() as u64;
+            held.push(Slot {
+                expires_at,
+                holder: holder.map(str::to_owned),
+            });
+            Ok(before)
+        })
     }
 
-    async fn unlock(&self, token: LockToken) {
-        self.release_lock(&token);
+    fn gauge_renew<'a>(
+        &'a self,
+        key: &'a str,
+        holder: &'a str,
+        ttl_ms: u64,
+    ) -> BoxFuture<'a, Result<(), CoordError>> {
+        Box::pin(async move {
+            blank(Some(holder))?;
+            let at = (self.now)();
+            let mut st = self.state();
+            // Absent is not an error: a renewal racing its own release, or landing
+            // after the slot lapsed, has nothing to move.
+            if let Some(held) = Self::live_slots(&mut st, key, at)
+                && let Some(mine) = held
+                    .iter_mut()
+                    .find(|s| s.holder.as_deref() == Some(holder))
+            {
+                mine.expires_at = at + ttl_ms as f64;
+            }
+            Ok(())
+        })
+    }
+
+    fn gauge_release<'a>(
+        &'a self,
+        key: &'a str,
+        holder: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<(), CoordError>> {
+        Box::pin(async move {
+            blank(holder)?;
+            let at = (self.now)();
+            let mut st = self.state();
+            if let Some(held) = Self::live_slots(&mut st, key, at) {
+                let index = match holder {
+                    // The slot nearest its own expiry goes.
+                    None => held
+                        .iter()
+                        .enumerate()
+                        .min_by(|(_, x), (_, y)| x.expires_at.total_cmp(&y.expires_at))
+                        .map(|(i, _)| i),
+                    Some(name) => held.iter().position(|s| s.holder.as_deref() == Some(name)),
+                };
+                if let Some(i) = index {
+                    held.remove(i);
+                }
+                if held.is_empty() {
+                    st.gauges.remove(key);
+                }
+            }
+            Ok(())
+        })
+    }
+
+    fn gauge_read<'a>(&'a self, key: &'a str) -> BoxFuture<'a, u64> {
+        Box::pin(async move {
+            let at = (self.now)();
+            let mut st = self.state();
+            Self::live_slots(&mut st, key, at).map_or(0, |held| held.len() as u64)
+        })
+    }
+
+    fn gauge_snapshot<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, BTreeMap<String, u64>> {
+        Box::pin(async move {
+            let at = (self.now)();
+            let mut st = self.state();
+            let keys: Vec<String> = st
+                .gauges
+                .keys()
+                .filter(|k| k.starts_with(prefix))
+                .cloned()
+                .collect();
+            let mut out = BTreeMap::new();
+            for key in keys {
+                if let Some(held) = Self::live_slots(&mut st, &key, at) {
+                    out.insert(key, held.len() as u64);
+                }
+            }
+            out
+        })
+    }
+
+    fn lock<'a>(
+        &'a self,
+        key: &'a str,
+        _ttl_ms: u64,
+        wait: Duration,
+    ) -> BoxFuture<'a, Result<LockToken, CoordError>> {
+        Box::pin(async move {
+            // One deadline for the whole wait. Contenders race; no fairness.
+            let deadline = tokio::time::Instant::now() + wait;
+            let token = omni_crypto::codex::random_uuid_v4();
+            loop {
+                let notify = {
+                    let mut st = self.state();
+                    match st.locks.get(key) {
+                        None => {
+                            st.locks
+                                .insert(key.to_owned(), (token.clone(), Arc::new(Notify::new())));
+                            return Ok(LockToken {
+                                name: key.to_owned(),
+                                token,
+                            });
+                        }
+                        Some((_, notify)) => Arc::clone(notify),
+                    }
+                };
+                #[cfg(test)]
+                if let Some(hook) = self
+                    .lock_wait_hook
+                    .lock()
+                    .unwrap_or_else(PoisonError::into_inner)
+                    .as_mut()
+                {
+                    hook();
+                }
+                let notified = notify.notified();
+                tokio::pin!(notified);
+                notified.as_mut().enable();
+                // Re-check after enabling: the holder this waiter read must still
+                // be the holder, by identity. A release in between (key gone) or
+                // a release and a new holder (a different `Notify`, whose release
+                // would never wake this one) both mean read again.
+                let current = self
+                    .state()
+                    .locks
+                    .get(key)
+                    .is_some_and(|(_, n)| Arc::ptr_eq(n, &notify));
+                if !current {
+                    continue;
+                }
+                if tokio::time::timeout_at(deadline, notified).await.is_err() {
+                    return Err(CoordError::LockUnavailable(key.to_owned()));
+                }
+            }
+        })
+    }
+
+    fn unlock<'a>(&'a self, token: LockToken) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            self.release_lock(&token);
+        })
     }
 
     fn unlock_detached(&self, token: LockToken) {
         self.release_lock(&token);
     }
 
-    async fn buckets_add(&self, key: &str, grain_ms: f64, window_ms: f64, now: f64, delta: Counts) {
-        let mut st = self.state();
-        Self::trim_buckets(&mut st, key, grain_ms, window_ms, now);
-        // An unseeded key stays unseeded: the row behind this debit is in the
-        // store the seed reads.
-        if let Some(held) = st.buckets.get_mut(key) {
-            held.entry(Start(bucket_of(grain_ms, now)))
-                .or_default()
-                .add(delta);
-        }
-    }
-
-    async fn buckets_sum(
-        &self,
-        key: &str,
+    fn buckets_add<'a>(
+        &'a self,
+        key: &'a str,
         grain_ms: f64,
         window_ms: f64,
         now: f64,
-    ) -> Option<Counts> {
-        let mut st = self.state();
-        Self::trim_buckets(&mut st, key, grain_ms, window_ms, now);
-        let held = st.buckets.get(key)?;
-        let mut total = Counts::default();
-        for counts in held.values() {
-            total.add(*counts);
-        }
-        Some(total)
+        delta: Counts,
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mut st = self.state();
+            Self::trim_buckets(&mut st, key, grain_ms, window_ms, now);
+            // An unseeded key stays unseeded: the row behind this debit is in the
+            // store the seed reads.
+            if let Some(held) = st.buckets.get_mut(key) {
+                held.entry(Start(bucket_of(grain_ms, now)))
+                    .or_default()
+                    .add(delta);
+            }
+        })
     }
 
-    async fn buckets_seed(
-        &self,
-        key: &str,
+    fn buckets_sum<'a>(
+        &'a self,
+        key: &'a str,
         grain_ms: f64,
         window_ms: f64,
         now: f64,
-        rows: &[BucketRow],
-    ) {
-        let mut st = self.state();
-        let mut held = BTreeMap::new();
-        for (start, counts) in rows {
-            // A later row for the same bucket replaces.
-            held.insert(Start(bucket_of(grain_ms, *start)), *counts);
-        }
-        st.buckets.insert(key.to_owned(), held);
-        Self::trim_buckets(&mut st, key, grain_ms, window_ms, now);
+    ) -> BoxFuture<'a, Option<Counts>> {
+        Box::pin(async move {
+            let mut st = self.state();
+            Self::trim_buckets(&mut st, key, grain_ms, window_ms, now);
+            let held = st.buckets.get(key)?;
+            let mut total = Counts::default();
+            for counts in held.values() {
+                total.add(*counts);
+            }
+            Some(total)
+        })
     }
 
-    async fn lease_acquire(&self, name: &str, holder_id: &str, ttl_ms: u64) -> bool {
-        let at = (self.now)();
-        let mut st = self.state();
-        if let Some((holder, expires_at)) = st.leases.get(name)
-            && holder != holder_id
-            && *expires_at > at
-        {
-            return false;
-        }
-        st.leases
-            .insert(name.to_owned(), (holder_id.to_owned(), at + ttl_ms as f64));
-        true
+    fn buckets_seed<'a>(
+        &'a self,
+        key: &'a str,
+        grain_ms: f64,
+        window_ms: f64,
+        now: f64,
+        rows: &'a [BucketRow],
+    ) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mut st = self.state();
+            let mut held = BTreeMap::new();
+            for (start, counts) in rows {
+                // A later row for the same bucket replaces.
+                held.insert(Start(bucket_of(grain_ms, *start)), *counts);
+            }
+            st.buckets.insert(key.to_owned(), held);
+            Self::trim_buckets(&mut st, key, grain_ms, window_ms, now);
+        })
     }
 
-    async fn lease_release(&self, name: &str, holder_id: &str) {
-        let mut st = self.state();
-        if st.leases.get(name).is_some_and(|(h, _)| h == holder_id) {
-            st.leases.remove(name);
-        }
+    fn lease_acquire<'a>(
+        &'a self,
+        name: &'a str,
+        holder_id: &'a str,
+        ttl_ms: u64,
+    ) -> BoxFuture<'a, bool> {
+        Box::pin(async move {
+            let at = (self.now)();
+            let mut st = self.state();
+            if let Some((holder, expires_at)) = st.leases.get(name)
+                && holder != holder_id
+                && *expires_at > at
+            {
+                return false;
+            }
+            st.leases
+                .insert(name.to_owned(), (holder_id.to_owned(), at + ttl_ms as f64));
+            true
+        })
     }
 
-    async fn publish(&self, topic: &str, payload: &str) {
-        self.publish_now(topic, payload);
+    fn lease_release<'a>(&'a self, name: &'a str, holder_id: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            let mut st = self.state();
+            if st.leases.get(name).is_some_and(|(h, _)| h == holder_id) {
+                st.leases.remove(name);
+            }
+        })
     }
 
-    async fn publish_sequenced(&self, topic: &str, payload: &str, seq_key: &str) -> u64 {
-        let seq = self.next_counter(seq_key);
-        self.publish_now(topic, &format!("{seq}:{payload}"));
-        seq
+    fn publish<'a>(&'a self, topic: &'a str, payload: &'a str) -> BoxFuture<'a, ()> {
+        Box::pin(async move {
+            self.publish_now(topic, payload);
+        })
+    }
+
+    fn publish_sequenced<'a>(
+        &'a self,
+        topic: &'a str,
+        payload: &'a str,
+        seq_key: &'a str,
+    ) -> BoxFuture<'a, u64> {
+        Box::pin(async move {
+            let seq = self.next_counter(seq_key);
+            self.publish_now(topic, &format!("{seq}:{payload}"));
+            seq
+        })
     }
 
     fn subscribe(&self, pattern: &str, handler: Handler) -> Subscription {
         self.subscribers.add(pattern, handler)
     }
 
-    async fn incr(&self, key: &str) -> u64 {
-        self.next_counter(key)
+    fn incr<'a>(&'a self, key: &'a str) -> BoxFuture<'a, u64> {
+        Box::pin(async move { self.next_counter(key) })
     }
 
-    async fn kv_set(&self, key: &str, value: &str, ttl_ms: u64) -> Result<(), CoordError> {
-        let expires_at = (self.now)() + ttl_ms as f64;
-        self.state()
-            .values
-            .insert(key.to_owned(), (value.to_owned(), expires_at));
-        Ok(())
+    fn kv_set<'a>(
+        &'a self,
+        key: &'a str,
+        value: &'a str,
+        ttl_ms: u64,
+    ) -> BoxFuture<'a, Result<(), CoordError>> {
+        Box::pin(async move {
+            let expires_at = (self.now)() + ttl_ms as f64;
+            self.state()
+                .values
+                .insert(key.to_owned(), (value.to_owned(), expires_at));
+            Ok(())
+        })
     }
 
-    async fn kv_get(&self, key: &str) -> Result<Option<String>, CoordError> {
-        let at = (self.now)();
-        let mut st = self.state();
-        match st.values.get(key) {
-            None => Ok(None),
-            Some((_, expires_at)) if *expires_at <= at => {
-                st.values.remove(key);
-                Ok(None)
+    fn kv_get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<String>, CoordError>> {
+        Box::pin(async move {
+            let at = (self.now)();
+            let mut st = self.state();
+            match st.values.get(key) {
+                None => Ok(None),
+                Some((_, expires_at)) if *expires_at <= at => {
+                    st.values.remove(key);
+                    Ok(None)
+                }
+                Some((value, _)) => Ok(Some(value.clone())),
             }
-            Some((value, _)) => Ok(Some(value.clone())),
-        }
+        })
     }
 
-    async fn kv_del(&self, key: &str) -> Result<(), CoordError> {
-        self.state().values.remove(key);
-        Ok(())
+    fn kv_del<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), CoordError>> {
+        Box::pin(async move {
+            self.state().values.remove(key);
+            Ok(())
+        })
     }
 
-    async fn kv_del_prefix(&self, prefix: &str) -> Result<(), CoordError> {
-        self.state().values.retain(|k, _| !k.starts_with(prefix));
-        Ok(())
+    fn kv_del_prefix<'a>(&'a self, prefix: &'a str) -> BoxFuture<'a, Result<(), CoordError>> {
+        Box::pin(async move {
+            self.state().values.retain(|k, _| !k.starts_with(prefix));
+            Ok(())
+        })
     }
 }
 

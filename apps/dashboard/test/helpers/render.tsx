@@ -113,6 +113,7 @@ function Providers({
 }
 
 export function queryWrapper(client = makeQueryClient()) {
+  // biome-ignore lint/correctness/noComponentHookFactories: one wrapper per renderHook, closing over its client.
   return function Wrapper({ children }: { children: ReactNode }) {
     return <Providers client={client}>{children}</Providers>;
   };

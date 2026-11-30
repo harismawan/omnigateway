@@ -1,0 +1,21 @@
+# Build configuration for every Cargo command run inside this checkout. Cargo
+# reads this file from the working directory upward, so run Cargo from the
+# repository (the Dockerfile copies `.cargo` into its build stage; CI and the
+# release workflow run from the checkout root).
+
+[env]
+# The bundled SQLite (`libsqlite3-sys`, `bundled` feature) defines
+# SQLITE_ENABLE_FTS3, _FTS3_PARENTHESIS, _FTS5 and _RTREE by default; its build
+# script appends these flags after its own, so `-U` undefines them. Nothing
+# here uses full-text search or R*Tree, and leaving them out takes about
+# 0.5 MB off the release binary. `dbstat` (SQLITE_ENABLE_DBSTAT_VTAB) stays:
+# `omni db stats` and the console's database panel read it.
+#
+# Migration 017 names FTS5's trigram tokenizer as the next step for substring
+# log search; that plan must drop `-USQLITE_ENABLE_FTS5` here first.
+#
+# Not `force = true`: a `LIBSQLITE3_FLAGS` already in the environment replaces
+# this value (it is the build script's documented knob, and silently ignoring
+# a packager's flags would be worse). Such a build fails
+# `crates/omni-store/tests/sqlite_build.rs`, which pins these options.
+LIBSQLITE3_FLAGS = "-USQLITE_ENABLE_FTS3 -USQLITE_ENABLE_FTS3_PARENTHESIS -USQLITE_ENABLE_FTS5 -USQLITE_ENABLE_RTREE"

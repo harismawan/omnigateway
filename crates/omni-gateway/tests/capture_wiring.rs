@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
+use crate::common;
 use std::sync::Arc;
-mod common;
 
 use omni_gateway::inference::body_capture::Collector;
 use omni_providers::http::{

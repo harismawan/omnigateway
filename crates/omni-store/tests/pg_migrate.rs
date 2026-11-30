@@ -3,7 +3,7 @@
 //! build could have left a database in (each file applied as its own batch
 //! with a ledger row).
 
-mod common;
+use crate::common;
 
 use common::pg::{TestDb, base_url};
 use omni_store::pg::migrate::{LATEST_MIGRATION, MIGRATION_LOCK, MIGRATIONS};

@@ -4,13 +4,14 @@
 //! batched; and the
 //! writer's ordering, retry and failure accounting are the SQLite writer's.
 
-mod common;
+use crate::common;
 
 use common::pg::{TestDb, base_url};
+use omni_store::StoreError;
 use omni_store::pg::{PgConfig, PgStore};
 use omni_store::writer::{
     Committed, HealthMeasurement, LogEvent, PendingLog, RequestLog, RouteTarget, SeedQuery,
-    WriteEvent, Writer, WriterConfig,
+    WriteEvent, Writer, WriterConfig, WriterStats,
 };
 use std::time::Duration;
 
@@ -282,6 +283,29 @@ async fn prepare(db: &TestDb, offset: i64) -> PgStore {
     store
 }
 
+/// Runs `close` while reading the commit sink until the writer drops it, as
+/// the gateway's applier does (it is joined only after the writer closes).
+/// A Postgres writer waits for sink capacity, during its close too, so a test
+/// that reads only after `close` deadlocks whenever the close delivers more
+/// batches than the sink holds. Bounded, so that fails instead of hanging.
+async fn close_draining(
+    close: impl std::future::Future<Output = Result<WriterStats, StoreError>>,
+    rx: &mut tokio::sync::mpsc::Receiver<Committed>,
+) -> (Result<WriterStats, StoreError>, Vec<Committed>) {
+    let drain = async {
+        let mut delivered = Vec::new();
+        while let Some(m) = rx.recv().await {
+            delivered.push(m);
+        }
+        delivered
+    };
+    tokio::time::timeout(Duration::from_secs(10), async {
+        tokio::join!(close, drain)
+    })
+    .await
+    .expect("close deadlocked on an unread commit sink")
+}
+
 fn config(offset: i64, max_batch: usize) -> WriterConfig {
     WriterConfig {
         node_id: NODE.into(),
@@ -378,6 +402,9 @@ async fn a_failed_batch_is_counted_rolled_back_and_fails_close() {
         store,
         WriterConfig {
             commit_sink: Some(tx),
+            // No batch is due by time, so only the close's stop can end the
+            // one being gathered: every event is the close's to report.
+            interval: Duration::from_secs(60),
             ..config(0, 512)
         },
     )
@@ -392,18 +419,38 @@ async fn a_failed_batch_is_counted_rolled_back_and_fails_close() {
             n
         ))));
     }
-    let closed = writer.close().await;
+    let (closed, delivered) = close_draining(writer.close(), &mut rx).await;
     assert!(
         matches!(&closed, Err(e) if e.to_string().contains("3 queued events failed")),
         "{closed:?}"
     );
     let stats = handle.stats();
-    assert_eq!((stats.failed, stats.dropped, stats.batches), (3, 0, 0));
-    assert_eq!(stats.failed_batches, 1);
-    let Some(Committed::Completions(rows)) = rx.recv().await else {
-        panic!("failed batch debit missing")
-    };
-    assert_eq!(rows.len(), 3);
+    assert_eq!(
+        (
+            stats.failed,
+            stats.dropped,
+            stats.batches,
+            stats.sink_dropped
+        ),
+        (3, 0, 0, 0)
+    );
+    // The stop may end the batch the writer is gathering before it has
+    // taken all three; the drain then writes the rest as a second batch.
+    // Each failed batch delivers its own debits.
+    let batches: Vec<Vec<_>> = delivered
+        .into_iter()
+        .map(|m| match m {
+            Committed::Completions(rows) => rows,
+            other => panic!("failed batch debit missing: {other:?}"),
+        })
+        .collect();
+    assert!((1..=2).contains(&batches.len()), "{batches:?}");
+    assert_eq!(stats.failed_batches, batches.len() as u64);
+    let rows: Vec<_> = batches.into_iter().flatten().collect();
+    assert_eq!(
+        rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>(),
+        ["r0", "r1", "r2"]
+    );
     assert!(rows.iter().all(|r| r.commit_id.is_none()));
     let n: i64 = c
         .query_one("SELECT COUNT(*) FROM request_logs", &[])
@@ -411,6 +458,70 @@ async fn a_failed_batch_is_counted_rolled_back_and_fails_close() {
         .expect("count")
         .get(0);
     assert_eq!(n, 0, "rolled back");
+}
+
+/// A close that fails more batches than the commit sink holds waits for its
+/// consumer, debit by debit, rather than dropping any. One event per batch
+/// forces what a close's stop does to `a_failed_batch_…` only sometimes.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_close_failing_more_batches_than_the_sink_holds_waits_for_its_consumer() {
+    let Some(base) =
+        base_url("a_close_failing_more_batches_than_the_sink_holds_waits_for_its_consumer")
+    else {
+        return;
+    };
+    let db = TestDb::create(&base, "failed_batches_full_sink").await;
+    let store = prepare(&db, 0).await;
+    db.client()
+        .await
+        .batch_execute("DROP TABLE usage_rollup")
+        .await
+        .expect("drop");
+    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let writer = Writer::spawn_postgres(
+        store,
+        WriterConfig {
+            commit_sink: Some(tx),
+            ..config(0, 1)
+        },
+    )
+    .expect("spawn");
+    let handle = writer.handle();
+    for n in 0..3 {
+        assert!(handle.send(LogEvent::Finish(done(
+            &format!("r{n}"),
+            T0,
+            Some("k"),
+            "m",
+            n
+        ))));
+    }
+    let mut closing = tokio::spawn(writer.close());
+    let early = tokio::time::timeout(Duration::from_secs(1), &mut closing).await;
+    assert!(
+        early.is_err(),
+        "closed before its failed debits were handed off"
+    );
+    let (closed, delivered) = close_draining(async { closing.await.expect("join") }, &mut rx).await;
+    assert!(
+        matches!(&closed, Err(e) if e.to_string().contains("queued events failed to persist on close")),
+        "{closed:?}"
+    );
+    let ids: Vec<_> = delivered
+        .iter()
+        .map(|m| match m {
+            Committed::Completions(rows) if rows.iter().all(|r| r.commit_id.is_none()) => {
+                rows.iter().map(|r| r.id.as_str()).collect::<Vec<_>>()
+            }
+            other => panic!("not a failed batch debit: {other:?}"),
+        })
+        .collect();
+    assert_eq!(ids, [["r0"], ["r1"], ["r2"]]);
+    let stats = handle.stats();
+    assert_eq!(
+        (stats.failed_batches, stats.failed, stats.sink_dropped),
+        (3, 3, 0)
+    );
 }
 
 /// A row lock held by another session past the statement timeout is the

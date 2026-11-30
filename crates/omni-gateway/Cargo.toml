@@ -6,9 +6,54 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [lints]
 workspace = true
+
+# Integration tests. `tests/suite.rs` builds the in-process files as modules
+# of one binary, linked once instead of once per file. A file that needs a
+# process of its own is its own `[[test]]` below. With `autotests = false` a
+# file in neither place is never built; `omni-gateway/tests/layout.rs` fails
+# on one.
+[[test]]
+name = "suite"
+
+# Re-run themselves by bare test name (`--exact`), with a small stack or an environment
+# of their own.
+[[test]]
+name = "dispatch_depth"
+
+[[test]]
+name = "refresh"
+
+# Install their own `#[global_allocator]` and measure the request path.
+[[test]]
+name = "nonstream_perf"
+
+[[test]]
+name = "preparation_perf"
+
+# Spins five threads for 1.5 s, which would crowd the timing bounds of its neighbours.
+[[test]]
+name = "metrics_concurrency"
+
+# Captures `tracing` lines; a test on another thread can cache a callsite as disabled.
+[[test]]
+name = "drop_warnings"
+
+# Write fixed state (admin password, sessions, keys) to the base Postgres database and
+# Redis db 0, which suite files on other threads would race. A suite file may only
+# migrate the base (serialised by `MIGRATION_LOCK`) and work under ids of its own;
+# here `server` migrates it and then runs in a fresh database.
+[[test]]
+name = "backend_auth"
+
+[[test]]
+name = "cluster_bridge"
+
+[[test]]
+name = "console_fleet"
 
 [features]
 pg-queue-probe = ["omni-store/pg-queue-probe"]
@@ -20,7 +65,6 @@ path = "src/main.rs"
 [dependencies]
 omni-coord = { path = "../omni-coord" }
 omni-cluster-limit = { path = "../omni-cluster-limit" }
-async-trait = "0.1"
 omni-cli = { path = "../omni-cli" }
 omni-control = { path = "../omni-control" }
 omni-crypto = { path = "../omni-crypto" }
@@ -46,12 +90,11 @@ hyper-util = { version = "0.1", features = ["tokio", "server", "server-graceful"
 http-body = "1"
 http-body-util = "0.1"
 bytes = "1"
-base64 = "0.22.1"
+base64 = "0.23"
 sha1 = "0.11"
-async-stream = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-futures-core = "0.3"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry"] }
+# `runtime/generator.rs` pins its body in place; already in the graph (tokio).
+pin-project-lite = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 rand = "0.10"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
@@ -62,13 +105,15 @@ rusqlite = { version = "0.43", default-features = false, features = ["bundled"] 
 mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
 
 # `prctl(PR_SET_THP_DISABLE)` at start: on a host with THP `always`, mimalloc's
-# arenas fault in 2 MiB pages, which took idle RSS from 7 to 17.5 MiB. Linux
-# only: `nix::sys::prctl` does not exist elsewhere, and neither does THP.
+# arenas fault in 2 MiB pages, which took idle RSS from 7 to 17.5 MiB; and
+# inotify for the console's log-file stream. Linux only: rustix gates
+# `thread::disable_transparent_huge_pages` and `fs::inotify` to Linux kernels,
+# and neither THP nor inotify exists elsewhere. The same rustix the CLI and
+# `omni-control` already build, with `thread` added.
 [target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "0.32", default-features = false, features = ["process", "inotify"] }
+rustix = { version = "1.1.6", features = ["thread", "fs"] }
 
 [dev-dependencies]
-nix = { version = "0.32", default-features = false, features = ["fs"] }
 # The `profile_gateway` example: a SIGPROF sampler, no perf events needed.
 pprof = { version = "0.15", default-features = false, features = ["cpp"] }
 tempfile = "3"

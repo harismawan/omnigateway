@@ -5,7 +5,7 @@ import type { StreamTimer } from "../../src/session/stream.tsx";
  *
  * ## Why this is not optional
  *
- * happy-dom 20 implements `WebSocket` as a real `ws`-backed network client — its
+ * happy-dom 21 implements `WebSocket` as a real `ws`-backed network client — its
  * `lib/web-socket/WebSocket.js` imports `ws` and connects from the constructor —
  * and `GlobalRegistrator.register()` copies that over Bun's own global. So a
  * test that mounts the stream provider without this installed opens a *real*

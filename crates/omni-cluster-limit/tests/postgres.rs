@@ -16,8 +16,8 @@ use std::sync::Arc;
 use std::sync::atomic::Ordering;
 use std::time::Duration;
 
-use async_trait::async_trait;
 use common::*;
+use futures_util::future::BoxFuture;
 use omni_cluster_limit::{ClusterLimiter, ClusterLimiterOptions, SeedRead, UsageSource};
 use omni_coord::Counts;
 use tokio_postgres::{Client, NoTls};
@@ -56,89 +56,90 @@ struct PgUsage {
     gate: tokio::sync::Mutex<Option<(Arc<tokio::sync::Notify>, Arc<tokio::sync::Semaphore>)>>,
 }
 
-#[async_trait]
 impl UsageSource for PgUsage {
-    async fn seed_read(
-        &self,
-        key_id: &str,
+    fn seed_read<'a>(
+        &'a self,
+        key_id: &'a str,
         since_ms: f64,
         grain_ms: f64,
-        model: Option<&str>,
-    ) -> Result<SeedRead, String> {
-        self.reads.fetch_add(1, Ordering::SeqCst);
-        let mut c = client(&self.url).await;
-        let tx = c
-            .build_transaction()
-            .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
-            .read_only(true)
-            .start()
-            .await
-            .map_err(|e| e.to_string())?;
-        // The first statement fixes the transaction's snapshot.
-        let snap: String = tx
-            .query_one("SELECT pg_current_snapshot()::text", &[])
-            .await
-            .map_err(|e| e.to_string())?
-            .get(0);
-        let gate = self.gate.lock().await.clone();
-        if let Some((entered, release)) = gate {
-            entered.notify_one();
-            release.acquire().await.map_err(|e| e.to_string())?.forget();
-        }
-        #[allow(clippy::cast_possible_truncation)]
-        let (since, g) = (since_ms as i64, grain_ms as i64);
-        let model_clause = if model.is_some() {
-            "AND requested_model = $4"
-        } else {
-            ""
-        };
-        let sums = format!(
+        model: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<SeedRead, String>> {
+        Box::pin(async move {
+            self.reads.fetch_add(1, Ordering::SeqCst);
+            let mut c = client(&self.url).await;
+            let tx = c
+                .build_transaction()
+                .isolation_level(tokio_postgres::IsolationLevel::RepeatableRead)
+                .read_only(true)
+                .start()
+                .await
+                .map_err(|e| e.to_string())?;
+            // The first statement fixes the transaction's snapshot.
+            let snap: String = tx
+                .query_one("SELECT pg_current_snapshot()::text", &[])
+                .await
+                .map_err(|e| e.to_string())?
+                .get(0);
+            let gate = self.gate.lock().await.clone();
+            if let Some((entered, release)) = gate {
+                entered.notify_one();
+                release.acquire().await.map_err(|e| e.to_string())?.forget();
+            }
+            #[allow(clippy::cast_possible_truncation)]
+            let (since, g) = (since_ms as i64, grain_ms as i64);
+            let model_clause = if model.is_some() {
+                "AND requested_model = $4"
+            } else {
+                ""
+            };
+            let sums = format!(
             "SELECT (at / $1) * $1 AS bucket, COUNT(*)::float8, COALESCE(SUM(tokens), 0)::float8, COALESCE(SUM(cost_usd), 0)
                FROM {t} WHERE api_key_id = $2 AND state = 'done' AND at >= $3 {model_clause}
               GROUP BY 1 ORDER BY 1",
             t = self.table
         );
-        let ranges = format!(
-            "SELECT (at / $1) * $1 AS bucket, MIN(at), MAX(at)
+            let ranges = format!(
+                "SELECT (at / $1) * $1 AS bucket, MIN(at), MAX(at)
                FROM {t} WHERE api_key_id = $2 AND state = 'done' AND at >= $3 {model_clause}
               GROUP BY 1 ORDER BY 1",
-            t = self.table
-        );
-        let m = model.unwrap_or("");
-        let p: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = if model.is_some() {
-            vec![&g, &key_id, &since, &m]
-        } else {
-            vec![&g, &key_id, &since]
-        };
-        let rows = tx.query(&sums, &p).await.map_err(|e| e.to_string())?;
-        let rr = tx.query(&ranges, &p).await.map_err(|e| e.to_string())?;
-        tx.commit().await.map_err(|e| e.to_string())?;
-        #[allow(clippy::cast_precision_loss)]
-        Ok(SeedRead {
-            rows: rows
-                .iter()
-                .map(|r| {
-                    (
-                        r.get::<_, i64>(0) as f64,
-                        Counts {
-                            requests: r.get(1),
-                            tokens: r.get(2),
-                            cost_usd: r.get(3),
-                        },
-                    )
-                })
-                .collect(),
-            ranges: rr
-                .iter()
-                .map(|r| {
-                    (
-                        r.get::<_, i64>(0) as f64,
-                        r.get::<_, i64>(1) as f64,
-                        r.get::<_, i64>(2) as f64,
-                    )
-                })
-                .collect(),
-            snapshot: snap,
+                t = self.table
+            );
+            let m = model.unwrap_or("");
+            let p: Vec<&(dyn tokio_postgres::types::ToSql + Sync)> = if model.is_some() {
+                vec![&g, &key_id, &since, &m]
+            } else {
+                vec![&g, &key_id, &since]
+            };
+            let rows = tx.query(&sums, &p).await.map_err(|e| e.to_string())?;
+            let rr = tx.query(&ranges, &p).await.map_err(|e| e.to_string())?;
+            tx.commit().await.map_err(|e| e.to_string())?;
+            #[allow(clippy::cast_precision_loss)]
+            Ok(SeedRead {
+                rows: rows
+                    .iter()
+                    .map(|r| {
+                        (
+                            r.get::<_, i64>(0) as f64,
+                            Counts {
+                                requests: r.get(1),
+                                tokens: r.get(2),
+                                cost_usd: r.get(3),
+                            },
+                        )
+                    })
+                    .collect(),
+                ranges: rr
+                    .iter()
+                    .map(|r| {
+                        (
+                            r.get::<_, i64>(0) as f64,
+                            r.get::<_, i64>(1) as f64,
+                            r.get::<_, i64>(2) as f64,
+                        )
+                    })
+                    .collect(),
+                snapshot: snap,
+            })
         })
     }
 }

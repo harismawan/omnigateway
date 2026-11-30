@@ -6,9 +6,38 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [lints]
 workspace = true
+
+# Integration tests. `tests/suite.rs` builds the in-process files as modules
+# of one binary, linked once instead of once per file. A file that needs a
+# process of its own is its own `[[test]]` below. With `autotests = false` a
+# file in neither place is never built; `omni-gateway/tests/layout.rs` fails
+# on one.
+[[test]]
+name = "suite"
+
+# Re-runs itself by bare test name (`--exact`) without the database URL.
+[[test]]
+name = "pg_required"
+
+# Installs a process-global `tracing` subscriber.
+[[test]]
+name = "writer"
+
+# Measure throughput; neighbours in the process would be in the number.
+[[test]]
+name = "writer_throughput"
+
+[[test]]
+name = "pg_writer_throughput"
+
+# Bounds wall-clock waits (a 500 ms pool timeout must fire in under 900 ms) and
+# runs multi-thread checkout load; neighbours in the process would be in both.
+[[test]]
+name = "pg_pool"
 
 [features]
 pg-queue-probe = []
@@ -25,10 +54,10 @@ indexmap = "2"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 tokio = { workspace = true, features = ["rt", "sync", "time", "macros"] }
 tracing.workspace = true
-# Postgres: tokio-postgres for typed array binds (`unnest`), deadpool for a
-# bounded pool with wait/create timeouts. TLS uses the existing rustls stack.
+# Postgres: tokio-postgres for typed array binds (`unnest`); the bounded pool
+# with wait/connect timeouts is our own (`src/pg/pool.rs`). TLS uses the
+# existing rustls stack.
 tokio-postgres = { version = "0.7", default-features = false, features = ["runtime"] }
-deadpool-postgres = { version = "0.14", default-features = false, features = ["rt_tokio_1"] }
 futures-util = { version = "0.3", default-features = false }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 rustls-native-certs = "0.8"
@@ -41,6 +70,5 @@ flate2 = "1"
 
 [dev-dependencies]
 rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache", "limits", "trace"] }
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }

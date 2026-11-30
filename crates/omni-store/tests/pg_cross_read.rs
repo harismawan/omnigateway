@@ -4,7 +4,7 @@
 //! quota, models, settings, usage sums and rollups, body envelopes, and the
 //! NULL / numeric / BIGINT edge values in between.
 
-mod common;
+use crate::common;
 
 use common::pg::{TestDb, base_url};
 use omni_store::pg::bodies::DetailState;

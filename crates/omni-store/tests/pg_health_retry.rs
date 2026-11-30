@@ -3,7 +3,7 @@
 //! COMMIT outcome is unknown (the acknowledgement lost with the connection)
 //! is never applied a second time.
 
-mod common;
+use crate::common;
 
 use common::pg::{TestDb, base_url};
 use common::proxy::{Fault, Proxy};

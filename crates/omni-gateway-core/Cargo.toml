@@ -6,9 +6,26 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [lints]
 workspace = true
+
+# Integration tests. `tests/suite.rs` builds the in-process files as modules
+# of one binary, linked once instead of once per file. A file that needs a
+# process of its own is its own `[[test]]` below. With `autotests = false` a
+# file in neither place is never built; `omni-gateway/tests/layout.rs` fails
+# on one.
+[[test]]
+name = "suite"
+
+# Re-runs itself by bare test name (`--exact`) in a directory and environment of its own.
+[[test]]
+name = "config"
+
+# Captures `tracing` lines; a test on another thread can cache a callsite as disabled.
+[[test]]
+name = "snapshot_warn"
 
 [dependencies]
 omni-control = { path = "../omni-control" }
@@ -30,4 +47,3 @@ rusqlite = { version = "0.43", default-features = false, features = ["bundled"] 
 tempfile = "3"
 tracing.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "test-util"] }
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

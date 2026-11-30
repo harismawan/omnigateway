@@ -4,44 +4,19 @@
 
 mod common;
 
-use std::io::Write;
+use std::sync::Arc;
 use std::sync::atomic::Ordering;
-use std::sync::{Arc, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use common::log_capture::LogCapture;
 use common::*;
 use omni_cluster_limit::{ClusterLimiter, ClusterLimiterOptions};
 use omni_coord::{RedisCoord, RedisCoordOptions};
 
-#[derive(Clone, Default)]
-struct Logs(Arc<Mutex<Vec<u8>>>);
-impl Write for Logs {
-    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(b);
-        Ok(b.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-impl Logs {
-    fn text(&self) -> String {
-        String::from_utf8_lossy(&self.0.lock().unwrap_or_else(PoisonError::into_inner)).into_owned()
-    }
-}
-
-fn capture() -> (Logs, tracing::subscriber::DefaultGuard) {
-    let logs = Logs::default();
-    let w = logs.clone();
-    let sub = tracing_subscriber::fmt()
-        .with_writer(move || w.clone())
-        .with_ansi(false)
-        .with_max_level(tracing::Level::WARN)
-        .finish();
-    (logs, tracing::subscriber::set_default(sub))
+fn capture() -> (LogCapture, tracing::subscriber::DefaultGuard) {
+    let logs = LogCapture::new(tracing::Level::WARN);
+    let guard = tracing::subscriber::set_default(logs.clone());
+    (logs, guard)
 }
 
 async fn quick_coord(url: &str, clock: omni_coord::Clock) -> Arc<RedisCoord> {

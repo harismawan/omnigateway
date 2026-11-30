@@ -13,6 +13,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
+use common::log_capture::LogCapture;
 use common::{admin, fresh_db, kill_clients_on_db, redis_base, sleep_ms};
 use omni_coord::redis::Fault;
 use omni_coord::{
@@ -23,40 +24,21 @@ static SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 // --- captured logs ---------------------------------------------------------
 
-#[derive(Clone, Default)]
-struct Capture(Arc<Mutex<Vec<u8>>>);
-
-impl std::io::Write for Capture {
-    fn write(&mut self, buf: &[u8]) -> std::io::Result<usize> {
-        self.0
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .extend_from_slice(buf);
-        Ok(buf.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
-    }
-}
-
-static LOGS: LazyLock<Capture> = LazyLock::new(|| {
-    let capture = Capture::default();
-    let writer = capture.clone();
-    let subscriber = tracing_subscriber::fmt()
-        .with_writer(move || writer.clone())
-        .with_ansi(false)
-        .finish();
-    tracing::subscriber::set_global_default(subscriber).expect("one global subscriber");
+static LOGS: LazyLock<LogCapture> = LazyLock::new(|| {
+    let capture = LogCapture::new(tracing::Level::INFO);
+    tracing::subscriber::set_global_default(capture.clone()).expect("one global subscriber");
     capture
 });
 
 fn logs_since(mark: usize) -> String {
-    let all = LOGS.0.lock().unwrap_or_else(PoisonError::into_inner);
-    String::from_utf8_lossy(&all[mark.min(all.len())..]).into_owned()
+    let all = LOGS.text();
+    all.get(mark.min(all.len())..)
+        .unwrap_or_default()
+        .to_owned()
 }
 
 fn log_mark() -> usize {
-    LOGS.0.lock().unwrap_or_else(PoisonError::into_inner).len()
+    LOGS.text().len()
 }
 
 fn opts(command_timeout_ms: u64) -> RedisCoordOptions {

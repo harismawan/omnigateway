@@ -2,8 +2,6 @@
 //! schema): rows accepted and refused per the storage contract, and the
 //! accepted ones re-serialized byte-identically.
 
-mod common;
-
 use omni_store::limits::parse_limits;
 
 #[test]

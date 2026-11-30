@@ -95,6 +95,8 @@ contract!(
     named_and_unnamed_slots_coexist_on_one_key,
     a_holder_whose_slot_lapsed_reacquires_beside_live_rivals,
     publish_sequenced_numbers_deliveries_in_one_step,
+    a_call_does_nothing_until_its_future_is_polled,
+    calls_are_issued_in_first_poll_order_not_call_order,
 );
 
 fn wc(used: f64, reset_at: f64) -> WindowCounter {
@@ -514,4 +516,165 @@ async fn publish_sequenced_numbers_deliveries_in_one_step(c: &dyn Coord, _: &Man
     sleep_ms(50).await;
     drop(off);
     assert_eq!(*seen.lock().expect("seen"), vec!["1:a", "2:b"]);
+}
+
+/// The methods are boxed futures (`dyn Coord`), and the body runs on the
+/// first poll, as an `async fn`'s would: a call whose future is dropped
+/// unpolled has no effect, not even the release `unlock` queues. Every async
+/// method with an effect is here; the reads, and the two effects a dropped
+/// eager call would undo, are in
+/// `calls_are_issued_in_first_poll_order_not_call_order`. (`subscribe` and
+/// `unlock_detached` are not futures: they act when called.)
+async fn a_call_does_nothing_until_its_future_is_polled(c: &dyn Coord, clock: &ManualClock) {
+    let (g, w) = (60_000.0, 300_000.0);
+    // State each dropped call below would change.
+    let token = c
+        .lock("lazy:m", 60_000, Duration::ZERO)
+        .await
+        .expect("lock");
+    let stamp = c.window_claim("lazy:rb", 60_000.0, T0).await.stamp;
+    assert_eq!(c.gauge_acquire("lazy:rel", 60_000, Some("h")).await, Ok(0));
+    assert_eq!(c.gauge_acquire("lazy:renew", 100, Some("h")).await, Ok(0));
+    c.buckets_seed("lazy:add", g, w, T0, &[]).await;
+    assert!(c.lease_acquire("lazy:held", "a", 60_000).await);
+    c.kv_set("lazy:del", "v", 60_000).await.expect("set");
+    c.kv_set("lazy:pre:1", "v", 60_000).await.expect("set");
+    let topic = common::unique("lazy");
+    let seen = Arc::new(Mutex::new(Vec::<String>::new()));
+    let s = Arc::clone(&seen);
+    let off = c.subscribe(
+        &topic,
+        Arc::new(move |_, p| s.lock().expect("seen").push(p.to_owned())),
+    );
+
+    drop(c.window_claim("lazy:w", 60_000.0, T0));
+    drop(c.window_rollback("lazy:rb", stamp));
+    drop(c.gauge_acquire("lazy:g", 60_000, None));
+    drop(c.gauge_renew("lazy:renew", "h", 60_000));
+    drop(c.gauge_release("lazy:rel", Some("h")));
+    drop(c.lock("lazy:m2", 60_000, Duration::ZERO));
+    drop(c.unlock(token));
+    drop(c.buckets_add("lazy:add", g, w, T0, counts(1.0, 1.0, 1.0)));
+    drop(c.buckets_seed("lazy:b", g, w, T0, &[]));
+    drop(c.lease_acquire("lazy:lease", "a", 60_000));
+    drop(c.lease_release("lazy:held", "a"));
+    drop(c.publish(&topic, "dropped"));
+    drop(c.publish_sequenced(&topic, "dropped", "lazy:seq"));
+    drop(c.incr("lazy:n"));
+    drop(c.kv_set("lazy:kv", "v", 60_000));
+    drop(c.kv_del("lazy:del"));
+    drop(c.kv_del_prefix("lazy:pre:"));
+
+    assert_eq!(
+        c.window_claim("lazy:w", 60_000.0, T0).await.before.used,
+        0.0,
+        "window_claim"
+    );
+    assert_eq!(
+        c.window_claim("lazy:rb", 60_000.0, T0).await.before.used,
+        1.0,
+        "window_rollback"
+    );
+    assert_eq!(c.gauge_read("lazy:g").await, 0, "gauge_acquire");
+    assert_eq!(c.gauge_read("lazy:rel").await, 1, "gauge_release");
+    let other = c.lock("lazy:m2", 60_000, Duration::ZERO).await;
+    assert!(other.is_ok(), "lock: {other:?}");
+    if let Ok(other) = other {
+        c.unlock(other).await;
+    }
+    assert_eq!(
+        c.lock("lazy:m", 60_000, Duration::ZERO).await,
+        Err(CoordError::LockUnavailable("lazy:m".to_owned())),
+        "unlock"
+    );
+    assert_eq!(
+        c.buckets_sum("lazy:add", g, w, T0)
+            .await
+            .map(|s| s.requests),
+        Some(0.0),
+        "buckets_add"
+    );
+    assert_eq!(
+        c.buckets_sum("lazy:b", g, w, T0).await,
+        None,
+        "buckets_seed"
+    );
+    assert!(
+        c.lease_acquire("lazy:lease", "b", 60_000).await,
+        "lease_acquire"
+    );
+    assert!(
+        !c.lease_acquire("lazy:held", "b", 60_000).await,
+        "lease_release"
+    );
+    assert_eq!(c.incr("lazy:n").await, 1, "incr");
+    assert_eq!(c.kv_get("lazy:kv").await, Ok(None), "kv_set");
+    assert_eq!(
+        c.kv_get("lazy:del").await,
+        Ok(Some("v".to_owned())),
+        "kv_del"
+    );
+    assert_eq!(
+        c.kv_get("lazy:pre:1").await,
+        Ok(Some("v".to_owned())),
+        "kv_del_prefix"
+    );
+    assert_eq!(
+        c.publish_sequenced(&topic, "kept", "lazy:seq").await,
+        1,
+        "publish_sequenced"
+    );
+    c.publish(&topic, "kept").await;
+    sleep_ms(50).await;
+    drop(off);
+    assert_eq!(
+        *seen.lock().expect("seen"),
+        vec!["1:kept", "kept"],
+        "publish"
+    );
+    // Past the slot's own TTL: the dropped renew moved nothing.
+    clock.advance(120.0);
+    sleep_ms(120).await;
+    assert_eq!(c.gauge_read("lazy:renew").await, 0, "gauge_renew");
+}
+
+/// Calls are issued in the order they are first polled, not the order they
+/// were made: a read made before a write but first polled after it sees the
+/// write, and so do a lock attempt and a prefix delete (each of which, run
+/// at the call and then dropped, would leave no trace for
+/// `a_call_does_nothing_until_its_future_is_polled` to see: Redis queues a
+/// dropped lock attempt's release, and a prefix delete's first command is a
+/// `SCAN`).
+async fn calls_are_issued_in_first_poll_order_not_call_order(c: &dyn Coord, _: &ManualClock) {
+    let (g, w) = (60_000.0, 300_000.0);
+    let gauge = c.gauge_read("lazy:g");
+    let snapshot = c.gauge_snapshot("lazy:");
+    let sum = c.buckets_sum("lazy:b", g, w, T0);
+    let value = c.kv_get("lazy:kv");
+    let first = c.lock("lazy:m", 60_000, Duration::ZERO);
+    let del_prefix = c.kv_del_prefix("lazy:pre:");
+    assert_eq!(c.gauge_acquire("lazy:g", 60_000, None).await, Ok(0));
+    c.buckets_seed("lazy:b", g, w, T0, &[]).await;
+    c.kv_set("lazy:kv", "v", 60_000).await.expect("set");
+    let second = c.lock("lazy:m", 60_000, Duration::ZERO).await;
+    assert!(second.is_ok(), "lock ran at the call: {second:?}");
+    c.kv_set("lazy:pre:1", "v", 60_000).await.expect("set");
+    assert_eq!(gauge.await, 1, "gauge_read");
+    assert_eq!(
+        snapshot.await.into_iter().collect::<Vec<_>>(),
+        vec![("lazy:g".to_owned(), 1)],
+        "gauge_snapshot"
+    );
+    assert_eq!(sum.await.map(|s| s.requests), Some(0.0), "buckets_sum");
+    assert_eq!(value.await, Ok(Some("v".to_owned())), "kv_get");
+    assert_eq!(
+        first.await,
+        Err(CoordError::LockUnavailable("lazy:m".to_owned())),
+        "lock"
+    );
+    if let Ok(second) = second {
+        c.unlock(second).await;
+    }
+    del_prefix.await.expect("del prefix");
+    assert_eq!(c.kv_get("lazy:pre:1").await, Ok(None), "kv_del_prefix");
 }

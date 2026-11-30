@@ -2,7 +2,7 @@
 //! upstream, every route, exactly-one-row logging, 499 on hang-up,
 //! keepalives, the body limit and graceful shutdown.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 
@@ -3622,4 +3622,288 @@ async fn credential_listings_omit_the_id_salt_for_admin_and_viewer() {
     assert_eq!(salted.provider_data["idSalt"], SALT);
     drop(store);
     drop(stop(g).await);
+}
+
+/// `call` for a body that is not text: the raw bytes, de-chunked.
+async fn call_bytes(base: &str, path: &str, cookie: &str) -> (u16, Vec<(String, String)>, Vec<u8>) {
+    let mut s = TcpStream::connect(base).await.expect("connect");
+    let req =
+        format!("GET {path} HTTP/1.1\r\nhost: x\r\nconnection: close\r\ncookie: {cookie}\r\n\r\n");
+    s.write_all(req.as_bytes()).await.expect("write");
+    let mut out = Vec::new();
+    s.read_to_end(&mut out).await.expect("read");
+    let split = out.windows(4).position(|w| w == b"\r\n\r\n").expect("head");
+    let head = String::from_utf8_lossy(&out[..split]).into_owned();
+    let mut rest = &out[split + 4..];
+    let mut lines = head.lines();
+    let status = lines
+        .next()
+        .and_then(|l| l.split(' ').nth(1))
+        .expect("status");
+    let headers: Vec<(String, String)> = lines
+        .filter_map(|l| l.split_once(": "))
+        .map(|(k, v)| (k.to_lowercase(), v.to_owned()))
+        .collect();
+    let chunked = headers
+        .iter()
+        .any(|(k, v)| k == "transfer-encoding" && v == "chunked");
+    if !chunked {
+        return (status.parse().expect("num"), headers, rest.to_vec());
+    }
+    let mut body = Vec::new();
+    loop {
+        let eol = rest
+            .windows(2)
+            .position(|w| w == b"\r\n")
+            .expect("chunk size");
+        let size =
+            usize::from_str_radix(std::str::from_utf8(&rest[..eol]).expect("hex").trim(), 16)
+                .expect("size");
+        if size == 0 {
+            break;
+        }
+        body.extend_from_slice(&rest[eol + 2..eol + 2 + size]);
+        rest = &rest[eol + 2 + size + 2..];
+    }
+    (status.parse().expect("num"), headers, body)
+}
+
+/// The two streamed admin bodies: a log export spanning several 500-row
+/// pages (CSV with its header, JSONL without), and a snapshot download over
+/// several 64 KiB reads, byte for byte.
+#[tokio::test]
+async fn exports_and_snapshot_downloads_stream_every_row_and_byte() {
+    let g = boot().await;
+    let (status, headers, body) = call(
+        &g.base,
+        "POST",
+        "/api/setup",
+        &[],
+        r#"{"password":"private-test-password"}"#,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let cookie = format!(
+        "omni_admin={}",
+        token_of(&set_cookie(&headers).expect("setup cookie"))
+    );
+    let auth = [("cookie", cookie.as_str())];
+    let ids: Vec<String> = (0..1_203).map(|i| format!("export-{i:05}")).collect();
+    {
+        let mut db = rusqlite::Connection::open(&g.f.path).expect("open");
+        let tx = db.transaction().expect("tx");
+        for (i, id) in ids.iter().enumerate() {
+            tx.execute(
+                "INSERT INTO request_logs (id,at,api_key_id,requested_model,status,duration_ms,state) \
+                 VALUES (?,?,'kp','m1',200,1,'done')",
+                rusqlite::params![id, 1_000_000 + i as i64],
+            )
+            .expect("row");
+        }
+        // Bulk for the snapshot: well past one 64 KiB read.
+        tx.execute(
+            "INSERT INTO request_logs (id,at,api_key_id,requested_model,status,duration_ms,state) \
+             VALUES ('bulk',1,'kp',?,200,1,'done')",
+            ["x".repeat(300_000)],
+        )
+        .expect("bulk");
+        tx.commit().expect("commit");
+    }
+    for (format, header) in [("csv", true), ("jsonl", false)] {
+        let (status, _, body) = call(
+            &g.base,
+            "GET",
+            &format!("/api/logs/export?since=1000000&until=2000000&format={format}"),
+            &auth,
+            "",
+        )
+        .await;
+        assert_eq!(status, 200, "{body}");
+        let mut rows: Vec<&str> = body.lines().collect();
+        if header {
+            assert_eq!(rows.remove(0), omni_control::logs::CSV_HEADER.trim_end());
+        }
+        let mut seen: Vec<String> = rows
+            .iter()
+            .map(|row| {
+                if header {
+                    row.split(',').next().expect("id").to_owned()
+                } else {
+                    let row: serde_json::Value = serde_json::from_str(row).expect("JSONL row");
+                    row["id"].as_str().expect("id").to_owned()
+                }
+            })
+            .collect();
+        seen.sort();
+        assert_eq!(seen, ids, "{format}: every row once, nothing else");
+    }
+
+    let (status, _, body) = call(&g.base, "POST", "/api/database/snapshots", &auth, "").await;
+    assert_eq!(status, 200, "{body}");
+    let (status, _, body) = call(&g.base, "GET", "/api/database/snapshots", &auth, "").await;
+    assert_eq!(status, 200, "{body}");
+    let listed: serde_json::Value = serde_json::from_str(&body).expect("snapshots");
+    let id = listed["snapshots"][0]["id"]
+        .as_str()
+        .expect("id")
+        .to_owned();
+    let on_disk = std::fs::read(g.f.path.parent().expect("dir").join("snapshots").join(&id))
+        .expect("snapshot file");
+    assert!(on_disk.len() > 3 * 64 * 1024, "{} bytes", on_disk.len());
+    let (status, headers, bytes) = call_bytes(
+        &g.base,
+        &format!("/api/database/snapshots/{id}/download"),
+        &cookie,
+    )
+    .await;
+    assert_eq!(status, 200);
+    let length = headers
+        .iter()
+        .find(|(k, _)| k == "content-length")
+        .map(|(_, v)| v.as_str());
+    assert_eq!(length, Some(on_disk.len().to_string().as_str()));
+    assert!(
+        bytes == on_disk,
+        "{} bytes served of {}",
+        bytes.len(),
+        on_disk.len()
+    );
+    drop(stop(g).await);
+}
+
+/// An upstream that answers one request with chat SSE frames of 1 KiB of
+/// text, forever, until its socket fails; the task ends then.
+async fn endless_upstream() -> (u16, tokio::task::JoinHandle<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
+    let port = listener.local_addr().expect("addr").port();
+    let task = tokio::spawn(async move {
+        let (mut socket, _) = listener.accept().await.expect("accept");
+        let mut head = Vec::new();
+        while !head.windows(4).any(|w| w == b"\r\n\r\n") {
+            let mut piece = [0; 8192];
+            let n = socket.read(&mut piece).await.expect("read");
+            assert!(n > 0, "request");
+            head.extend_from_slice(&piece[..n]);
+        }
+        let record = format!(
+            "data: {}\n\n",
+            serde_json::json!({"id":"c","model":"m","choices":[{"delta":{"content":"x".repeat(1024)}}]})
+        );
+        let frame = format!("{:x}\r\n{record}\r\n", record.len());
+        let mut out = b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\n\r\n".to_vec();
+        out.extend_from_slice(frame.as_bytes());
+        while socket.write_all(&out).await.is_ok() {
+            out = frame.clone().into_bytes();
+        }
+    });
+    (port, task)
+}
+
+/// A gateway on `fixture(["c0"])` whose `m1` goes to `port`, with settings.
+async fn gw_for(port: u16, settings: &[(&str, &str)]) -> (Fixture, omni_gateway::Running, String) {
+    let f = fixture(&["c0"]);
+    let c = rusqlite::Connection::open(&f.path).expect("db");
+    c.execute("UPDATE credentials SET provider_data=?",[format!(r#"{{"endpointId":"e0","origin":"http://127.0.0.1:{port}","protocol":"chat_completions"}}"#)]).expect("origin");
+    drop(c);
+    for (k, v) in settings {
+        set_setting(&f.path, k, v);
+    }
+    add_key(&f.path, "kp", KEY, "", "");
+    let env = [
+        ("OMNI_ENCRYPTION_KEY".to_owned(), ENC.to_owned()),
+        ("OMNI_DB_PATH".into(), f.path.to_str().expect("path").into()),
+        ("OMNI_PORT".into(), "1".into()),
+    ]
+    .into_iter()
+    .collect();
+    let mut config = load_config(&env, || 0).expect("config");
+    config.port = 0;
+    let running = start(config, Options::default()).await.expect("start");
+    let base = format!("127.0.0.1:{}", running.addr.port());
+    (f, running, base)
+}
+
+/// Everything the gateway wrote on `client` until it closed the connection.
+async fn raw_until_closed(client: &mut TcpStream) -> Vec<u8> {
+    let mut raw = Vec::new();
+    let mut piece = [0; 65536];
+    loop {
+        match tokio::time::timeout(Duration::from_secs(20), client.read(&mut piece))
+            .await
+            .expect("the gateway ends the response")
+        {
+            Ok(0) | Err(_) => return raw,
+            Ok(n) => raw.extend_from_slice(&piece[..n]),
+        }
+    }
+}
+
+/// A stream the gateway cuts off is an error on the wire, never a clean end:
+/// the connection closes without the chunked terminator, so the client can
+/// tell it from a complete response. Two cuts: a Responses stream over the
+/// retained-output budget (the SSE body hands hyper the error), and a
+/// streaming response the client stopped reading until its request deadline
+/// passed (the deadline body hands hyper the timeout after the frames it
+/// already took).
+#[tokio::test]
+async fn a_stream_the_gateway_cuts_off_ends_without_the_chunked_terminator() {
+    // Over the budget.
+    let (port, upstream) = endless_upstream().await;
+    let (_f, running, base) = gw_for(port, &[]).await;
+    let body = r#"{"model":"m1","input":"hi","stream":true}"#;
+    let mut client = TcpStream::connect(&base).await.expect("connect");
+    client.write_all(format!("POST /v1/responses HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {KEY}\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.expect("request");
+    let raw = raw_until_closed(&mut client).await;
+    assert!(
+        raw.starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&raw[..raw.len().min(200)])
+    );
+    assert!(
+        raw.len() > 8 * 1024 * 1024,
+        "streamed up to the budget: {} bytes",
+        raw.len()
+    );
+    assert!(
+        !raw.ends_with(b"\r\n0\r\n\r\n"),
+        "a budget cut ended as a complete response"
+    );
+    tokio::time::timeout(Duration::from_secs(10), upstream)
+        .await
+        .expect("the upstream is released")
+        .expect("upstream task");
+    running.shutdown();
+    running.wait().await.expect("stop");
+
+    // The request deadline, with the client not reading.
+    let (port, upstream) = endless_upstream().await;
+    let (_f, running, base) = gw_for(port, &[("requestDeadlineMs", "600")]).await;
+    let socket = tokio::net::TcpSocket::new_v4().expect("socket");
+    socket
+        .set_recv_buffer_size(1024)
+        .expect("small receive window");
+    let mut client = socket
+        .connect(base.parse().expect("address"))
+        .await
+        .expect("connect");
+    let body = r#"{"model":"m1","messages":[{"role":"user","content":"hi"}],"stream":true}"#;
+    client.write_all(format!("POST /v1/chat/completions HTTP/1.1\r\nhost: x\r\nauthorization: Bearer {KEY}\r\ncontent-length: {}\r\n\r\n{body}", body.len()).as_bytes()).await.expect("request");
+    // The upstream ends when the deadline drops the dispatch holding it.
+    tokio::time::timeout(Duration::from_secs(10), upstream)
+        .await
+        .expect("the deadline releases the upstream")
+        .expect("upstream task");
+    let raw = raw_until_closed(&mut client).await;
+    assert!(
+        raw.starts_with(b"HTTP/1.1 200"),
+        "{}",
+        String::from_utf8_lossy(&raw[..raw.len().min(200)])
+    );
+    assert!(
+        !raw.ends_with(b"\r\n0\r\n\r\n"),
+        "a deadline cut ended as a complete response"
+    );
+    drop(client);
+    running.shutdown();
+    running.wait().await.expect("stop");
 }

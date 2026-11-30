@@ -296,24 +296,7 @@ pub async fn serve(
             .map_err(|_| ApiError::internal())?
             .map_err(|_| ApiError::internal())?;
         let length = file.metadata().map_err(|_| ApiError::internal())?.len();
-        use http_body_util::BodyExt;
-        let stream = async_stream::stream! {
-            let mut file = file;
-            loop {
-                let read = tokio::task::spawn_blocking(move || {
-                    use std::io::Read;
-                    let mut bytes = vec![0; 64 * 1024];
-                    let result = file.read(&mut bytes).map(|n| { bytes.truncate(n); bytes });
-                    (file,result)
-                }).await;
-                match read {
-                    Ok((next, Ok(bytes))) => { file = next; if bytes.is_empty() { break; } yield Ok(hyper::body::Frame::data(bytes::Bytes::from(bytes))); }
-                    Ok((_, Err(error))) => { yield Err(error); break; }
-                    Err(error) => { yield Err(std::io::Error::other(error)); break; }
-                }
-            }
-        };
-        let mut response = Response::new(http_body_util::StreamBody::new(stream).boxed_unsync());
+        let mut response = Response::new(snapshot_body(file));
         for (key, value) in [
             ("content-type", "application/octet-stream".into()),
             ("content-length", length.to_string()),
@@ -353,4 +336,56 @@ fn overview(store: &omni_store::SqliteStore) -> Result<Value, String> {
     Ok(
         json!({"engine":"sqlite","location":path,"stats":{"pageSize":page_size,"pageCount":pages,"freelistCount":free,"schemaVersion":version},"logicalBytes":page_size*pages,"freePageBytes":page_size*free,"tables":tables,"retention":retention_policy(&settings),"fileBytes":size(path),"walBytes":size(&std::path::PathBuf::from(format!("{}-wal",path.display()))),"bodiesBytes":dir_bytes(&dir.join("request_bodies")),"freeDiskBytes":free_disk,"snapshots":{"count":snaps.len(),"totalBytes":snaps.iter().filter_map(|s|s["sizeBytes"].as_u64()).sum::<u64>(),"latestAt":snaps.first().map(|s|s["createdAt"].clone())}}),
     )
+}
+
+/// A snapshot download: 64 KiB per poll, read on the blocking pool; the file
+/// is the state, gone after an error and dropped at the end. Fused: a poll
+/// after the end is `None` (a bare `unfold` panics there).
+fn snapshot_body(file: std::fs::File) -> Body {
+    use http_body_util::BodyExt;
+    let stream = futures_util::stream::unfold(Some(file), |file| async move {
+        let mut file = file?;
+        let read = tokio::task::spawn_blocking(move || {
+            use std::io::Read;
+            let mut bytes = vec![0; 64 * 1024];
+            let result = file.read(&mut bytes).map(|n| {
+                bytes.truncate(n);
+                bytes
+            });
+            (file, result)
+        })
+        .await;
+        match read {
+            Ok((_, Ok(bytes))) if bytes.is_empty() => None,
+            Ok((next, Ok(bytes))) => Some((
+                Ok(hyper::body::Frame::data(bytes::Bytes::from(bytes))),
+                Some(next),
+            )),
+            Ok((_, Err(error))) => Some((Err(error), None)),
+            Err(error) => Some((Err(std::io::Error::other(error)), None)),
+        }
+    });
+    http_body_util::StreamBody::new(futures_util::StreamExt::fuse(stream)).boxed_unsync()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use http_body_util::BodyExt as _;
+
+    #[tokio::test]
+    async fn a_snapshot_body_polled_past_its_end_stays_ended() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("snap.db");
+        std::fs::write(&path, vec![1u8; 64 * 1024 + 3]).expect("write");
+        let mut body = snapshot_body(std::fs::File::open(&path).expect("open"));
+        let mut bytes = 0;
+        while let Some(frame) = body.frame().await {
+            bytes += frame.expect("frame").into_data().map_or(0, |d| d.len());
+        }
+        assert_eq!(bytes, 64 * 1024 + 3);
+        for _ in 0..3 {
+            assert!(body.frame().await.is_none(), "a poll after the end");
+        }
+    }
 }

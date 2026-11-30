@@ -4,6 +4,8 @@
 
 mod common;
 
+use common::log_capture::LogCapture;
+
 use omni_store::SqliteStore;
 use omni_store::writer::{
     BarrierError, LogEvent, PendingLog, RequestLog, Writer, WriterConfig, WriterStats,
@@ -287,7 +289,7 @@ async fn a_quiet_writer_still_writes_within_the_interval() {
 }
 
 /// Everything `tracing` emits on this thread while the guard lives.
-struct Captured(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
+struct Captured(LogCapture);
 
 impl Captured {
     fn install() -> (Self, tracing::subscriber::DefaultGuard) {
@@ -300,39 +302,21 @@ impl Captured {
         // WARN subscriber writing nowhere keeps every WARN callsite enabled.
         static GLOBAL: std::sync::Once = std::sync::Once::new();
         GLOBAL.call_once(|| {
-            let sink = tracing_subscriber::fmt()
-                .with_writer(std::io::sink)
-                .with_max_level(tracing::Level::WARN)
-                .finish();
-            tracing::subscriber::set_global_default(sink).expect("one global subscriber");
+            tracing::subscriber::set_global_default(LogCapture::sink(tracing::Level::WARN))
+                .expect("one global subscriber");
         });
-        let buf = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
-        let sink = std::sync::Arc::clone(&buf);
-        let subscriber = tracing_subscriber::fmt()
-            .with_writer(move || CaptureWriter(std::sync::Arc::clone(&sink)))
-            .with_max_level(tracing::Level::WARN)
-            .finish();
-        (Self(buf), tracing::subscriber::set_default(subscriber))
+        let capture = LogCapture::new(tracing::Level::WARN);
+        let guard = tracing::subscriber::set_default(capture.clone());
+        (Self(capture), guard)
     }
 
     fn lines(&self, needle: &str) -> Vec<String> {
-        let text = String::from_utf8(self.0.lock().expect("lock").clone()).expect("utf8");
-        text.lines()
+        self.0
+            .text()
+            .lines()
             .filter(|l| l.contains(needle))
             .map(str::to_owned)
             .collect()
-    }
-}
-
-struct CaptureWriter(std::sync::Arc<std::sync::Mutex<Vec<u8>>>);
-
-impl std::io::Write for CaptureWriter {
-    fn write(&mut self, b: &[u8]) -> std::io::Result<usize> {
-        self.0.lock().expect("lock").extend_from_slice(b);
-        Ok(b.len())
-    }
-    fn flush(&mut self) -> std::io::Result<()> {
-        Ok(())
     }
 }
 

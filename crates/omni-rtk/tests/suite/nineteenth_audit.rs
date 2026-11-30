@@ -470,13 +470,14 @@ fn stat_log_corpus() -> Vec<String> {
 }
 
 /// The test's own independent grammar (not from production). Fixture rows
-/// are ASCII, so Rust and JS `\s`/`\d` agree.
+/// are ASCII; this crate's `regex` has no Unicode tables, so the classes are
+/// spelled out (`[0-9]`, `[[:space:]]`) rather than `\d`/`\s`.
 fn diff_document_row() -> Regex {
-    Regex::new(r"^(?:diff --(?:git|cc|combined) |--- |\+\+\+ |@@+ |index [0-9a-f]+(?:,[0-9a-f]+)*\.\.|mode [0-7]+(?:,[0-7]+)*\.\.|(?:old|new|new file|deleted file) mode |(?:similarity|dissimilarity) index |(?:rename|copy) (?:from|to) |Binary files |GIT binary patch$|(?:literal|delta) \d+$|\\ No newline|[ +-]*[-+]| .+files? changed)").expect("regex")
+    Regex::new(r"^(?:diff --(?:git|cc|combined) |--- |\+\+\+ |@@+ |index [0-9a-f]+(?:,[0-9a-f]+)*\.\.|mode [0-7]+(?:,[0-7]+)*\.\.|(?:old|new|new file|deleted file) mode |(?:similarity|dissimilarity) index |(?:rename|copy) (?:from|to) |Binary files |GIT binary patch$|(?:literal|delta) [0-9]+$|\\ No newline|[ +-]*[-+]| .+files? changed)").expect("regex")
 }
 
 fn log_document_row() -> Regex {
-    Regex::new(r"^(?:commit [0-9a-f]{4,}|Author:|AuthorDate:|Commit:|CommitDate:|Date:|Merge: |Reflog:|Tag:| {4}[ \t]*\S| \S.*\|\s+\d+| .+files? changed)").expect("regex")
+    Regex::new(r"^(?:commit [0-9a-f]{4,}|Author:|AuthorDate:|Commit:|CommitDate:|Date:|Merge: |Reflog:|Tag:| {4}[ \t]*[^[:space:]]| [^[:space:]].*\|[[:space:]]+[0-9]+| .+files? changed)").expect("regex")
 }
 
 /// `(label, command, family, independent row grammar, blocks)`.

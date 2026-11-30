@@ -1,5 +1,5 @@
 //! Production seed source and real writer transaction identity, D3/D4 contract.
-mod common;
+use crate::common;
 
 use common::pg::{TestDb, base_url};
 use omni_store::pg::{PgConfig, PgStore};

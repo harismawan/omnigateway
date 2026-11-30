@@ -1,5 +1,5 @@
 ARG ARTIFACTS=compiled
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.4-alpine AS base
+FROM --platform=$BUILDPLATFORM oven/bun:1.4.5-alpine AS base
 WORKDIR /app
 
 # Manifests first: this layer is cached until a dependency actually changes,
@@ -24,6 +24,9 @@ FROM rust:1.100-alpine AS rust-build
 WORKDIR /app
 RUN apk add --no-cache build-base perl linux-headers
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+# Build configuration (the bundled SQLite's compile flags); Cargo reads it from
+# the working directory, /app.
+COPY .cargo .cargo
 COPY crates crates
 ARG OMNI_VERSION=0.0.0-dev
 ENV OMNI_CLI_VERSION=$OMNI_VERSION

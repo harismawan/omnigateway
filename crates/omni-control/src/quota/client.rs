@@ -133,7 +133,7 @@ fn validate_sort(mut keys: Vec<&[SortKey; 3]>) -> Result<(), Failure> {
         if keys.iter().any(|k| !k[depth].string) {
             return Err(Failure::internal("localeCompare is not a function"));
         }
-        // ICU collation is a total preorder on these UTF-16 string keys.
+        // `locale_compare` is a total preorder on these UTF-16 string keys.
         keys.sort_by(|a, b| crate::api::locale_compare(&a[depth].text, &b[depth].text));
         let mut start = 0;
         for end in 1..=keys.len() {
@@ -603,7 +603,7 @@ fn accounts_project(
         ));
     }
     validate_sort(rows.iter().map(|r| &r.0).collect())?;
-    // Lexicographic composition of three ICU collation preorders is total.
+    // Lexicographic composition of three `locale_compare` preorders is total.
     rows.sort_by(|a, b| compare_keys(&a.0, &b.0));
     Ok(omni_ir::jsjson::stringify(&JsValue::Object(vec![(
         "accounts".encode_utf16().collect(),

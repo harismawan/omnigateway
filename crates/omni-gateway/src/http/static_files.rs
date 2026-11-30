@@ -458,57 +458,66 @@ fn disposition_value(path: &Path) -> Option<HeaderValue> {
     HeaderValue::from_bytes(&v).ok()
 }
 
-/// A file body read on blocking threads, `len` bytes from `start`.
+/// Where [`file_body`] is: not yet open, open with bytes left, or ended.
+enum FileRead {
+    Closed(PathBuf),
+    Open(std::fs::File, u64),
+    Ended,
+}
+
+/// A file body read on blocking threads, `len` bytes from `start`: opened on
+/// the first poll, then one chunk per poll. A short file ends in
+/// `UnexpectedEof`; an error is the last item. Fused: a poll after the end
+/// is `None` (a bare `unfold` panics there).
 fn file_body(path: PathBuf, start: u64, len: u64) -> Body {
-    let stream = async_stream::stream! {
-        let opened = tokio::task::spawn_blocking(move || {
-            use std::io::{Seek as _, SeekFrom};
-            let mut f = std::fs::File::open(&path)?;
-            f.seek(SeekFrom::Start(start))?;
-            Ok::<_, std::io::Error>(f)
+    let stream = futures_util::stream::unfold(FileRead::Closed(path), move |state| async move {
+        let (mut file, left) = match state {
+            FileRead::Ended => return None,
+            FileRead::Open(file, left) => (file, left),
+            FileRead::Closed(path) => {
+                let opened = tokio::task::spawn_blocking(move || {
+                    use std::io::{Seek as _, SeekFrom};
+                    let mut f = std::fs::File::open(&path)?;
+                    f.seek(SeekFrom::Start(start))?;
+                    Ok::<_, std::io::Error>(f)
+                })
+                .await
+                .map_err(std::io::Error::other)
+                .and_then(|r| r);
+                match opened {
+                    Ok(f) => (f, len),
+                    Err(e) => return Some((Err(e), FileRead::Ended)),
+                }
+            }
+        };
+        if left == 0 {
+            return None;
+        }
+        #[allow(clippy::cast_possible_truncation)]
+        let want = left.min(CHUNK as u64) as usize;
+        let read = tokio::task::spawn_blocking(move || {
+            use std::io::Read as _;
+            let mut buf = vec![0u8; want];
+            let n = file.read(&mut buf)?;
+            buf.truncate(n);
+            Ok::<_, std::io::Error>((file, buf))
         })
         .await
         .map_err(std::io::Error::other)
         .and_then(|r| r);
-        let mut file = match opened {
-            Ok(f) => f,
-            Err(e) => {
-                yield Err(e);
-                return;
+        match read {
+            Ok((f, buf)) if !buf.is_empty() => {
+                let left = left - buf.len() as u64;
+                Some((Ok(Frame::data(Bytes::from(buf))), FileRead::Open(f, left)))
             }
-        };
-        let mut left = len;
-        while left > 0 {
-            #[allow(clippy::cast_possible_truncation)]
-            let want = left.min(CHUNK as u64) as usize;
-            let read = tokio::task::spawn_blocking(move || {
-                use std::io::Read as _;
-                let mut buf = vec![0u8; want];
-                let n = file.read(&mut buf)?;
-                buf.truncate(n);
-                Ok::<_, std::io::Error>((file, buf))
-            })
-            .await
-            .map_err(std::io::Error::other)
-            .and_then(|r| r);
-            match read {
-                Ok((f, buf)) if !buf.is_empty() => {
-                    file = f;
-                    left -= buf.len() as u64;
-                    yield Ok(Frame::data(Bytes::from(buf)));
-                }
-                Ok(_) => {
-                    yield Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof));
-                    return;
-                }
-                Err(e) => {
-                    yield Err(e);
-                    return;
-                }
-            }
+            Ok(_) => Some((
+                Err(std::io::Error::from(std::io::ErrorKind::UnexpectedEof)),
+                FileRead::Ended,
+            )),
+            Err(e) => Some((Err(e), FileRead::Ended)),
         }
-    };
-    StreamBody::new(stream).boxed_unsync()
+    });
+    StreamBody::new(futures_util::StreamExt::fuse(stream)).boxed_unsync()
 }
 
 /// The fixed 500 for a file response that turned out to be a directory
@@ -653,6 +662,38 @@ mod tests {
         ];
         for (h, want) in cases {
             assert_eq!(parse_range(h.as_bytes(), 3), *want, "{h}");
+        }
+    }
+
+    /// Every way a file body ends (all read, short file, open failure)
+    /// stays ended: later polls are `None`, never a panic.
+    #[tokio::test]
+    async fn a_file_body_polled_past_its_end_stays_ended() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let path = dir.path().join("f.bin");
+        std::fs::write(&path, vec![7u8; CHUNK + 5]).expect("write");
+        for (start, len, frames, errors) in [
+            (0, (CHUNK + 5) as u64, 2, 0),
+            (0, (CHUNK + 50) as u64, 2, 1),
+            (0, 1, 0, 1),
+        ] {
+            let path = if frames == 0 {
+                dir.path().join("missing")
+            } else {
+                path.clone()
+            };
+            let mut body = file_body(path, start, len);
+            let (mut got, mut failed) = (0, 0);
+            while let Some(frame) = body.frame().await {
+                match frame {
+                    Ok(_) => got += 1,
+                    Err(_) => failed += 1,
+                }
+            }
+            assert_eq!((got, failed), (frames, errors));
+            for _ in 0..3 {
+                assert!(body.frame().await.is_none(), "a poll after the end");
+            }
         }
     }
 }

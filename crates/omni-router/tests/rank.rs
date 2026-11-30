@@ -1,6 +1,6 @@
 //! Ranking and scoring regressions.
 
-mod common;
+use crate::common;
 
 use common::*;
 use omni_router::{Candidate, health_key, rank};

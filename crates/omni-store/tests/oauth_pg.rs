@@ -6,7 +6,7 @@ use omni_store::{
     credentials::{OAuthCredential, TokenUpdate},
 };
 
-mod common;
+use crate::common;
 
 #[tokio::test]
 async fn parked_expiry_writes_match_frozen_postgres() {

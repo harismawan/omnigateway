@@ -1,4 +1,4 @@
-mod common;
+use crate::common;
 
 use omni_providers::http::{Client, HttpClient, HttpError, HttpRequest, HttpResponse};
 use std::{

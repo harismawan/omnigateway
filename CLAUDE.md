@@ -34,11 +34,12 @@ Read the spec in `docs/superpowers/specs/` before a change, then verify against 
 
 ```bash
 cargo test --locked --workspace
+cargo test --locked --workspace --test suite server::  # one file's tests (substring filter)
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 RUSTDOCFLAGS=-Dwarnings cargo doc --locked --workspace --no-deps
 cargo run -p omni-gateway --bin omnigateway             # config from process env only
-bun install --frozen-lockfile                           # Bun 1.4.4
+bun install --frozen-lockfile                           # Bun 1.4.5
 bun run test | typecheck | lint | fmt | check:claims | check:dead
 bun run build:dashboard | dev:dashboard                 # dev: 5173, proxies /api, /health to 9000
 ```
@@ -47,6 +48,25 @@ PG/Redis suites skip unless pointed at servers; copy the `rust` job's `OMNI_TEST
 `ci.yml` (`OMNI_TEST_REQUIRE_*=1` turns a skip into a failure; `OMNI_TEST_REDIS_DOCKER` names a
 **disposable** container the fault tests stop). Release: push a `v*` tag; the tag is the only
 version source. Before claiming done, run the changed-behaviour tests and every `ci.yml` check.
+
+Integration tests: `autotests = false` in the crates that have a `tests/suite.rs`. Each `tests/*.rs`
+file is either a bare `mod x;` line (no attribute) of that one binary or, if it needs its own
+process, a `[[test]]` in `Cargo.toml` with the reason; a `tests/<dir>/main.rs` is a `[[test]]` with
+that `path`. A suite's files run concurrently, on threads of one process. A process of its own is
+needed for: re-running itself by bare name (`--exact`), a `#[global_allocator]`, a `tracing`
+subscriber or capture, timing or perf numbers, asserting on process-global state of the library
+under test without inputs of its own (e.g. the verdict caches in `omni-gateway`
+`inference/screening.rs`, keyed by policy, model and text), or writing fixed state (admin password,
+sessions, fixed ids) to the base PG database / Redis db 0. Suite files may share the base database
+only through migrations (serialised by `MIGRATION_LOCK`) and rows, keys or databases under ids no
+other file uses. A file in neither place is never built; one in both runs twice. Pin:
+`every_integration_test_file_is_built_once` (`omni-gateway/tests/layout.rs`).
+Loop with `--workspace` plus `--test`/filters: `-p <crate>` resolves different dependency features
+(dev-dependencies of other members) and builds a second full set. Dev builds carry line tables only
+(`[profile.dev]`); `CARGO_PROFILE_DEV_DEBUG=full` gives our crates full DWARF for a debugger.
+One-shot builds (a single verification run) use `CARGO_INCREMENTAL=0`; edit loops keep it on. Cargo
+never deletes `target/`: a toolchain, lockfile or feature change leaves the old set behind, so run
+`cargo clean` afterwards.
 
 ## Architectural boundaries
 
@@ -71,7 +91,10 @@ pinned by `test/lib/domain.test.ts` on the Rust cases:
    never import each other; shared code at crate root (`http/`, `sse.rs`, `codec.rs`, …).
 3. Dispatch (`omni-gateway/src/inference/dispatch.rs`) owns side effects, retries, refresh,
    deadlines, failover and the commit point (first `BlockDelta` or `PENDING_MAX_EVENTS`/`_BYTES`).
-   Pin: `omni-gateway/tests/dispatch.rs`.
+   Pin: `omni-gateway/tests/dispatch.rs`. Its stream, screening's and the SSE body are
+   `runtime/generator.rs` `generate` bodies: lazy, one item per poll, cancelled by drop; an emit
+   outside its own generator's body panics; a new item type needs `yielded!`. Pins: that
+   module's tests.
 4. Routes authenticate, parse, apply key policy, call dispatch or `omni-control`, render. Admin
    rules live in `omni-control`, which knows nothing of hyper, cookies, argv or terminals.
    Long-lived timers stay in `omni-gateway` (`runtime/maintenance.rs`, `oauth/refresh.rs`,
@@ -98,7 +121,11 @@ pinned by `test/lib/domain.test.ts` on the Rust cases:
      `SAFE_PROVIDER_ID` guard itself. Pin: `test/theme/providerColorOnly.test.ts`.
 10. `omni-coord`: a claim is visible to every concurrent claimant **when issued**; memory futures
     complete on first poll. Redis scripts byte-stable (`scripts_are_byte_stable`). Redis failure
-    falls back per primitive to `MemoryCoord`; `kv` refuses. Pins: `omni-coord/tests/`.
+    falls back per primitive to `MemoryCoord`; `kv` refuses. `Coord` is `dyn`: every async method
+    returns `Box::pin(async move { … })` with nothing done before it, so an unpolled future has no
+    effect and calls are issued in first-poll order (pins, every async method, memory and Redis:
+    `a_call_does_nothing_until_its_future_is_polled`,
+    `calls_are_issued_in_first_poll_order_not_call_order`). Pins: `omni-coord/tests/`.
 11. `omni-ratelimit/src/limits.rs` owns the limit JSON schema. Limiter state:
     `omni-gateway-core/src/ratelimit.rs` (single node), `omni-cluster-limit` (fleet).
 12. Provider literals outside `omni-providers` are a known, closed list — don't add to it:
@@ -222,6 +249,12 @@ checks every catalog key.
   `request_transforms`; every attempt gets the same transformed request. Pin: `tests/rtk.rs`.
   `request_logs.rtk_filters` ids (`RTK_FILTER_IDS`) are storage: add freely, rename with a
   migration.
+- `omni-rtk`'s `regex` has no Unicode tables (`default-features = false`, `std` + `perf`, in both
+  dependency tables): patterns are JS sources through `jsre::translate`, which emits only ASCII
+  classes and explicit code points. A raw `\d`/`\w`/`\s`/`\b`, `\p{…}` or `(?i)` handed to `regex`
+  fails to compile, and statics compile lazily on the request path (release aborts on panic).
+  Pins: `tests/suite/regex_build.rs` `regex_is_built_without_unicode_tables` (the build),
+  `jsre.rs` `every_shipped_pattern_compiles` (every shipped pattern).
 - `Usage.input_tokens` is uncached input; use `prompt_tokens()` for the total. OpenAI-chat
   upstreams need `stream_options.include_usage`.
 - `[1m]` normalized before allowlist checks; `claude/` not reserved. Pin: `tests/key_identity.rs`.
@@ -261,6 +294,10 @@ checks every catalog key.
   catalog is dynamic (`providerData.modelCatalog`).
 - Migrations are frozen bytes: never edit one, add the next. Pins:
   `omni-store/tests/{migrate,pg_migrate}.rs`.
+- Bundled SQLite is built with `.cargo/config.toml`'s `LIBSQLITE3_FLAGS`: no FTS3/FTS4/FTS5 or
+  R\*Tree, `dbstat` kept (`omni db stats`, console database panel). Cargo reads that file from the
+  cwd, so build from the repo root (the Dockerfile copies `.cargo`); an environment
+  `LIBSQLITE3_FLAGS` replaces it. Pin: `omni-store/tests/sqlite_build.rs`.
 - The writer (`omni-store/src/writer/`) is the only writer of `request_logs`; completion applies at
   most once per id, rollups in the same transaction. Pending rows: inspect `state`, not `status`.
 - `usage_rollup` is derived; `rebuild_rollup` reproduces it. Day offset (`OMNI_DAY_OFFSET_MINUTES`)

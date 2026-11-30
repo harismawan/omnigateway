@@ -1,5 +1,5 @@
 //! Screening dispatches revalidate locality and do not write parent pending rows.
-mod common;
+use crate::common;
 
 use common::*;
 use futures_util::StreamExt as _;

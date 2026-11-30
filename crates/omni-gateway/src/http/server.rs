@@ -6,6 +6,7 @@
 use std::collections::HashSet;
 use std::convert::Infallible;
 use std::sync::Arc;
+use std::task::Poll;
 use std::time::Duration;
 
 use bytes::Bytes;
@@ -108,7 +109,7 @@ fn deadline_body(body: Body, deadline: tokio::time::Instant, workers: &DeadlineW
             }
         }
     }
-    let (tx, mut rx) = tokio::sync::mpsc::channel(1);
+    let (tx, rx) = tokio::sync::mpsc::channel(1);
     let expired = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let flag = expired.clone();
     let worker = Worker(workers.spawn(async move {
@@ -127,13 +128,35 @@ fn deadline_body(body: Body, deadline: tokio::time::Instant, workers: &DeadlineW
             flag.store(true, std::sync::atomic::Ordering::Release);
         }
     }));
-    let stream = async_stream::stream! {
-        let _worker = worker;
-        while let Some(frame) = rx.recv().await { yield frame; }
-        if expired.load(std::sync::atomic::Ordering::Acquire) {
-            yield Err(std::io::Error::new(std::io::ErrorKind::TimedOut,"request deadline exceeded"));
+    // The frames the worker pumped, then (if the deadline cut it short) the
+    // timeout error. The worker, receiver and flag are held until the stream
+    // ends (the poll after the error, when there is one) or is dropped.
+    let mut live = Some((worker, rx, expired));
+    let mut ending = false;
+    let stream = futures_util::stream::poll_fn(move |cx| {
+        let Some((_worker, rx, expired)) = &mut live else {
+            return Poll::Ready(None);
+        };
+        if ending {
+            live = None;
+            return Poll::Ready(None);
         }
-    };
+        match rx.poll_recv(cx) {
+            Poll::Pending => Poll::Pending,
+            Poll::Ready(Some(frame)) => Poll::Ready(Some(frame)),
+            Poll::Ready(None) if expired.load(std::sync::atomic::Ordering::Acquire) => {
+                ending = true;
+                Poll::Ready(Some(Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "request deadline exceeded",
+                ))))
+            }
+            Poll::Ready(None) => {
+                live = None;
+                Poll::Ready(None)
+            }
+        }
+    });
     StreamBody::new(stream).boxed_unsync()
 }
 
@@ -268,12 +291,12 @@ mod deadline_ownership {
             )),
             released: Some(dropped),
         };
-        let source = async_stream::stream! {
+        let source = futures_util::stream::once(async move {
             let _owned = owned;
             events.send("live").unwrap();
             std::future::pending::<()>().await;
-            yield Ok::<_,std::io::Error>(Frame::data(Bytes::new()));
-        };
+            Ok::<_, std::io::Error>(Frame::data(Bytes::new()))
+        });
         let body = deadline_body(
             StreamBody::new(source).boxed_unsync(),
             tokio::time::Instant::now() + Duration::from_secs(3600),
@@ -328,10 +351,12 @@ mod deadline_ownership {
             let workers = DeadlineWorkers::new();
             let (tx, rx) = tokio::sync::oneshot::channel();
             let owned = Released(Some(tx));
-            let source = async_stream::stream! {
-                let _owned=owned;
-                loop { yield Ok::<_,std::io::Error>(Frame::data(Bytes::from_static(b"frame"))); }
-            };
+            let source = futures_util::stream::unfold(owned, |owned| async move {
+                Some((
+                    Ok::<_, std::io::Error>(Frame::data(Bytes::from_static(b"frame"))),
+                    owned,
+                ))
+            });
             let body = deadline_body(
                 StreamBody::new(source).boxed_unsync(),
                 tokio::time::Instant::now() + Duration::from_millis(20),
@@ -1428,18 +1453,7 @@ async fn proxy(app: Arc<App>, surface: Surface, req: Request<Incoming>) -> Respo
         let response_deadline = dispatched.deadline;
         fin.outcome = Some(dispatched.log.clone());
         let retain = !stream || surface == Surface::Responses;
-        let mut upstream = dispatched.events;
-        let bounded_events: dispatch::EventsStream = Box::pin(async_stream::stream! {
-            let mut budget = crate::inference::output_budget::OutputBudget::default();
-            while let Some(item) = upstream.next().await {
-                if retain && let Ok(event) = &item && let Err(error) = budget.charge(event) {
-                    drop(upstream);
-                    yield Err(error);
-                    return;
-                }
-                yield item;
-            }
-        });
+        let bounded_events = bound_output(dispatched.events, retain);
 
         if stream {
             let encoder = match surface {
@@ -2087,6 +2101,94 @@ mod reservation_tests {
     }
 }
 
+/// Dispatch's events, cut off by the output budget when `retain` (the
+/// response is buffered or rendered whole): over it, the upstream is dropped
+/// before the error goes out, and nothing follows.
+fn bound_output(upstream: dispatch::EventsStream, retain: bool) -> dispatch::EventsStream {
+    let mut upstream = Some(upstream);
+    let mut budget = crate::inference::output_budget::OutputBudget::default();
+    Box::pin(futures_util::stream::poll_fn(move |cx| {
+        let Some(events) = &mut upstream else {
+            return Poll::Ready(None);
+        };
+        let Some(item) = std::task::ready!(events.as_mut().poll_next(cx)) else {
+            upstream = None;
+            return Poll::Ready(None);
+        };
+        if retain
+            && let Ok(event) = &item
+            && let Err(error) = budget.charge(event)
+        {
+            upstream = None;
+            return Poll::Ready(Some(Err(error)));
+        }
+        Poll::Ready(Some(item))
+    }))
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)]
+mod output_bound {
+    use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    struct Flag(Arc<AtomicBool>);
+    impl Drop for Flag {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    /// An upstream of `Start` events of `size` bytes each that never ends,
+    /// and the flag its drop raises.
+    fn endless(size: usize) -> (dispatch::EventsStream, Arc<AtomicBool>) {
+        let dropped = Arc::new(AtomicBool::new(false));
+        let flag = Flag(dropped.clone());
+        let events = futures_util::stream::unfold(flag, move |flag| async move {
+            let event = StreamEvent::Start {
+                id: "x".repeat(size).into(),
+                model: "m".into(),
+            };
+            Some((Ok(event), flag))
+        });
+        (Box::pin(events), dropped)
+    }
+
+    fn poll(s: &mut dispatch::EventsStream) -> Poll<Option<Result<StreamEvent, GatewayError>>> {
+        let mut cx = std::task::Context::from_waker(std::task::Waker::noop());
+        s.as_mut().poll_next(&mut cx)
+    }
+
+    #[test]
+    fn over_the_budget_the_upstream_is_dropped_before_the_error_and_nothing_follows() {
+        let (upstream, dropped) = endless(5 * 1024 * 1024);
+        let mut bounded = bound_output(upstream, true);
+        assert!(matches!(poll(&mut bounded), Poll::Ready(Some(Ok(_)))));
+        assert!(!dropped.load(Ordering::SeqCst));
+        match poll(&mut bounded) {
+            Poll::Ready(Some(Err(e))) => assert_eq!(e.code, ErrorCode::Upstream, "{e:?}"),
+            other => panic!("expected the budget error, got {other:?}"),
+        }
+        // Released when the error is handed out, not when the consumer
+        // drops the stream.
+        assert!(dropped.load(Ordering::SeqCst));
+        assert!(matches!(poll(&mut bounded), Poll::Ready(None)));
+        assert!(matches!(poll(&mut bounded), Poll::Ready(None)));
+    }
+
+    #[test]
+    fn a_stream_not_retained_is_never_cut_off() {
+        let (upstream, dropped) = endless(5 * 1024 * 1024);
+        let mut bounded = bound_output(upstream, false);
+        for _ in 0..4 {
+            assert!(matches!(poll(&mut bounded), Poll::Ready(Some(Ok(_)))));
+        }
+        assert!(!dropped.load(Ordering::SeqCst));
+        drop(bounded);
+        assert!(dropped.load(Ordering::SeqCst));
+    }
+}
+
 /// The SSE body: frames into one reused buffer, `: keepalive` while idle,
 /// and the row completed exactly once — at the end, on a break, or (through
 /// the finisher's `Drop`) when the client hangs up and the body is dropped.
@@ -2097,7 +2199,7 @@ fn sse_body(
     mut fin: Finisher,
 ) -> Body {
     fin.streaming();
-    let stream = async_stream::stream! {
+    let stream = crate::runtime::generator::generate(move |y| async move {
         let mut buf = String::with_capacity(1024);
         // The first non-empty frame goes out alone, so `settle` still sees
         // one frame exactly when the stream had one.
@@ -2115,12 +2217,19 @@ fn sse_body(
             };
             match next {
                 Err(_) => {
-                    if let Some(capture) = &mut fin.capture { capture.frame(": keepalive\n\n"); }
-                    yield Ok::<_, std::io::Error>(Frame::data(Bytes::from_static(b": keepalive\n\n")));
+                    if let Some(capture) = &mut fin.capture {
+                        capture.frame(": keepalive\n\n");
+                    }
+                    y.emit(Ok::<_, std::io::Error>(Frame::data(Bytes::from_static(
+                        b": keepalive\n\n",
+                    ))))
+                    .await;
                 }
                 Ok(Some(Ok(event))) => {
                     encoder.push_owned(event, &mut buf);
-                    if let Some(capture) = &mut fin.capture { capture.frame(&buf); }
+                    if let Some(capture) = &mut fin.capture {
+                        capture.frame(&buf);
+                    }
                     taken += 1;
                     // Every event already decoded joins this frame: one body
                     // write (one chunk, one syscall) per upstream read rather
@@ -2139,7 +2248,9 @@ fn sse_body(
                             std::task::Poll::Ready(Some(Ok(event))) => {
                                 let start = buf.len();
                                 encoder.push_owned(event, &mut buf);
-                                if let Some(capture) = &mut fin.capture { capture.frame(&buf[start..]); }
+                                if let Some(capture) = &mut fin.capture {
+                                    capture.frame(&buf[start..]);
+                                }
                                 taken += 1;
                             }
                             std::task::Poll::Ready(other) => {
@@ -2153,7 +2264,7 @@ fn sse_body(
                         taken = 0;
                         let frame = Bytes::copy_from_slice(buf.as_bytes());
                         buf.clear();
-                        yield Ok(Frame::data(frame));
+                        y.emit(Ok(Frame::data(frame))).await;
                     } else if taken >= COALESCE_EVENTS {
                         // Nothing to write, and the budget is spent: give
                         // the task back once rather than run on through
@@ -2165,24 +2276,26 @@ fn sse_body(
                 Ok(Some(Err(e))) => {
                     drop(events);
                     fin.complete(false, Some(&e));
-                    yield Err(std::io::Error::other(e.message));
+                    y.emit(Err(std::io::Error::other(e.message))).await;
                     return;
                 }
                 Ok(None) => {
                     drop(events);
                     encoder.finish(&mut buf);
-                    if let Some(capture) = &mut fin.capture { capture.frame(&buf); }
+                    if let Some(capture) = &mut fin.capture {
+                        capture.frame(&buf);
+                    }
                     if !buf.is_empty() {
                         let frame = Bytes::copy_from_slice(buf.as_bytes());
                         buf.clear();
-                        yield Ok(Frame::data(frame));
+                        y.emit(Ok(Frame::data(frame))).await;
                     }
                     fin.complete(false, None);
                     return;
                 }
             }
         }
-    };
+    });
     http_body_util::BodyExt::boxed_unsync(StreamBody::new(stream))
 }
 

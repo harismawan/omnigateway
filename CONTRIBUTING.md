@@ -7,7 +7,7 @@ conventions, and `docs/superpowers/specs/` for the design documents
 behind each feature.
 
 The gateway is Rust (toolchain pinned in `rust-toolchain.toml`); the console is
-built with Bun 1.4.4.
+built with Bun 1.4.5.
 
 ```bash
 git clone https://github.com/harismawan/omnigateway.git
@@ -35,6 +35,7 @@ Rust, from repo root (toolchain pinned in `rust-toolchain.toml`):
 ```bash
 cargo build --workspace
 cargo test --locked --workspace
+cargo test --locked --workspace --test suite server::   # one test file (CLAUDE.md: Commands)
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 RUSTDOCFLAGS=-Dwarnings cargo doc --locked --workspace --no-deps
@@ -42,7 +43,12 @@ cargo run -p omni-gateway --bin omnigateway          # gateway; config from proc
 cargo run -p omni-gateway --bin omnigateway -- omni --help   # the CLI through the gateway binary
 ```
 
-Console and scripts, with Bun 1.4.4:
+Run Cargo from inside the checkout: `.cargo/config.toml` sets the bundled SQLite's compile flags
+(no full-text search or R\*Tree), and Cargo only reads it from the working directory upward. A
+`LIBSQLITE3_FLAGS` already in your environment replaces those flags, and
+`crates/omni-store/tests/sqlite_build.rs` then fails.
+
+Console and scripts, with Bun 1.4.5:
 
 ```bash
 bun install --frozen-lockfile

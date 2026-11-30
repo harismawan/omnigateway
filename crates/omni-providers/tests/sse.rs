@@ -2,8 +2,6 @@
 //! suite; the vectors pin the exact parse results, so regenerating them is a
 //! deliberate wire change.
 
-mod common;
-
 use omni_providers::sse::{MAX_RECORD_CHARS, SseMessage, SseParser};
 /// Runs the parser over `chunks` the way a streaming body is consumed.
 fn run(chunks: &[&[u8]]) -> (Vec<SseMessage>, Option<omni_ir::error::GatewayError>) {

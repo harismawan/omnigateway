@@ -1,7 +1,7 @@
 //! The dispatch loop against a scripted upstream: commit point, failover,
 //! breaker writes, logs, deadline, load accounting and cancellation.
 
-mod common;
+use crate::common;
 
 use common::*;
 use futures_util::StreamExt as _;
