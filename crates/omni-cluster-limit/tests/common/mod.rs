@@ -2,11 +2,15 @@
 //! databases, a movable clock, and usage sources.
 #![allow(dead_code)]
 
+// One copy for every crate whose tests capture logs (no shared test crate).
+#[path = "../../../omni-coord/tests/common/log_capture.rs"]
+pub mod log_capture;
+
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 use std::time::Duration;
 
-use async_trait::async_trait;
+use futures_util::future::BoxFuture;
 use omni_cluster_limit::{ClusterLimiter, ClusterLimiterOptions, SeedRead, UsageSource, scripts};
 use omni_coord::{Clock, Counts, RedisCoord, RedisCoordOptions};
 use tokio::sync::{Semaphore, SemaphorePermit};
@@ -250,51 +254,52 @@ pub fn seed_read_of<'a>(
     }
 }
 
-#[async_trait]
 impl UsageSource for MemUsage {
-    async fn seed_read(
-        &self,
-        key_id: &str,
+    fn seed_read<'a>(
+        &'a self,
+        key_id: &'a str,
         since_ms: f64,
         grain_ms: f64,
-        model: Option<&str>,
-    ) -> Result<SeedRead, String> {
-        self.sums.fetch_add(1, Ordering::SeqCst);
-        // The snapshot: every commit so far (xmin = xmax = next).
-        let (rows, next) = {
-            let all = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
-            let rows: Vec<Row> = all
-                .iter()
-                .filter(|(r, _)| r.0 == key_id && model.is_none_or(|m| m == r.1))
-                .map(|(r, _)| r.clone())
-                .collect();
-            (rows, self.next_commit.load(Ordering::SeqCst) + 1)
-        };
-        let gate = self
-            .gate
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .as_ref()
-            .map(|g| (Arc::clone(&g.entered), Arc::clone(&g.release)));
-        if let Some((entered, release)) = gate {
-            entered.notify_waiters();
-            entered.notify_one();
-            let permit = release.acquire().await.map_err(|e| e.to_string())?;
-            permit.forget();
-        }
-        let delay = self.delay_ms.load(Ordering::SeqCst);
-        if delay > 0 {
-            sleep_ms(delay).await;
-        }
-        if self.fail.load(Ordering::SeqCst) {
-            return Err("store down".into());
-        }
-        Ok(seed_read_of(
-            rows.iter(),
-            since_ms,
-            grain_ms,
-            format!("{next}:{next}:"),
-        ))
+        model: Option<&'a str>,
+    ) -> BoxFuture<'a, Result<SeedRead, String>> {
+        Box::pin(async move {
+            self.sums.fetch_add(1, Ordering::SeqCst);
+            // The snapshot: every commit so far (xmin = xmax = next).
+            let (rows, next) = {
+                let all = self.rows.lock().unwrap_or_else(PoisonError::into_inner);
+                let rows: Vec<Row> = all
+                    .iter()
+                    .filter(|(r, _)| r.0 == key_id && model.is_none_or(|m| m == r.1))
+                    .map(|(r, _)| r.clone())
+                    .collect();
+                (rows, self.next_commit.load(Ordering::SeqCst) + 1)
+            };
+            let gate = self
+                .gate
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .as_ref()
+                .map(|g| (Arc::clone(&g.entered), Arc::clone(&g.release)));
+            if let Some((entered, release)) = gate {
+                entered.notify_waiters();
+                entered.notify_one();
+                let permit = release.acquire().await.map_err(|e| e.to_string())?;
+                permit.forget();
+            }
+            let delay = self.delay_ms.load(Ordering::SeqCst);
+            if delay > 0 {
+                sleep_ms(delay).await;
+            }
+            if self.fail.load(Ordering::SeqCst) {
+                return Err("store down".into());
+            }
+            Ok(seed_read_of(
+                rows.iter(),
+                since_ms,
+                grain_ms,
+                format!("{next}:{next}:"),
+            ))
+        })
     }
 }
 

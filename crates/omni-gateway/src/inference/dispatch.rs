@@ -21,7 +21,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, PoisonError};
 use std::time::Duration;
 
-use futures_core::Stream;
+use futures_util::Stream;
 use omni_ir::error::{ErrorCode, GatewayError};
 use omni_ir::js::safe_token;
 use omni_ir::request::ChatRequest;
@@ -755,7 +755,7 @@ async fn within<F: std::future::Future>(
 #[allow(clippy::too_many_lines)]
 fn run(mut s: RunState) -> EventsStream {
     let termination = s.deps.http.dispatch_scope(&s.req.request_id);
-    Box::pin(async_stream::stream! {
+    Box::pin(crate::runtime::generator::generate(move |y| async move {
         let _termination = termination;
         let deps = s.deps.clone();
         let now = deps.now;
@@ -774,41 +774,63 @@ fn run(mut s: RunState) -> EventsStream {
                 last_error = Some(timeout_error());
                 break;
             }
-            let adopt = s.eager.as_ref().is_some_and(|e| {
-                e.key() == health_key(&c.credential.id, &c.target.model)
-            });
+            let adopt = s
+                .eager
+                .as_ref()
+                .is_some_and(|e| e.key() == health_key(&c.credential.id, &c.target.model));
             let mut slot = if adopt {
-                s.eager.take().unwrap_or_else(|| deps.load.acquire(&c.credential.id, &c.target.model, &c.target.provider))
+                s.eager.take().unwrap_or_else(|| {
+                    deps.load
+                        .acquire(&c.credential.id, &c.target.model, &c.target.provider)
+                })
             } else {
-                deps.load.acquire(&c.credential.id, &c.target.model, &c.target.provider)
+                deps.load
+                    .acquire(&c.credential.id, &c.target.model, &c.target.provider)
             };
             let success_writes = success_would_change(
-                s.snapshot_health.routing.health_of(&c.credential.id, &c.target.model),
+                s.snapshot_health
+                    .routing
+                    .health_of(&c.credential.id, &c.target.model),
             );
 
             let mut probing = false;
             let mut _probe_claim = None;
             if c.probe {
                 let key = format!("probe:{}", health_key(&c.credential.id, &c.target.model));
-                let (held, claim) = match within(s.deadline, Box::pin(deps.probes.claim(&key))).await {
-                    Ok(claim) => claim,
-                    Err(err) => { last_error = Some(err); break; }
-                };
+                let (held, claim) =
+                    match within(s.deadline, Box::pin(deps.probes.claim(&key))).await {
+                        Ok(claim) => claim,
+                        Err(err) => {
+                            last_error = Some(err);
+                            break;
+                        }
+                    };
                 _probe_claim = Some(claim);
                 if held > 0 {
-                    note(&log, &[format!("excluded:{}:breaker:probing", c.credential.id)]);
+                    note(
+                        &log,
+                        &[format!("excluded:{}:breaker:probing", c.credential.id)],
+                    );
                     tracing::debug!(requestId = %rid, credentialId = %c.credential.id,
                         reason = "breaker:probing", "routing candidate excluded");
                     let ttft = lock(&log).ttft_ms;
                     slot.release(ttft);
                     continue;
                 }
-                probing = s.snapshot_health.routing.health_of(&c.credential.id, &c.target.model)
+                probing = s
+                    .snapshot_health
+                    .routing
+                    .health_of(&c.credential.id, &c.target.model)
                     .is_some_and(|row| row.breaker_state != BreakerState::Closed);
                 if probing {
                     deps.persist_health(c, |cur| {
-                        if cur.breaker_state == BreakerState::Closed { return cur.clone(); }
-                        CredentialHealth { breaker_state: BreakerState::HalfOpen, ..cur.clone() }
+                        if cur.breaker_state == BreakerState::Closed {
+                            return cur.clone();
+                        }
+                        CredentialHealth {
+                            breaker_state: BreakerState::HalfOpen,
+                            ..cur.clone()
+                        }
                     });
                 }
             }
@@ -816,11 +838,21 @@ fn run(mut s: RunState) -> EventsStream {
             let i = attempts;
             attempts += 1;
             let trace = deps.telemetry.trace(&rid);
-            let attempt_span = trace.as_ref().map(|t| crate::observability::otlp::Trace::attempt(t, s.started_at, now(), crate::observability::otlp::Attrs {
-                attempt: Some(i + 1), provider: Some(c.target.provider.clone()),
-                model: Some(c.target.model.clone()), credential_id: Some(c.credential.id.clone()),
-                ..crate::observability::otlp::Attrs::default()
-            }, now));
+            let attempt_span = trace.as_ref().map(|t| {
+                crate::observability::otlp::Trace::attempt(
+                    t,
+                    s.started_at,
+                    now(),
+                    crate::observability::otlp::Attrs {
+                        attempt: Some(i + 1),
+                        provider: Some(c.target.provider.clone()),
+                        model: Some(c.target.model.clone()),
+                        credential_id: Some(c.credential.id.clone()),
+                        ..crate::observability::otlp::Attrs::default()
+                    },
+                    now,
+                )
+            });
             {
                 let mut l = lock(&log);
                 l.attempts = i64::from(i + 1);
@@ -870,15 +902,27 @@ fn run(mut s: RunState) -> EventsStream {
             #[allow(clippy::cast_precision_loss)]
             let attempt_now = now() as f64;
             let preemptive_refresh_required = c.credential.auth_type == AuthType::OAuth
-                && c.credential.expires_at.is_some_and(|at| at - REFRESH_LEAD_MS as f64 <= attempt_now);
+                && c.credential
+                    .expires_at
+                    .is_some_and(|at| at - REFRESH_LEAD_MS as f64 <= attempt_now);
 
-            if c.target.provider != omni_providers::custom::ID && c.target.provider != "anthropic" && c.target.provider != "openai" && c.target.provider != "antigravity" && c.target.provider != "kimi" && c.target.provider != "kilo" && c.target.provider != "grok" && c.target.provider != "muse" && c.target.provider != "qoder" {
+            if c.target.provider != omni_providers::custom::ID
+                && c.target.provider != "anthropic"
+                && c.target.provider != "openai"
+                && c.target.provider != "antigravity"
+                && c.target.provider != "kimi"
+                && c.target.provider != "kilo"
+                && c.target.provider != "grok"
+                && c.target.provider != "muse"
+                && c.target.provider != "qoder"
+            {
                 let ttft = lock(&log).ttft_ms;
                 slot.release(ttft);
-                yield Err(GatewayError::new(
+                y.emit(Err(GatewayError::new(
                     ErrorCode::Internal,
                     format!("no adapter for provider {}", c.target.provider),
-                ));
+                )))
+                .await;
                 return;
             }
 
@@ -891,9 +935,13 @@ fn run(mut s: RunState) -> EventsStream {
                             break 'attempt Err(GatewayError::new(
                                 ErrorCode::Auth,
                                 "credential expired with no refresh token",
-                            ).with_provider(c.credential.provider.clone()));
+                            )
+                            .with_provider(c.credential.provider.clone()));
                         }
-                        match within(s.deadline, Box::pin(deps.refresh(&c.credential))).await.and_then(|r| r) {
+                        match within(s.deadline, Box::pin(deps.refresh(&c.credential)))
+                            .await
+                            .and_then(|r| r)
+                        {
                             Ok(sec) => retry_secrets = Some(sec),
                             Err(e) => break 'attempt Err(e),
                         }
@@ -907,7 +955,11 @@ fn run(mut s: RunState) -> EventsStream {
                     {
                         ar.request_started_at = Some(s.started_at as f64);
                     }
-                    let sent = within(s.deadline, send_provider(&c.target.provider, ar, deps.http.as_ref())).await;
+                    let sent = within(
+                        s.deadline,
+                        send_provider(&c.target.provider, ar, deps.http.as_ref()),
+                    )
+                    .await;
                     let mut result = match sent {
                         Err(t) => break 'attempt Err(t),
                         Ok(Err(e)) => break 'attempt Err(classify_send(e)),
@@ -937,22 +989,34 @@ fn run(mut s: RunState) -> EventsStream {
                         // (and is flushed) rather than being held.
                         let size = event_size(&event);
                         let over_cap = !committed
-                            && !matches!(event, StreamEvent::End { .. } | StreamEvent::Error { .. })
+                            && !matches!(
+                                event,
+                                StreamEvent::End { .. } | StreamEvent::Error { .. }
+                            )
                             && (pending.len() + 1 > PENDING_MAX_EVENTS
                                 || pending_bytes + size >= PENDING_MAX_BYTES);
-                        if (matches!(event, StreamEvent::BlockDelta { .. }) || over_cap) && !committed {
+                        if (matches!(event, StreamEvent::BlockDelta { .. }) || over_cap)
+                            && !committed
+                        {
                             committed = true;
                             let ttft = now() - s.started_at;
                             lock(&log).ttft_ms = Some(ttft);
-                            if matches!(event, StreamEvent::BlockDelta { .. }) && let Some(t) = &trace {
-                                lock(t).commit(s.started_at, now(), &c.target.provider, &c.target.model);
+                            if matches!(event, StreamEvent::BlockDelta { .. })
+                                && let Some(t) = &trace
+                            {
+                                lock(t).commit(
+                                    s.started_at,
+                                    now(),
+                                    &c.target.provider,
+                                    &c.target.model,
+                                );
                             }
                             slot.observed(ttft);
                             tracing::debug!(requestId = %rid, provider = %c.target.provider,
                                 model = %c.target.model, credentialId = %c.credential.id,
                                 attempt = i + 1, ttftMs = ttft, "stream committed");
                             for buffered in pending.drain(..) {
-                                yield Ok(buffered);
+                                y.emit(Ok(buffered)).await;
                             }
                             if probing {
                                 deps.persist_health(c, record_success);
@@ -969,7 +1033,8 @@ fn run(mut s: RunState) -> EventsStream {
                                 l.output_tokens = int(usage.output_tokens);
                                 l.cache_read_tokens = int(usage.cache_read_tokens);
                                 l.cache_write_tokens = int(usage.cache_write_tokens);
-                                l.cost_usd = price_of(&c.target.cost_per_m_tok, usage, &c.target.provider);
+                                l.cost_usd =
+                                    price_of(&c.target.cost_per_m_tok, usage, &c.target.provider);
                             }
                             // What the decoder learned reading the stream
                             // (an estimated usage, say), beside the build's.
@@ -986,18 +1051,25 @@ fn run(mut s: RunState) -> EventsStream {
                                 l.status = i64::from(code.http_status());
                                 l.error_code = Some(code.as_str().to_owned());
                                 l.duration_ms = now() - s.started_at;
-                                report_rejection(&l, &GatewayError::from_text(code, message)
-                                    .with_provider(c.target.provider.clone()), None);
+                                report_rejection(
+                                    &l,
+                                    &GatewayError::from_text(code, message)
+                                        .with_provider(c.target.provider.clone()),
+                                    None,
+                                );
                             }
-                            yield Ok(event);
-                            deps.persist_failure(c, Failure {
-                                settings: &s.settings,
-                                #[allow(clippy::cast_precision_loss)]
-                                now: now() as f64,
-                                code,
-                                retry_after_ms: None,
-                                jitter: (deps.rand)(),
-                            });
+                            y.emit(Ok(event)).await;
+                            deps.persist_failure(
+                                c,
+                                Failure {
+                                    settings: &s.settings,
+                                    #[allow(clippy::cast_precision_loss)]
+                                    now: now() as f64,
+                                    code,
+                                    retry_after_ms: None,
+                                    jitter: (deps.rand)(),
+                                },
+                            );
                             let ttft = lock(&log).ttft_ms;
                             slot.release(ttft);
                             return;
@@ -1008,10 +1080,10 @@ fn run(mut s: RunState) -> EventsStream {
                         } else {
                             if !committed {
                                 for buffered in pending.drain(..) {
-                                    yield Ok(buffered);
+                                    y.emit(Ok(buffered)).await;
                                 }
                             }
-                            yield Ok(event);
+                            y.emit(Ok(event)).await;
                         }
                         if is_end {
                             break;
@@ -1057,7 +1129,9 @@ fn run(mut s: RunState) -> EventsStream {
                 };
                 note(&log, &error.degradations);
                 let mut failure = classified;
-                if let Some(span) = &attempt_span { span.code(failure.code.as_str()); }
+                if let Some(span) = &attempt_span {
+                    span.code(failure.code.as_str());
+                }
 
                 if failure.code == ErrorCode::Auth
                     && !committed
@@ -1071,7 +1145,10 @@ fn run(mut s: RunState) -> EventsStream {
                         model = %c.target.model, credentialId = %c.credential.id,
                         attempt = i + 1, code = failure.code.as_str(),
                         "attempt authentication failed; refreshing credential");
-                    match within(s.deadline, Box::pin(deps.refresh(&c.credential))).await.and_then(|r| r) {
+                    match within(s.deadline, Box::pin(deps.refresh(&c.credential)))
+                        .await
+                        .and_then(|r| r)
+                    {
                         Ok(sec) => {
                             retry_secrets = Some(sec);
                             continue;
@@ -1087,14 +1164,17 @@ fn run(mut s: RunState) -> EventsStream {
                     }
                 }
 
-                deps.persist_failure(c, Failure {
-                    settings: &s.settings,
-                    #[allow(clippy::cast_precision_loss)]
-                    now: now() as f64,
-                    code: failure.code,
-                    retry_after_ms: failure.retry_after_ms,
-                    jitter: (deps.rand)(),
-                });
+                deps.persist_failure(
+                    c,
+                    Failure {
+                        settings: &s.settings,
+                        #[allow(clippy::cast_precision_loss)]
+                        now: now() as f64,
+                        code: failure.code,
+                        retry_after_ms: failure.retry_after_ms,
+                        jitter: (deps.rand)(),
+                    },
+                );
 
                 if !committed && failure.code.retryable() && f64::from(attempts) < s.max_attempts {
                     tracing::warn!(requestId = %rid, provider = %c.target.provider,
@@ -1113,11 +1193,12 @@ fn run(mut s: RunState) -> EventsStream {
                     }
                     let ttft = lock(&log).ttft_ms;
                     slot.release(ttft);
-                    yield Ok(StreamEvent::Error {
+                    y.emit(Ok(StreamEvent::Error {
                         code: failure.code,
                         message: failure.client_message(),
                         retryable: false,
-                    });
+                    }))
+                    .await;
                     return;
                 }
                 let retryable = failure.code.retryable();
@@ -1143,7 +1224,8 @@ fn run(mut s: RunState) -> EventsStream {
             None if untried => format!(
                 "no eligible credential for model \"{}\"",
                 safe_token(&s.req.request.model)
-            ).into(),
+            )
+            .into(),
             None => "all candidates failed".into(),
         };
         {
@@ -1161,6 +1243,11 @@ fn run(mut s: RunState) -> EventsStream {
             report_rejection(&l, &reported, None);
         }
         drop(s.eager.take());
-        yield Ok(StreamEvent::Error { code, message, retryable: false });
-    })
+        y.emit(Ok(StreamEvent::Error {
+            code,
+            message,
+            retryable: false,
+        }))
+        .await;
+    }))
 }

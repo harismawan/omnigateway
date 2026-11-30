@@ -12,9 +12,8 @@
 use std::io::Write as _;
 
 use tracing::field::{Field, Visit};
-use tracing::{Event, Level, Subscriber};
-use tracing_subscriber::Layer;
-use tracing_subscriber::layer::Context;
+use tracing::subscriber::Interest;
+use tracing::{Event, Level, Metadata, Subscriber, span};
 
 /// The fixed field order, which is also the allowlist.
 pub const FIELD_ORDER: [&str; 37] = [
@@ -208,7 +207,10 @@ fn render(level: Level, at_ms: i64, f: &Fields) -> String {
 /// Where rendered lines go.
 type Sink = Box<dyn Fn(&str) + Send + Sync>;
 
-/// The `tracing` layer writing the fixed-format lines to stdout at `max` and above.
+/// The `tracing` subscriber writing the fixed-format lines to stdout at `max`
+/// and above. Events only: nothing in the workspace or its dependencies opens
+/// a span, so spans get one placeholder id and are otherwise ignored, as the
+/// line format never rendered span context.
 pub struct TsFormat {
     max: Level,
     sink: Option<Sink>,
@@ -228,12 +230,35 @@ impl TsFormat {
     }
 }
 
-impl<S: Subscriber> Layer<S> for TsFormat {
-    fn enabled(&self, metadata: &tracing::Metadata<'_>, _ctx: Context<'_, S>) -> bool {
+impl Subscriber for TsFormat {
+    /// Decided once per callsite: a callsite above `max` is never asked
+    /// again, one at or below it always is. No `max_level_hint`: as before,
+    /// `tracing`'s global level filter stays at TRACE and this decides.
+    fn register_callsite(&self, metadata: &'static Metadata<'static>) -> Interest {
+        if self.enabled(metadata) {
+            Interest::always()
+        } else {
+            Interest::never()
+        }
+    }
+
+    fn enabled(&self, metadata: &Metadata<'_>) -> bool {
         *metadata.level() <= self.max
     }
 
-    fn on_event(&self, event: &Event<'_>, _ctx: Context<'_, S>) {
+    fn new_span(&self, _span: &span::Attributes<'_>) -> span::Id {
+        span::Id::from_u64(1)
+    }
+
+    fn record(&self, _span: &span::Id, _values: &span::Record<'_>) {}
+
+    fn record_follows_from(&self, _span: &span::Id, _follows: &span::Id) {}
+
+    fn enter(&self, _span: &span::Id) {}
+
+    fn exit(&self, _span: &span::Id) {}
+
+    fn event(&self, event: &Event<'_>) {
         let level = *event.metadata().level();
         if level > self.max {
             return;
@@ -271,9 +296,7 @@ pub fn level_of(level: omni_gateway_core::config::LogLevel) -> Level {
 
 /// Installs the global subscriber. Safe to call once.
 pub fn install(max: Level) {
-    use tracing_subscriber::layer::SubscriberExt as _;
-    let subscriber = tracing_subscriber::registry().with(TsFormat::new(max));
-    if tracing::subscriber::set_global_default(subscriber).is_err() {
+    if tracing::subscriber::set_global_default(TsFormat::new(max)).is_err() {
         // Already installed (tests): keep the first.
     }
 }
@@ -284,13 +307,11 @@ mod tests {
 
     #[test]
     fn fields_outside_the_allowlist_never_reach_the_line() {
-        use tracing_subscriber::layer::SubscriberExt as _;
         let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let seen = lines.clone();
-        let layer = TsFormat::with_sink(Level::DEBUG, move |l| {
+        let subscriber = TsFormat::with_sink(Level::DEBUG, move |l| {
             seen.lock().expect("lines").push(l.to_owned());
         });
-        let subscriber = tracing_subscriber::registry().with(layer);
         tracing::subscriber::with_default(subscriber, || {
             tracing::warn!(
                 authorization = "Bearer sk-secret",
@@ -307,6 +328,66 @@ mod tests {
             lines[0]
         );
         assert!(!lines[0].contains("sk-secret") && !lines[0].contains("prompt"));
+    }
+
+    /// Every value kind the visitor records, through the subscriber, and
+    /// the level filter: below `max` nothing renders and `enabled!` is false.
+    #[test]
+    fn every_value_kind_renders_and_levels_below_max_are_off() {
+        let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = lines.clone();
+        let subscriber = TsFormat::with_sink(Level::INFO, move |l| {
+            seen.lock().expect("lines").push(l.to_owned());
+        });
+        let enabled = tracing::subscriber::with_default(subscriber, || {
+            tracing::debug!(count = 1u64, "hidden");
+            tracing::info!(
+                reason = ?"dbg",
+                count = 4u64,
+                costUsd = 0.5f64,
+                retryable = true,
+                model = %"m 1",
+                status = -3i64,
+                requestId = "r",
+                "kinds"
+            );
+            tracing::error!("bare");
+            (
+                tracing::enabled!(Level::DEBUG),
+                tracing::enabled!(Level::INFO),
+            )
+        });
+        assert_eq!(enabled, (false, true));
+        let lines = lines.lock().expect("lines");
+        let tails: Vec<&str> = lines.iter().map(|l| &l[24..]).collect();
+        assert_eq!(
+            tails,
+            [
+                " INFO  kinds  requestId=r status=-3 model=\"m 1\" retryable=true costUsd=0.5 \
+                 count=4 reason=\"\\\"dbg\\\"\"",
+                " ERROR bare",
+            ]
+        );
+    }
+
+    /// `message = "…"` arrives as a string field, not as format arguments.
+    #[test]
+    fn a_message_given_as_a_field_is_the_message() {
+        let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
+        let seen = lines.clone();
+        let subscriber = TsFormat::with_sink(Level::DEBUG, move |l| {
+            seen.lock().expect("lines").push(l.to_owned());
+        });
+        tracing::subscriber::with_default(subscriber, || {
+            tracing::warn!(message = "given as a field", requestId = "r");
+        });
+        let lines = lines.lock().expect("lines");
+        assert_eq!(lines.len(), 1);
+        assert!(
+            lines[0].ends_with(" WARN  given as a field  requestId=r"),
+            "{}",
+            lines[0]
+        );
     }
 
     #[test]
@@ -340,17 +421,16 @@ mod tests {
 #[cfg(test)]
 mod mapped {
     use super::*;
-    use tracing_subscriber::layer::SubscriberExt as _;
 
     /// The lines the writer's busy-retry and drop warnings render.
     #[test]
     fn mapped_diagnostic_fields_render_their_values() {
         let lines = std::sync::Arc::new(std::sync::Mutex::new(Vec::<String>::new()));
         let seen = lines.clone();
-        let layer = TsFormat::with_sink(Level::DEBUG, move |l| {
+        let subscriber = TsFormat::with_sink(Level::DEBUG, move |l| {
             seen.lock().expect("lines").push(l.to_owned());
         });
-        tracing::subscriber::with_default(tracing_subscriber::registry().with(layer), || {
+        tracing::subscriber::with_default(subscriber, || {
             tracing::warn!(
                 count = 3u64,
                 attempt = 1u32,

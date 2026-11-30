@@ -91,7 +91,10 @@ pinned by `test/lib/domain.test.ts` on the Rust cases:
    never import each other; shared code at crate root (`http/`, `sse.rs`, `codec.rs`, …).
 3. Dispatch (`omni-gateway/src/inference/dispatch.rs`) owns side effects, retries, refresh,
    deadlines, failover and the commit point (first `BlockDelta` or `PENDING_MAX_EVENTS`/`_BYTES`).
-   Pin: `omni-gateway/tests/dispatch.rs`.
+   Pin: `omni-gateway/tests/dispatch.rs`. Its stream, screening's and the SSE body are
+   `runtime/generator.rs` `generate` bodies: lazy, one item per poll, cancelled by drop; an emit
+   outside its own generator's body panics; a new item type needs `yielded!`. Pins: that
+   module's tests.
 4. Routes authenticate, parse, apply key policy, call dispatch or `omni-control`, render. Admin
    rules live in `omni-control`, which knows nothing of hyper, cookies, argv or terminals.
    Long-lived timers stay in `omni-gateway` (`runtime/maintenance.rs`, `oauth/refresh.rs`,
@@ -118,7 +121,11 @@ pinned by `test/lib/domain.test.ts` on the Rust cases:
      `SAFE_PROVIDER_ID` guard itself. Pin: `test/theme/providerColorOnly.test.ts`.
 10. `omni-coord`: a claim is visible to every concurrent claimant **when issued**; memory futures
     complete on first poll. Redis scripts byte-stable (`scripts_are_byte_stable`). Redis failure
-    falls back per primitive to `MemoryCoord`; `kv` refuses. Pins: `omni-coord/tests/`.
+    falls back per primitive to `MemoryCoord`; `kv` refuses. `Coord` is `dyn`: every async method
+    returns `Box::pin(async move { … })` with nothing done before it, so an unpolled future has no
+    effect and calls are issued in first-poll order (pins, every async method, memory and Redis:
+    `a_call_does_nothing_until_its_future_is_polled`,
+    `calls_are_issued_in_first_poll_order_not_call_order`). Pins: `omni-coord/tests/`.
 11. `omni-ratelimit/src/limits.rs` owns the limit JSON schema. Limiter state:
     `omni-gateway-core/src/ratelimit.rs` (single node), `omni-cluster-limit` (fleet).
 12. Provider literals outside `omni-providers` are a known, closed list — don't add to it:

@@ -47,4 +47,3 @@ rusqlite = { version = "0.43", default-features = false, features = ["bundled"] 
 tempfile = "3"
 tracing.workspace = true
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros", "test-util"] }
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }

@@ -65,6 +65,5 @@ flate2 = "1"
 
 [dev-dependencies]
 rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache", "limits", "trace"] }
-tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
 tempfile = "3"
 tokio = { workspace = true, features = ["rt", "rt-multi-thread", "sync", "time", "macros"] }

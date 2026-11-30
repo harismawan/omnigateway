@@ -13,7 +13,7 @@ fn main() -> std::process::ExitCode {
     // Before argv allocation: mimalloc arenas must not fault 2 MiB transparent
     // huge pages for a mostly idle heap. CLI returns before runtime creation.
     #[cfg(target_os = "linux")]
-    if nix::sys::prctl::set_thp_disable(true).is_err() {
+    if rustix::thread::disable_transparent_huge_pages(true).is_err() {
         eprintln!("could not disable transparent huge pages; continuing");
     }
     let mut args = std::env::args();

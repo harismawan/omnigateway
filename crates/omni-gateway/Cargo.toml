@@ -65,7 +65,6 @@ path = "src/main.rs"
 [dependencies]
 omni-coord = { path = "../omni-coord" }
 omni-cluster-limit = { path = "../omni-cluster-limit" }
-async-trait = "0.1"
 omni-cli = { path = "../omni-cli" }
 omni-control = { path = "../omni-control" }
 omni-crypto = { path = "../omni-crypto" }
@@ -93,10 +92,9 @@ http-body-util = "0.1"
 bytes = "1"
 base64 = "0.23"
 sha1 = "0.11"
-async-stream = "0.3"
 futures-util = { version = "0.3", default-features = false, features = ["std"] }
-futures-core = "0.3"
-tracing-subscriber = { version = "0.3", default-features = false, features = ["std", "registry"] }
+# `runtime/generator.rs` pins its body in place; already in the graph (tokio).
+pin-project-lite = "0.2"
 chrono = { version = "0.4", default-features = false, features = ["std", "clock"] }
 rand = "0.10"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled"] }
@@ -107,13 +105,15 @@ rusqlite = { version = "0.43", default-features = false, features = ["bundled"] 
 mimalloc = { version = "0.1", default-features = false, features = ["v2"] }
 
 # `prctl(PR_SET_THP_DISABLE)` at start: on a host with THP `always`, mimalloc's
-# arenas fault in 2 MiB pages, which took idle RSS from 7 to 17.5 MiB. Linux
-# only: `nix::sys::prctl` does not exist elsewhere, and neither does THP.
+# arenas fault in 2 MiB pages, which took idle RSS from 7 to 17.5 MiB; and
+# inotify for the console's log-file stream. Linux only: rustix gates
+# `thread::disable_transparent_huge_pages` and `fs::inotify` to Linux kernels,
+# and neither THP nor inotify exists elsewhere. The same rustix the CLI and
+# `omni-control` already build, with `thread` added.
 [target.'cfg(target_os = "linux")'.dependencies]
-nix = { version = "0.32", default-features = false, features = ["process", "inotify"] }
+rustix = { version = "1.1.6", features = ["thread", "fs"] }
 
 [dev-dependencies]
-nix = { version = "0.32", default-features = false, features = ["fs"] }
 # The `profile_gateway` example: a SIGPROF sampler, no perf events needed.
 pprof = { version = "0.15", default-features = false, features = ["cpp"] }
 tempfile = "3"
