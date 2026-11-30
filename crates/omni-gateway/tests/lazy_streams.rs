@@ -4,7 +4,7 @@
 //! head goes out first; `screen_first` classifies nothing until then either.
 //! Dropping an unpolled stream sends nothing at all.
 
-mod common;
+use crate::common;
 
 use std::task::{Context, Poll, Waker};
 
@@ -60,7 +60,12 @@ async fn screening_classifies_nothing_until_its_events_are_polled() {
     let h = harness(&f, vec![Reply::Hang]);
     let mut screened = screen_first(
         h.deps.clone(),
-        req("m1", "req_screened"),
+        // A key no other suite file uses: the verdict cache is process-global
+        // and keyed by it, and a cached verdict would skip the classifier.
+        Request {
+            api_key_id: Some("lazy-screen-key".into()),
+            ..req("m1", "req_screened")
+        },
         Some("no secrets".into()),
         false,
         "openai",

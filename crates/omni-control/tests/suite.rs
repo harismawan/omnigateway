@@ -4,5 +4,6 @@
 
 mod agent_setup;
 mod body_read;
+mod collation;
 mod settings_postgres;
 mod usage_report;

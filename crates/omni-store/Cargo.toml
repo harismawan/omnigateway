@@ -34,6 +34,11 @@ name = "writer_throughput"
 [[test]]
 name = "pg_writer_throughput"
 
+# Bounds wall-clock waits (a 500 ms pool timeout must fire in under 900 ms) and
+# runs multi-thread checkout load; neighbours in the process would be in both.
+[[test]]
+name = "pg_pool"
+
 [features]
 pg-queue-probe = []
 

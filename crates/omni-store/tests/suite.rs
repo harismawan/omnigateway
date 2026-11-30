@@ -25,5 +25,6 @@ mod pg_writer;
 mod settings;
 mod settings_write;
 mod snapshot_rows;
+mod sqlite_build;
 mod token_cas;
 mod usage_reads;
