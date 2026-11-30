@@ -36,8 +36,8 @@ use super::events::{
     BreakerTransition, Completion, HealthMeasurement, LogEvent, PendingLog, RequestLog, WriteEvent,
 };
 use crate::error::StoreError;
+use crate::pg::GenericClient;
 use crate::rollup;
-use deadpool_postgres::GenericClient;
 use indexmap::IndexMap;
 use std::collections::{HashMap, HashSet};
 use tokio_postgres::types::ToSql;

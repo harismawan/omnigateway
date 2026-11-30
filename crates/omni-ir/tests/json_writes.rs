@@ -91,6 +91,11 @@ const ALLOW: &[(&str, &str, &str)] = &[
         "fixed byte or header array, not JSON",
     ),
     (
+        "omni-ir/src/jsjson.rs",
+        "buf[at] = byte;",
+        "fixed [u8; 64] number scratch, not JSON",
+    ),
+    (
         "omni-ir/src/stream.rs",
         "blocks.insert(*index, acc);",
         "Accumulators own JsValue; replaced JSON uses iterative Drop",

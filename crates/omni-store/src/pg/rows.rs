@@ -4,6 +4,7 @@
 //! they are, and every TEXT-held JSON parsed by the one reader both
 //! backends share.
 
+use super::GenericClient;
 use super::query_rows;
 use crate::credentials::{Credential, CredentialHealth, CredentialSecrets, Secret};
 use crate::error::StoreError;
@@ -12,7 +13,6 @@ use crate::models::{self, ModelRowError, OperatorCredential, OperatorModelRow, V
 use crate::quota::{QuotaWindow, WindowType};
 use crate::settings::{self, Settings};
 use crate::vocab::{AuthType, BreakerState, DisabledReason};
-use deadpool_postgres::GenericClient;
 use omni_crypto::field::{FieldKey, decrypt};
 use tokio_postgres::Row;
 
