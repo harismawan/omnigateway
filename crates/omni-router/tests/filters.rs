@@ -1,7 +1,7 @@
 //! Filter, provider-native and block-position regressions (the logic in
 //! the router itself).
 
-mod common;
+use crate::common;
 
 use common::*;
 use omni_router::{

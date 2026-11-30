@@ -6,9 +6,54 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [lints]
 workspace = true
+
+# Integration tests. `tests/suite.rs` builds the in-process files as modules
+# of one binary, linked once instead of once per file. A file that needs a
+# process of its own is its own `[[test]]` below. With `autotests = false` a
+# file in neither place is never built; `omni-gateway/tests/layout.rs` fails
+# on one.
+[[test]]
+name = "suite"
+
+# Re-run themselves by bare test name (`--exact`), with a small stack or an environment
+# of their own.
+[[test]]
+name = "dispatch_depth"
+
+[[test]]
+name = "refresh"
+
+# Install their own `#[global_allocator]` and measure the request path.
+[[test]]
+name = "nonstream_perf"
+
+[[test]]
+name = "preparation_perf"
+
+# Spins five threads for 1.5 s, which would crowd the timing bounds of its neighbours.
+[[test]]
+name = "metrics_concurrency"
+
+# Captures `tracing` lines; a test on another thread can cache a callsite as disabled.
+[[test]]
+name = "drop_warnings"
+
+# Write fixed state (admin password, sessions, keys) to the base Postgres database and
+# Redis db 0, which suite files on other threads would race. A suite file may only
+# migrate the base (serialised by `MIGRATION_LOCK`) and work under ids of its own;
+# here `server` migrates it and then runs in a fresh database.
+[[test]]
+name = "backend_auth"
+
+[[test]]
+name = "cluster_bridge"
+
+[[test]]
+name = "console_fleet"
 
 [features]
 pg-queue-probe = ["omni-store/pg-queue-probe"]

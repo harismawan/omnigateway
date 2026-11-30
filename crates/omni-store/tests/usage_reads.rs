@@ -1,8 +1,6 @@
 //! Contract tests for the rate-limit seed reads: bucket sums and capped
 //! newest stamps (`usage::sum_buckets`, `usage::done_stamps`), on one file.
 
-mod common;
-
 use omni_store::SqliteStore;
 use omni_store::usage::{done_stamps, seed_rows};
 use rusqlite::params;

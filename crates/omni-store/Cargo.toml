@@ -6,9 +6,33 @@ version.workspace = true
 license.workspace = true
 publish.workspace = true
 rust-version.workspace = true
+autotests = false
 
 [lints]
 workspace = true
+
+# Integration tests. `tests/suite.rs` builds the in-process files as modules
+# of one binary, linked once instead of once per file. A file that needs a
+# process of its own is its own `[[test]]` below. With `autotests = false` a
+# file in neither place is never built; `omni-gateway/tests/layout.rs` fails
+# on one.
+[[test]]
+name = "suite"
+
+# Re-runs itself by bare test name (`--exact`) without the database URL.
+[[test]]
+name = "pg_required"
+
+# Installs a process-global `tracing` subscriber.
+[[test]]
+name = "writer"
+
+# Measure throughput; neighbours in the process would be in the number.
+[[test]]
+name = "writer_throughput"
+
+[[test]]
+name = "pg_writer_throughput"
 
 [features]
 pg-queue-probe = []

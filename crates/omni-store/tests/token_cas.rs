@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)] // Test assertions: any database/crypto failure fails the test.
 
-mod common;
+use crate::common;
 
 use omni_crypto::field::{decrypt, derive_key};
 use omni_store::{

@@ -34,6 +34,7 @@ Read the spec in `docs/superpowers/specs/` before a change, then verify against 
 
 ```bash
 cargo test --locked --workspace
+cargo test --locked --workspace --test suite server::  # one file's tests (substring filter)
 cargo clippy --locked --workspace --all-targets -- -D warnings
 cargo fmt --all -- --check
 RUSTDOCFLAGS=-Dwarnings cargo doc --locked --workspace --no-deps
@@ -47,6 +48,25 @@ PG/Redis suites skip unless pointed at servers; copy the `rust` job's `OMNI_TEST
 `ci.yml` (`OMNI_TEST_REQUIRE_*=1` turns a skip into a failure; `OMNI_TEST_REDIS_DOCKER` names a
 **disposable** container the fault tests stop). Release: push a `v*` tag; the tag is the only
 version source. Before claiming done, run the changed-behaviour tests and every `ci.yml` check.
+
+Integration tests: `autotests = false` in the crates that have a `tests/suite.rs`. Each `tests/*.rs`
+file is either a bare `mod x;` line (no attribute) of that one binary or, if it needs its own
+process, a `[[test]]` in `Cargo.toml` with the reason; a `tests/<dir>/main.rs` is a `[[test]]` with
+that `path`. A suite's files run concurrently, on threads of one process. A process of its own is
+needed for: re-running itself by bare name (`--exact`), a `#[global_allocator]`, a `tracing`
+subscriber or capture, timing or perf numbers, asserting on process-global state of the library
+under test without inputs of its own (e.g. the verdict caches in `omni-gateway`
+`inference/screening.rs`, keyed by policy, model and text), or writing fixed state (admin password,
+sessions, fixed ids) to the base PG database / Redis db 0. Suite files may share the base database
+only through migrations (serialised by `MIGRATION_LOCK`) and rows, keys or databases under ids no
+other file uses. A file in neither place is never built; one in both runs twice. Pin:
+`every_integration_test_file_is_built_once` (`omni-gateway/tests/layout.rs`).
+Loop with `--workspace` plus `--test`/filters: `-p <crate>` resolves different dependency features
+(dev-dependencies of other members) and builds a second full set. Dev builds carry line tables only
+(`[profile.dev]`); `CARGO_PROFILE_DEV_DEBUG=full` gives our crates full DWARF for a debugger.
+One-shot builds (a single verification run) use `CARGO_INCREMENTAL=0`; edit loops keep it on. Cargo
+never deletes `target/`: a toolchain, lockfile or feature change leaves the old set behind, so run
+`cargo clean` afterwards.
 
 ## Architectural boundaries
 

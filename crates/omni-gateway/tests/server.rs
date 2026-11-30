@@ -2,7 +2,7 @@
 //! upstream, every route, exactly-one-row logging, 499 on hang-up,
 //! keepalives, the body limit and graceful shutdown.
 
-mod common;
+use crate::common;
 
 use std::time::Duration;
 

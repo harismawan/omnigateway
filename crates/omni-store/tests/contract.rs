@@ -6,7 +6,7 @@
 //! them; the writer's own row-for-row contracts are `writer.rs` and
 //! `pg_writer.rs`.
 
-mod common;
+use crate::common;
 
 use common::canon;
 use common::pg::{TestDb, base_url};
