@@ -520,4 +520,228 @@ mod tests {
         assert!(translate("(?!x)", "").is_err());
         assert!(translate(r"(a)\1", "").is_err());
     }
+
+    /// Every `.rs` file under `src/`: `(path relative to src, text)`.
+    fn sources() -> Vec<(String, String)> {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
+        let mut out = Vec::new();
+        let mut stack = vec![root.clone()];
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read src") {
+                let path = entry.expect("entry").path();
+                if path.is_dir() {
+                    stack.push(path);
+                } else if path.extension().is_some_and(|e| e == "rs") {
+                    let name = path.strip_prefix(&root).expect("under src");
+                    let text = std::fs::read_to_string(&path).expect("read");
+                    out.push((name.display().to_string().replace('\\', "/"), text));
+                }
+            }
+        }
+        out.sort();
+        out
+    }
+
+    /// The arguments of one `js_regex!`, from just after the `!`, in the one
+    /// shape `(NAME = r"…"[, "flags"])`: `(name, source, flags)`. Any other
+    /// shape is an error, so a new form fails the test instead of being
+    /// skipped.
+    fn invocation(args: &str) -> Result<(&str, &str, &str), &'static str> {
+        let rest = args
+            .trim_start()
+            .strip_prefix('(')
+            .ok_or("not `js_regex!(`")?
+            .trim_start();
+        let rest = ["pub(crate) ", "pub(super) ", "pub "]
+            .iter()
+            .find_map(|v| rest.strip_prefix(v))
+            .unwrap_or(rest);
+        let end = rest
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .ok_or("name")?;
+        let (name, rest) = rest.split_at(end);
+        let rest = rest.trim_start().strip_prefix('=').ok_or("=")?.trim_start();
+        let rest = rest
+            .strip_prefix("r\"")
+            .ok_or("pattern is not a plain raw string")?;
+        let end = rest.find('"').ok_or("unterminated pattern")?;
+        let (source, rest) = (&rest[..end], rest[end + 1..].trim_start());
+        let (flags, rest) = match rest.strip_prefix(',').map(str::trim_start) {
+            Some(r) if r.starts_with('"') => {
+                let end = r[1..].find('"').ok_or("unterminated flags")?;
+                (&r[1..=end], r[end + 2..].trim_start())
+            }
+            Some(r) => ("", r),
+            None => ("", rest),
+        };
+        let rest = rest.strip_prefix(',').map_or(rest, str::trim_start);
+        if !rest.starts_with(')') {
+            return Err("unexpected tokens after the pattern");
+        }
+        Ok((name, source, flags))
+    }
+
+    /// `text` with every `//` comment line emptied, so prose never reads as
+    /// code. A trailing comment on a code line stays: it can only make the
+    /// scan below stricter.
+    fn code(text: &str) -> String {
+        text.lines()
+            .map(|l| {
+                if l.trim_start().starts_with("//") {
+                    ""
+                } else {
+                    l
+                }
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+    }
+
+    /// Byte offsets where `word` occurs as a whole identifier.
+    fn word_at(text: &str, word: &str) -> Vec<usize> {
+        let ident = |c: char| c.is_ascii_alphanumeric() || c == '_';
+        text.match_indices(word)
+            .map(|(at, _)| at)
+            .filter(|&at| {
+                !text[..at].ends_with(ident) && !text[at + word.len()..].starts_with(ident)
+            })
+            .collect()
+    }
+
+    /// Every `use …;` and `extern crate …;` statement, as a byte range.
+    fn imports(code: &str) -> Vec<std::ops::Range<usize>> {
+        let mut out = Vec::new();
+        let mut offset = 0;
+        for line in code.split_inclusive('\n') {
+            let trimmed = line.trim_start();
+            let bare = ["pub(crate) ", "pub(super) ", "pub "]
+                .iter()
+                .find_map(|v| trimmed.strip_prefix(v))
+                .unwrap_or(trimmed);
+            if bare.starts_with("use ") || bare.starts_with("extern crate ") {
+                let at = offset + (line.len() - bare.len());
+                let end = code[at..].find(';').map_or(code.len(), |e| at + e + 1);
+                out.push(at..end);
+            }
+            offset += line.len();
+        }
+        out
+    }
+
+    /// The crate's `regex` has no Unicode tables (`Cargo.toml`), so a
+    /// translated pattern that needs one fails to compile, and statics
+    /// compile lazily on the request path, where release builds abort on
+    /// panic. This compiles every `js_regex!` the crate ships, forces every
+    /// other `compile` call site, and refuses any route around the two: an
+    /// alias of `jsre`, `compile` or `regex`, `compile` taken as a value, a
+    /// glob import of `jsre`, or `regex` named outside this module.
+    #[test]
+    fn every_shipped_pattern_compiles() {
+        let sources = sources();
+        let mut seen = Vec::new();
+        let mut failures = Vec::new();
+        let mut composed_sites = 0;
+        let mut read_jsre = false;
+        for (file, text) in &sources {
+            let mut code = code(text);
+            if file == "jsre.rs" {
+                // Production code only: the test module names the macro in
+                // strings and calls `compile` on test patterns. It runs from
+                // the marker to the first unindented `}`; code on either side
+                // of it is scanned.
+                let marker = "\n#[cfg(test)]\nmod tests {\n";
+                assert_eq!(code.matches(marker).count(), 1, "jsre.rs test module");
+                let start = code.find(marker).unwrap_or(0);
+                let end = code[start..]
+                    .find("\n}")
+                    .map_or(code.len(), |e| start + e + "\n}".len());
+                code.replace_range(start..end, "");
+                read_jsre = true;
+            }
+            let imports = imports(&code);
+            for statement in imports.iter().map(|r| &code[r.clone()]) {
+                let names_pattern_path = ["jsre", "compile", "regex", "Regex"]
+                    .iter()
+                    .any(|n| statement.contains(n));
+                assert!(
+                    !(names_pattern_path && !word_at(statement, "as").is_empty()),
+                    "{file}: `{statement}` renames a path this scan follows by name"
+                );
+                assert!(
+                    !(statement.contains("jsre") && statement.contains('*')),
+                    "{file}: `{statement}` glob-imports `jsre`"
+                );
+            }
+            for at in word_at(&code, "js_regex") {
+                let Some(args) = code[at + "js_regex".len()..].trim_start().strip_prefix('!')
+                else {
+                    continue;
+                };
+                let (name, source, flags) =
+                    invocation(args).unwrap_or_else(|e| panic!("{file}@{at}: {e}"));
+                let compiled = translate(source, flags)
+                    .and_then(|t| Regex::new(&t).map(drop).map_err(|e| e.to_string()));
+                if let Err(e) = compiled {
+                    failures.push(format!("{file} {name}: {e}"));
+                }
+                seen.push(file.as_str());
+            }
+            if file == "jsre.rs" {
+                // `compile`'s definition and the macro's two arms; the one
+                // `Regex` built is `compile`'s; `regex::` is the import and
+                // `restore_groups`'s `Captures`.
+                assert_eq!(code.matches("compile(").count(), 3, "jsre.rs `compile(`");
+                assert_eq!(code.matches("Regex::").count(), 1, "jsre.rs `Regex::`");
+                assert_eq!(code.matches("regex::").count(), 2, "jsre.rs `regex::`");
+                continue;
+            }
+            // Patterns built any other way: every `compile` is a call,
+            // counted against the forced list below, and nothing outside this
+            // module names `regex` at all.
+            let imports_compile = imports
+                .iter()
+                .any(|r| !word_at(&code[r.clone()], "compile").is_empty());
+            for at in word_at(&code, "compile") {
+                if code[at + "compile".len()..].starts_with('(') {
+                    composed_sites += 1;
+                } else if imports_compile || code[..at].ends_with("jsre::") {
+                    assert!(
+                        imports.iter().any(|r| r.contains(&at)),
+                        "{file}@{at}: `compile` used as a value"
+                    );
+                }
+            }
+            assert!(word_at(&code, "regex").is_empty(), "{file} names `regex`");
+            assert!(!code.contains("Regex::"), "{file}");
+        }
+        assert!(read_jsre, "jsre.rs was not read");
+        assert!(failures.is_empty(), "{failures:#?}");
+        for file in [
+            "detect.rs",
+            "lib.rs",
+            "filters/git.rs",
+            "filters/packages.rs",
+        ] {
+            assert!(seen.contains(&file), "{file} was not read");
+        }
+
+        // `git.rs` composes its anchors from fragments: force them as shipped.
+        use crate::filters::git;
+        let composed = [
+            &git::GIT_DIFF_ANCHOR,
+            &git::GIT_LOG_ANCHOR,
+            &git::GIT_DIFF_EVIDENCE_HEADER,
+            &git::GIT_DIFF_EVIDENCE_PAIR,
+            &git::GIT_LOG_EVIDENCE_COMMIT,
+            &git::GIT_LOG_EVIDENCE_BODY,
+        ];
+        for pattern in composed {
+            std::sync::LazyLock::force(pattern);
+        }
+        assert_eq!(
+            composed_sites,
+            composed.len(),
+            "a `compile(` call outside jsre.rs that is not forced above"
+        );
+    }
 }

@@ -42,6 +42,11 @@ cargo run -p omni-gateway --bin omnigateway          # gateway; config from proc
 cargo run -p omni-gateway --bin omnigateway -- omni --help   # the CLI through the gateway binary
 ```
 
+Run Cargo from inside the checkout: `.cargo/config.toml` sets the bundled SQLite's compile flags
+(no full-text search or R\*Tree), and Cargo only reads it from the working directory upward. A
+`LIBSQLITE3_FLAGS` already in your environment replaces those flags, and
+`crates/omni-store/tests/sqlite_build.rs` then fails.
+
 Console and scripts, with Bun 1.4.5:
 
 ```bash

@@ -118,7 +118,12 @@ only source of the built-in catalog. Constants the console copies from Rust are 
 owners by `apps/dashboard/test/api/rustMirrors.test.ts`, which reads Rust source.
 
 `omni-rtk` is pure; dispatch calls it once per request when `rtkEnabled` is on (see
-[Dispatch](#dispatch)).
+[Dispatch](#dispatch)). Its patterns are JS `RegExp` sources that `jsre.rs` translates to ASCII
+classes and explicit code points, so its `regex` is built without Unicode tables; each pattern
+compiles on first use. A unit test (`every_shipped_pattern_compiles`) compiles every `js_regex!`
+in `src/`, forces each other `compile` call site, and fails on a renamed import or a `regex` named
+outside `jsre.rs`. It reads source text by name, so it closes the known routes to `regex` rather
+than proving no other exists.
 
 ## What a request actually does
 
@@ -450,6 +455,11 @@ WAL) and Postgres (`pg/`, cluster mode). Migrations are SQL files under
 its id. A database from a newer build keeps its unknown migrations. Behaviour proven on one
 backend is proven on the other in `crates/omni-store/tests/contract.rs`, which runs each case
 against SQLite then Postgres.
+
+SQLite is the bundled amalgamation, compiled with the `LIBSQLITE3_FLAGS` set in the root
+`.cargo/config.toml`: FTS3/FTS4, FTS5 and R\*Tree are left out, `dbstat` (the per-table sizes in
+`omni db stats` and the console's database panel) stays. `crates/omni-store/tests/sqlite_build.rs`
+fails on a build that lost those flags.
 
 **Nothing in the store runs on the request path.** The gateway serves from its snapshot (rebuilt
 when SQLite's `data_version` or Postgres's config version moves, polled every 500 ms) and hands
