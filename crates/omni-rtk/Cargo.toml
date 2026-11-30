@@ -12,12 +12,19 @@ workspace = true
 
 [dependencies]
 omni-ir = { path = "../omni-ir" }
-regex = "1"
+# No Unicode tables (`unicode*` features): every pattern goes through
+# `jsre::translate`, which emits ASCII classes and explicit code points only.
+# A pattern that needs a table fails to compile, which
+# `jsre::tests::every_shipped_pattern_compiles` catches. Keep this line and
+# the `[dev-dependencies]` one identical, or feature unification turns the
+# tables back on for tests; `tests/suite/regex_build.rs` fails if either
+# turns them on.
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
 serde_json.workspace = true
 
 [dev-dependencies]
 flate2 = "1"
-regex = "1"
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
 
 [[test]]
 name = "suite"

@@ -24,6 +24,9 @@ FROM rust:1.100-alpine AS rust-build
 WORKDIR /app
 RUN apk add --no-cache build-base perl linux-headers
 COPY Cargo.toml Cargo.lock rust-toolchain.toml ./
+# Build configuration (the bundled SQLite's compile flags); Cargo reads it from
+# the working directory, /app.
+COPY .cargo .cargo
 COPY crates crates
 ARG OMNI_VERSION=0.0.0-dev
 ENV OMNI_CLI_VERSION=$OMNI_VERSION

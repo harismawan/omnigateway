@@ -242,6 +242,12 @@ checks every catalog key.
   `request_transforms`; every attempt gets the same transformed request. Pin: `tests/rtk.rs`.
   `request_logs.rtk_filters` ids (`RTK_FILTER_IDS`) are storage: add freely, rename with a
   migration.
+- `omni-rtk`'s `regex` has no Unicode tables (`default-features = false`, `std` + `perf`, in both
+  dependency tables): patterns are JS sources through `jsre::translate`, which emits only ASCII
+  classes and explicit code points. A raw `\d`/`\w`/`\s`/`\b`, `\p{…}` or `(?i)` handed to `regex`
+  fails to compile, and statics compile lazily on the request path (release aborts on panic).
+  Pins: `tests/suite/regex_build.rs` `regex_is_built_without_unicode_tables` (the build),
+  `jsre.rs` `every_shipped_pattern_compiles` (every shipped pattern).
 - `Usage.input_tokens` is uncached input; use `prompt_tokens()` for the total. OpenAI-chat
   upstreams need `stream_options.include_usage`.
 - `[1m]` normalized before allowlist checks; `claude/` not reserved. Pin: `tests/key_identity.rs`.
@@ -281,6 +287,10 @@ checks every catalog key.
   catalog is dynamic (`providerData.modelCatalog`).
 - Migrations are frozen bytes: never edit one, add the next. Pins:
   `omni-store/tests/{migrate,pg_migrate}.rs`.
+- Bundled SQLite is built with `.cargo/config.toml`'s `LIBSQLITE3_FLAGS`: no FTS3/FTS4/FTS5 or
+  R\*Tree, `dbstat` kept (`omni db stats`, console database panel). Cargo reads that file from the
+  cwd, so build from the repo root (the Dockerfile copies `.cargo`); an environment
+  `LIBSQLITE3_FLAGS` replaces it. Pin: `omni-store/tests/sqlite_build.rs`.
 - The writer (`omni-store/src/writer/`) is the only writer of `request_logs`; completion applies at
   most once per id, rollups in the same transaction. Pending rows: inspect `state`, not `status`.
 - `usage_rollup` is derived; `rebuild_rollup` reproduces it. Day offset (`OMNI_DAY_OFFSET_MINUTES`)
