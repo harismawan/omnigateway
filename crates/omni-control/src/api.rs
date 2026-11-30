@@ -1024,20 +1024,68 @@ fn public_rows(catalog: Option<&JsValue>) -> Vec<PublicRow> {
     out
 }
 
-/// `String.prototype.localeCompare` semantics: default (root/`en`) ICU
-/// collation.
-pub(crate) fn locale_compare(a: &[u16], b: &[u16]) -> std::cmp::Ordering {
-    static COLLATOR: std::sync::OnceLock<icu_collator::CollatorBorrowed<'static>> =
-        std::sync::OnceLock::new();
-    COLLATOR
-        .get_or_init(|| {
-            icu_collator::Collator::try_new(
-                icu_collator::CollatorPreferences::default(),
-                icu_collator::options::CollatorOptions::default(),
-            )
-            .expect("compiled collation data")
-        })
-        .compare_utf16(a, b)
+/// `String.prototype.localeCompare` with no locale or options, as the
+/// gateway's former ICU comparator (`icu_collator` root collation, tertiary
+/// strength, punctuation not ignored) answered it, on UTF-16 code units.
+///
+/// **Exact for ASCII**, pinned pair by pair against signs frozen from ICU
+/// (`tests/collation.rs`). The rules ICU applies to ASCII, in order:
+/// - Primary, over the whole string first: control characters other than
+///   TAB, LF, VT, FF and CR weigh nothing at any level (`"a\u{1}b"` equals
+///   `"ab"`); then whitespace, punctuation and symbols in `PRIMARY_ORDER`
+///   (not code-point order: `_` before `-`, `$` last), digits one by one
+///   (`"10"` before `"9"`), then letters with case ignored.
+/// - Secondary (accents): no ASCII unit carries one, so there is no pass.
+/// - Tertiary, only on a primary tie: lowercase before uppercase, position
+///   by position (`"aB"` before `"Ab"`). ASCII letters only: no other unit
+///   carries case.
+///
+/// **Not ICU beyond ASCII.** Every other code unit is its own primary weight
+/// after all ASCII letters, in code-unit order: no accent folding (`"é"`
+/// sorts after `"z"`, not next to `"e"`), no case pairing (`"Ä"`, U+00C4,
+/// sorts before `"ä"`, U+00E4, where ICU puts lowercase first), no
+/// canonical equivalence (labels that differ only in Unicode normalisation,
+/// `"é"` as U+00E9 and as `"e\u{301}"`, compare unequal where ICU called
+/// them equal), no contractions or script order, surrogates as units. It is
+/// still a total preorder, which `sort_by` requires.
+pub fn locale_compare(a: &[u16], b: &[u16]) -> std::cmp::Ordering {
+    fn weights(s: &[u16]) -> impl Iterator<Item = (u32, bool)> + '_ {
+        s.iter().filter_map(|&unit| collation_weight(unit))
+    }
+    let primary = weights(a).map(|w| w.0).cmp(weights(b).map(|w| w.0));
+    primary.then_with(|| weights(a).map(|w| w.1).cmp(weights(b).map(|w| w.1)))
+}
+
+/// ICU root's primary order of the ASCII units that are not ignorable, with
+/// each letter standing for both of its cases.
+const PRIMARY_ORDER: &[u8] =
+    b"\t\n\x0b\x0c\r _-,;:!?.'\"()[]{}@*/\\&#%`^+<=>|~$0123456789abcdefghijklmnopqrstuvwxyz";
+
+/// Primary weight per ASCII unit, 0 for completely ignorable.
+const ASCII_PRIMARY: [u8; 128] = {
+    let mut table = [0u8; 128];
+    let mut i = 0;
+    while i < PRIMARY_ORDER.len() {
+        table[PRIMARY_ORDER[i] as usize] = i as u8 + 1;
+        i += 1;
+    }
+    let mut upper = b'A';
+    while upper <= b'Z' {
+        table[upper as usize] = table[upper.to_ascii_lowercase() as usize];
+        upper += 1;
+    }
+    table
+};
+
+/// `(primary, uppercase)` for one code unit; `None` when it weighs nothing.
+fn collation_weight(unit: u16) -> Option<(u32, bool)> {
+    match u8::try_from(unit) {
+        Ok(byte) if byte.is_ascii() => match ASCII_PRIMARY[usize::from(byte)] {
+            0 => None,
+            weight => Some((u32::from(weight), byte.is_ascii_uppercase())),
+        },
+        _ => Some((0x100 + u32::from(unit), false)),
+    }
 }
 
 /// One stored account, for `accountModels`: provider, and `providerData`
@@ -1331,7 +1379,7 @@ mod tests {
     }
 
     #[test]
-    fn locale_compare_is_icu_root() {
+    fn locale_compare_is_icu_root_for_ascii_and_ordered_after_it() {
         let mut v: Vec<Vec<u16>> = [
             "b", "a", "B", "_x", "1", "A", "-a", "é", "z", "Z", "a b", "ab", "ä",
         ]
@@ -1340,8 +1388,9 @@ mod tests {
         .collect();
         v.sort_by(|a, b| locale_compare(a, b));
         let got: Vec<String> = v.iter().map(|u| utf8(u)).collect();
-        // Root ICU collation of ['b','a','B',...] by localeCompare.
-        assert_eq!(got.join("|"), "_x|-a|1|a|A|ä|a b|ab|b|B|é|z|Z");
+        // ICU root orders the ASCII strings so; it would put `ä` after `A`
+        // and `é` after `B`, where this comparator puts both after `Z`.
+        assert_eq!(got.join("|"), "_x|-a|1|a|A|a b|ab|b|B|z|Z|ä|é");
     }
 
     #[test]

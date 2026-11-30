@@ -81,15 +81,6 @@ pub enum StoreError {
     Writer(String),
 }
 
-impl From<deadpool_postgres::PoolError> for StoreError {
-    fn from(e: deadpool_postgres::PoolError) -> Self {
-        match e {
-            deadpool_postgres::PoolError::Backend(e) => Self::Postgres(e),
-            other => Self::Pool(other.to_string()),
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::StoreError;

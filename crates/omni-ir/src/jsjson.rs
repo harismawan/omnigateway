@@ -18,6 +18,8 @@
 //! functions and UTF-16 strings. [`write_value`] is the hot-path entry point
 //! for a parsed [`serde_json::Value`], with no intermediate conversion.
 
+mod ryu;
+
 /// A JavaScript value, as far as `JSON.stringify` can observe one.
 ///
 /// Conversion, `Clone` and `Drop` are stack-safe at any depth, like the rest
@@ -624,14 +626,195 @@ fn number_as_f64(n: &serde_json::Number) -> f64 {
 
 // ------------------------------------------------------------------ numbers
 
-/// `Number.prototype.toString()` for a finite double; `null` otherwise.
+/// `Number::toString(value, 10)` (ECMA-262), as `Number.prototype.toString()`
+/// and `JSON.stringify` print a finite double; `null` (what `JSON.stringify`
+/// writes) for NaN and the infinities.
+///
+/// The spec's `s`, `k` and `n` (the fewest digits that read back as `value`,
+/// the closest such digits, ties to even) come from `ryu::shortest`; the
+/// layout is ECMAScript's, see `write_decimal`. Nothing is allocated.
+/// Integers through 2^53 (and both zeros) skip the digit search, being their
+/// own shortest digits, and so do short decimals (`write_short_decimal`).
 pub fn write_number(value: f64, out: &mut String) {
     if !value.is_finite() {
         out.push_str("null");
         return;
     }
-    // ECMAScript's shortest-decimal tie selection differs from Rust Display.
-    out.push_str(ryu_js::Buffer::new().format_finite(value));
+    // `-0 < 0` is false: `-0` prints `0`, through the integer path.
+    if value < 0.0 {
+        out.push('-');
+    }
+    let magnitude = value.abs();
+    // Exact: a whole number in this range converts without loss, and `as`
+    // truncates anything else to a different value.
+    let whole = magnitude as u64;
+    if magnitude <= 9_007_199_254_740_992.0 && whole as f64 == magnitude {
+        write_u64(whole, out);
+        return;
+    }
+    if write_short_decimal(magnitude, out) {
+        return;
+    }
+    let (digits, exponent, k) = ryu::shortest(magnitude);
+    write_decimal(digits, exponent, k, out);
+}
+
+/// The common decimal (`0.7`, `0.000123`, `12.5`) without the digit search:
+/// a positive non-integer that is `d / 10^j` for some `d` of at most 15
+/// digits and `j <= 6`. Returns `false`, having written nothing, for
+/// anything else.
+///
+/// Exact, not a heuristic: two different decimals of at most 15 significant
+/// digits never round to the same double, so a `d / 10^j` (without a
+/// trailing zero) that reads back as `magnitude` is the only candidate of
+/// its length or shorter, hence the spec's `s`. Reading back is the
+/// division below: both operands are exact and IEEE division rounds
+/// correctly, as parsing the decimal does. `magnitude * 10^6` itself may
+/// round off `d * 10^(6-j)`; then the check fails and the caller formats.
+fn write_short_decimal(magnitude: f64, out: &mut String) -> bool {
+    const POW10: [f64; 7] = [1.0, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6];
+    // `d * 10^(6-j)` below 10^15: at most 15 digits. (Below 10^-6 no `d`
+    // passes the check; the bound only saves the work.) One compare: the
+    // bits of positive doubles are in the order of their values.
+    const LOW: u64 = 1e-6f64.to_bits();
+    const HIGH: u64 = 1e9f64.to_bits();
+    if magnitude.to_bits().wrapping_sub(LOW) >= HIGH - LOW {
+        return false;
+    }
+    // Rounds to nearest without the `round` call: the product is
+    // positive, and a near-half product has no `d` to find. Below 10^15,
+    // so the signed conversions (one instruction each) are exact.
+    let scaled = magnitude * 1e6;
+    let mut d = (scaled + 0.5) as i64;
+    // Cheap rejection of the long fractions, before the division. For a
+    // `d` that passes the check, `magnitude` is `d / 10^6` rounded and
+    // `scaled` is `magnitude * 10^6` rounded, a relative error of at most
+    // 2^-53 each: `scaled` lies within just over `scaled * 2^-52` of `d`,
+    // and the bound is twice that. Both sides are then exact: the
+    // difference of two doubles that close, and a power-of-two multiple.
+    if (scaled - d as f64).abs() > scaled * (2.0 * f64::EPSILON) {
+        return false;
+    }
+    let mut j = 6;
+    while j > 0 && d % 10 == 0 {
+        d /= 10;
+        j -= 1;
+    }
+    if j == 0 || d as f64 / POW10[j] != magnitude {
+        return false;
+    }
+    let mut buf = [0u8; 20];
+    let at = u64_digits(d.unsigned_abs(), &mut buf);
+    let digits = std::str::from_utf8(&buf[at..]).unwrap_or("");
+    match digits.len().checked_sub(j) {
+        Some(whole) if whole > 0 => {
+            let (whole, fraction) = digits.split_at(whole);
+            out.push_str(whole);
+            out.push('.');
+            out.push_str(fraction);
+        }
+        _ => {
+            out.push_str("0.");
+            out.push_str(&"00000"[..j - digits.len()]);
+            out.push_str(digits);
+        }
+    }
+    true
+}
+
+/// One number's text, built in place: `SLACK` bytes ahead of it take the
+/// leading zeros of the digit groups (`put_digits`).
+struct Scratch([u8; 64]);
+
+const SLACK: usize = 16;
+
+/// ECMA-262 `Number::toString` steps 5-12 for the positive number
+/// `digits * 10^exponent`, `digits` having `k` digits and no trailing zero:
+/// the spec's `s`, with `n = exponent + k`, laid out as
+/// - `k <= n <= 21`: the digits then `n - k` zeros (`100`, `1e20` in full);
+/// - `0 < n <= 21`: a point after `n` digits (`1.5`, `123.456`);
+/// - `-6 < n <= 0`: `0.`, `-n` zeros, the digits (`0.000001`);
+/// - otherwise exponential: `d[.ddd]e+x` or `e-x` (`1e+21`, `1.5e-7`).
+fn write_decimal(digits: u64, exponent: i32, k: usize, out: &mut String) {
+    let n = exponent + k as i32;
+    // Zeros wherever the layout needs them: after the digits, between `0.`
+    // and the digits.
+    let mut scratch = Scratch([b'0'; 64]);
+    let buf = &mut scratch.0;
+    // At most 24 bytes: `0.00000` and 17 digits.
+    let len = if (k as i32..=21).contains(&n) {
+        put_digits(digits, buf, SLACK + k);
+        n as usize
+    } else if (1..=21).contains(&n) {
+        let n = n as usize;
+        put_digits(digits, buf, SLACK + k);
+        // Move the `k - n < 17` fraction digits up one for the point.
+        buf.copy_within(SLACK + n..SLACK + n + 17, SLACK + n + 1);
+        set(buf, SLACK + n, b'.');
+        k + 1
+    } else if (-5..=0).contains(&n) {
+        let start = 2 + n.unsigned_abs() as usize;
+        put_digits(digits, buf, SLACK + start + k);
+        // Leading zeros spill over `0.`; put the point back.
+        set(buf, SLACK + 1, b'.');
+        start + k
+    } else {
+        put_digits(digits, buf, SLACK + 1 + k);
+        set(buf, SLACK, buf[SLACK + 1]);
+        let mut len = 1;
+        if k > 1 {
+            set(buf, SLACK + 1, b'.');
+            len = k + 1;
+        }
+        // `e`, the sign and `|n - 1| <= 324` in one word: three digits,
+        // shifted past the leading zeros; the bytes after it are zero.
+        let x = (n - 1).unsigned_abs();
+        let x_len = 1 + u32::from(x >= 10) + u32::from(x >= 100);
+        let three = (b'0' as u32 + x / 100)
+            | (b'0' as u32 + x / 10 % 10) << 8
+            | (b'0' as u32 + x % 10) << 16;
+        let sign = if n > 0 { b'+' } else { b'-' };
+        let word =
+            u64::from(b'e') | u64::from(sign) << 8 | u64::from(three >> (8 * (3 - x_len))) << 16;
+        buf[SLACK + len..SLACK + len + 8].copy_from_slice(&word.to_le_bytes());
+        len + 2 + x_len as usize
+    };
+    // Every byte written is ASCII, so the check passes.
+    if let Ok(text) = std::str::from_utf8(&buf[SLACK..SLACK + 32]) {
+        out.push_str(text.get(..len).unwrap_or(""));
+    }
+}
+
+/// Writes `value < 10^17` as 17 digits, leading zeros included, ending at
+/// `end`.
+fn put_digits(value: u64, buf: &mut [u8; 64], end: usize) {
+    let low = (value % 100_000_000) as u32;
+    let rest = value / 100_000_000;
+    buf[end - 8..end].copy_from_slice(&eight_digits(low));
+    buf[end - 16..end - 8].copy_from_slice(&eight_digits((rest % 100_000_000) as u32));
+    set(buf, end - 17, b'0' + (rest / 100_000_000) as u8);
+}
+
+/// One byte of `Scratch` text.
+fn set(buf: &mut [u8; 64], at: usize, byte: u8) {
+    buf[at] = byte;
+}
+
+/// The eight ASCII digits of `value < 10^8`, leading zeros included, most
+/// significant first, computed in one word: split into two lanes of four
+/// digits, each into two of two, each into two of one. Each split divides
+/// every lane at once by a multiply and a shift that is exact for the
+/// lane's range (`x * 10_486 >> 20` is `x / 100` for `x < 10^4`, `x * 103 >>
+/// 10` is `x / 10` for `x < 100`); little-endian lane order puts the
+/// quotient, the leading digits, first.
+fn eight_digits(value: u32) -> [u8; 8] {
+    let v = u64::from(value);
+    let fours = (v / 10_000) | ((v % 10_000) << 32);
+    let hundreds = ((fours * 10_486) >> 20) & 0x0000_007f_0000_007f;
+    let twos = hundreds | ((fours - hundreds * 100) << 16);
+    let tens = ((twos * 103) >> 10) & 0x000f_000f_000f_000f;
+    let ones = tens | ((twos - tens * 10) << 8);
+    (ones | 0x3030_3030_3030_3030).to_le_bytes()
 }
 
 fn write_serde_number(n: &serde_json::Number, out: &mut String) {
@@ -665,8 +848,17 @@ fn push_escape_unit(unit: u16, out: &mut String) {
 
 /// Decimal digits of `value`, without going through `fmt`. The exact bytes
 /// `JSON.stringify` prints for an integer below 2^53.
-pub fn write_u64(mut value: u64, out: &mut String) {
+pub fn write_u64(value: u64, out: &mut String) {
     let mut buf = [0u8; 20];
+    let at = u64_digits(value, &mut buf);
+    for &digit in &buf[at..] {
+        out.push(char::from(digit));
+    }
+}
+
+/// The decimal digits of `value`, right-aligned in `buf`; returns where
+/// they start.
+fn u64_digits(mut value: u64, buf: &mut [u8; 20]) -> usize {
     let mut at = buf.len();
     loop {
         at -= 1;
@@ -677,9 +869,7 @@ pub fn write_u64(mut value: u64, out: &mut String) {
             break;
         }
     }
-    for &digit in &buf[at..] {
-        out.push(char::from(digit));
-    }
+    at
 }
 
 fn push_escaped_char(c: char, out: &mut String) {
@@ -1256,6 +1446,26 @@ mod tests {
         assert_eq!(num(-0.0), "0");
         assert_eq!(num(100.0), "100");
         assert_eq!(num(f64::NAN), "null");
+    }
+
+    /// Every value whose four-digit halves are equal, each power-of-ten
+    /// boundary, and a stride through the rest, against `fmt`.
+    #[test]
+    fn eight_digits_match_fmt() {
+        let mut values: Vec<u32> = (0..10_000).map(|x| x * 10_001).collect();
+        values.extend((0..=8).flat_map(|p| {
+            let power = 10u32.pow(p);
+            [power, power - 1, power + 1]
+        }));
+        values.extend((0..100_000_000).step_by(9_973));
+        values.push(99_999_999);
+        for value in values.into_iter().filter(|&v| v < 100_000_000) {
+            let digits = eight_digits(value);
+            assert_eq!(
+                std::str::from_utf8(&digits),
+                Ok(format!("{value:08}").as_str())
+            );
+        }
     }
 
     #[test]

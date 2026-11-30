@@ -10,11 +10,12 @@
 //!
 //! **Pool.** At most 16 connections per replica (the spec's ceiling), a 1 s
 //! wait for a free one, a 5 s connect timeout, and every statement under a
-//! 5 s `statement_timeout`. The migration walk runs on a connection of its
+//! 5 s `statement_timeout`. The pool is this crate's own; `pool.rs` lists
+//! what it guarantees. The migration walk runs on a connection of its
 //! own without a statement timeout: a migration on a large
 //! table may take longer, and its lock wait is expected to.
 //!
-//! **Driver.** `tokio-postgres` with `deadpool-postgres`, not sqlx: the batch
+//! **Driver.** `tokio-postgres`, not sqlx: the batch
 //! writer needs typed array binds for `INSERT … SELECT FROM unnest(...)`,
 //! the migration walk needs the simple protocol for multi-statement files
 //! (`batch_execute`), and both are first-class there; sqlx's compile-time
@@ -27,6 +28,7 @@ pub mod health;
 mod logs;
 mod maintenance;
 pub mod migrate;
+mod pool;
 mod quota;
 mod reports;
 mod rows;
@@ -38,8 +40,10 @@ use crate::keys::{ApiKey, KeyEdit, OperatorKey};
 use crate::models::{ModelRowError, OperatorCredential, OperatorModelRow, VirtualModel};
 use crate::settings::Settings;
 use crate::{Credential, CredentialHealth, QuotaWindow, SnapshotData};
-use deadpool_postgres::{GenericClient, Manager, ManagerConfig, Pool, RecyclingMethod, Timeouts};
 use omni_crypto::field::FieldKey;
+pub use pool::{
+    CREATE_TIMEOUT, GenericClient, PgClient, Transaction, TransactionBuilder, WAIT_TIMEOUT,
+};
 use std::time::Duration;
 
 /// How the pool is sized and bounded. `Debug` redacts the URL's password.
@@ -162,7 +166,7 @@ fn is_password_key(raw: &str) -> bool {
 /// A migrated Postgres database behind a bounded pool. Cheap to clone.
 #[derive(Clone)]
 pub struct PgStore {
-    pool: Pool,
+    pool: pool::Pool,
     url: String,
     day_offset_minutes: i64,
 }
@@ -175,9 +179,6 @@ impl std::fmt::Debug for PgStore {
             .finish_non_exhaustive()
     }
 }
-
-/// The pooled client type.
-pub type PgClient = deadpool_postgres::Client;
 
 impl PgStore {
     /// Run the migration walk under the advisory lock on a
@@ -211,23 +212,13 @@ impl PgStore {
             _ => timeout,
         };
         pooled.options(options);
-        let manager = Manager::from_config(
-            pooled,
+        let pool = pool::Pool::new(pool::Settings {
+            config: pooled,
             tls,
-            ManagerConfig {
-                recycling_method: RecyclingMethod::Fast,
-            },
-        );
-        let pool = Pool::builder(manager)
-            .max_size(config.max_connections.clamp(1, 16))
-            .timeouts(Timeouts {
-                wait: Some(config.wait_timeout),
-                create: Some(config.connect_timeout),
-                recycle: Some(config.connect_timeout),
-            })
-            .runtime(deadpool_postgres::Runtime::Tokio1)
-            .build()
-            .map_err(|e| StoreError::Pool(e.to_string()))?;
+            max_size: config.max_connections.clamp(1, 16),
+            wait: config.wait_timeout,
+            create: config.connect_timeout,
+        });
         Ok(Self {
             pool,
             url: config.url,
@@ -246,7 +237,7 @@ impl PgStore {
 
     /// A pooled connection, waiting at most the configured wait timeout.
     pub async fn client(&self) -> Result<PgClient, StoreError> {
-        Ok(self.pool.get().await?)
+        self.pool.get().await
     }
 
     /// `config_version`: moves whenever a table the snapshot is built from

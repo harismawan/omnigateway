@@ -8,10 +8,10 @@
 //! to `float8` here, the same correctly rounded decimal-to-double conversion
 //! `Number(string)` gives.
 
+use super::GenericClient;
 use super::query_rows;
 use crate::error::StoreError;
 use crate::writer::RequestLog;
-use deadpool_postgres::GenericClient;
 use omni_ratelimit::buckets::Counts;
 
 const HOUR_MS: i64 = 3_600_000;

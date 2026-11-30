@@ -25,7 +25,6 @@ name = "coercion_depth"
 
 [dependencies]
 memchr = "2"
-ryu-js = "1.0.3"
 serde.workspace = true
 serde_json = { workspace = true, features = ["unbounded_depth"] }
 # Stack growth for the deep-JSON paths (`deep.rs`). Both hold their `unsafe`
