@@ -158,7 +158,7 @@ describe("the built console", () => {
     }
   });
 
-  test("contains real lazy routes and representative original styled display names", () => {
+  test("contains real lazy routes and their styled definitions as written", () => {
     const files = bundles(join(dist, "assets"));
     const parser = new Bun.Transpiler({ loader: "js" });
     const imports = files.flatMap((file) => parser.scanImports(readFileSync(file, "utf8")));
@@ -167,7 +167,13 @@ describe("the built console", () => {
     expect(lazy.some((entry) => entry.path.includes("login-"))).toBe(true);
     expect(lazy.some((entry) => entry.path.includes("_app.keys-"))).toBe(true);
     const code = files.map((file) => readFileSync(file, "utf8")).join("\n");
-    expect(code).toContain("Panel__");
-    expect(code).toContain("login__");
+    // No styled-components compile step: the lazy login chunk carries its CSS
+    // template exactly as `routes/login.tsx` writes it, with no display names.
+    const login = files.filter((file) => /\/login-[^/]+\.js$/.test(file));
+    expect(login.length).toBe(1);
+    expect(readFileSync(login[0] ?? "", "utf8")).toContain(
+      "  justify-content: center;\n  min-height: 100vh;\n",
+    );
+    expect(code).not.toContain("withConfig({displayName:");
   });
 });

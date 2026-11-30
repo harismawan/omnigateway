@@ -4,8 +4,8 @@
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as B64;
+use rsa::PublicKey;
 use rsa::pkcs8::DecodePublicKey as _;
-use rsa::{Pkcs1v15Encrypt, RsaPublicKey};
 
 /// Public wrapping key shipped in Qoder CLI 1.1.82 and, byte-identical, 1.1.101
 /// (not the profile-storage key).
@@ -58,11 +58,10 @@ pub fn wrap_key_with_pem(pem: &str, key: &str) -> Result<String, CryptoError> {
     {
         return Err(CryptoError::InvalidKey);
     }
-    let public =
-        RsaPublicKey::from_public_key_pem(pem).map_err(|_| CryptoError::InvalidPublicKey)?;
-    let mut rng = rsa::rand_core::OsRng;
+    let public = PublicKey::from_public_key_pem(pem).map_err(|_| CryptoError::InvalidPublicKey)?;
+    // Random padding from the operating system RNG (rsa's `getrandom` feature).
     let wrapped = public
-        .encrypt(&mut rng, Pkcs1v15Encrypt, key.as_bytes())
+        .pkcs1v15_encrypt(key.as_bytes())
         .map_err(|_| CryptoError::InvalidPublicKey)?;
     Ok(B64.encode(wrapped))
 }

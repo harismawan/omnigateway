@@ -94,20 +94,20 @@ const pushing = (...topics: string[]): LiveConnection => ({
   pushed: (topic) => topics.includes(topic),
 });
 
+function Pair() {
+  const { cadence } = useLive();
+  return (
+    <div>
+      <span data-testid="pushed">{String(cadence(10_000, "res:usage"))}</span>
+      <span data-testid="unpushed">{String(cadence(10_000, "res:logs"))}</span>
+    </div>
+  );
+}
+
 test("a pushed topic stops polling while an unpushed one keeps its interval", () => {
   // The whole point of the topic argument, in one render: the socket pushes
   // `res:usage` and not `res:logs`, and the two disagree under a single
   // provider. A per-tab boolean could not produce this.
-  function Pair() {
-    const { cadence } = useLive();
-    return (
-      <div>
-        <span data-testid="pushed">{String(cadence(10_000, "res:usage"))}</span>
-        <span data-testid="unpushed">{String(cadence(10_000, "res:logs"))}</span>
-      </div>
-    );
-  }
-
   render(
     <LiveProvider connection={pushing("res:usage")}>
       <Pair />

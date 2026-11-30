@@ -2,18 +2,36 @@
  * Lets a recharts panel measure itself, for the few assertions that are about
  * the geometry a chart actually draws.
  *
- * The suite pins every element to the -1 sentinel of `setup/happydom.ts` so
- * responsive containers stay unrendered and nothing schedules resize work
- * outside an act boundary. A test that needs a real path has to opt back in,
- * and put both globals back when it is done.
+ * recharts 3.11 sizes a responsive container from its layout box
+ * (`clientWidth` / `clientHeight`, and `offsetWidth` / `offsetHeight` for a
+ * border box), which happy-dom reports as 0, so by default every container
+ * measures 0x0 and draws nothing (recharts warns that the size should be
+ * greater than 0). The no-op `ResizeObserver` of `setup/happydom.ts` means
+ * nothing remeasures outside an act boundary, and its -1
+ * `getBoundingClientRect` sentinel only reaches what measures by rect, such as
+ * tick label text. A test that needs a real path opts back in here: the layout
+ * box, the rect and the observer all report the given size. It must put
+ * everything back when it is done.
  */
 export function measureCharts(width = 480, height = 200): () => void {
   const rect = HTMLElement.prototype.getBoundingClientRect;
   const observer = globalThis.ResizeObserver;
+  const layout = {
+    clientWidth: width,
+    clientHeight: height,
+    offsetWidth: width,
+    offsetHeight: height,
+  };
+  const shadowed = Object.keys(layout).map(
+    (name) => [name, Object.getOwnPropertyDescriptor(HTMLElement.prototype, name)] as const,
+  );
 
   HTMLElement.prototype.getBoundingClientRect = function measured(): DOMRect {
     return new DOMRect(0, 0, width, height);
   };
+  for (const [name, value] of Object.entries(layout)) {
+    Object.defineProperty(HTMLElement.prototype, name, { configurable: true, get: () => value });
+  }
 
   class Measured implements ResizeObserver {
     constructor(private readonly callback: ResizeObserverCallback) {}
@@ -31,6 +49,10 @@ export function measureCharts(width = 480, height = 200): () => void {
   return () => {
     HTMLElement.prototype.getBoundingClientRect = rect;
     globalThis.ResizeObserver = observer;
+    for (const [name, descriptor] of shadowed) {
+      if (descriptor) Object.defineProperty(HTMLElement.prototype, name, descriptor);
+      else Reflect.deleteProperty(HTMLElement.prototype, name);
+    }
   };
 }
 
