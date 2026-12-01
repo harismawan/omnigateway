@@ -31,19 +31,34 @@
 //! carries it, and `poll_next` marks it the thread's active one for the
 //! type (restoring the enclosing one after). `emit` compares the two.
 //!
-//! Per item: one move in, one move out, a few thread-local flag checks and
-//! one integer compare; no lock, no allocation. In a microbenchmark
-//! (224-byte items, four nested layers, per item per layer) `async-stream`
-//! took ~30-33 ns and this ~22-25 ns, of which the generator id costs ~2 ns
-//! (kept by inlining the poll path; out of line it cost ~6). Two designs measured
-//! slower and were dropped: a `Mutex` slot shared with the body (~20 ns more
-//! than `async-stream`), and a `Cell` slot saved and restored with
-//! `take`/`set` on every poll (~11 ns more: the extra moves of a large item,
-//! which showed as ~6% more gateway CPU per 2000-chunk stream).
+//! Per item: `emit` swaps the item from its future into the empty slot
+//! (inlined vector moves, no `memcpy` call) and `poll_next` moves it from the
+//! slot straight into its result (one `memcpy` call), where `async-stream`
+//! makes three calls between the same two points; a few thread-local flag
+//! checks and one integer compare; no lock, no allocation. The common poll
+//! builds nothing item-sized ([`Turn`] is an id); the set-aside path is out
+//! of line.
+//!
+//! Judge a change here by the whole gateway's CPU on long streams
+//! (`many-chunks`, the `chunks-2000` matrix cases), and read the emitted
+//! code: a microbenchmark misleads. This module's first version beat
+//! `async-stream` in one (four nested layers, ~22-25 ns against ~30-33 per
+//! item per layer) yet cost the gateway 4-7% more CPU than `async-stream`
+//! on `many-chunks` and the `chunks-2000` cases: in the real dispatch body
+//! every event (160 bytes) went through six `memcpy` calls (one into its
+//! emit future, two inside an out-of-line `Emit::poll`, three in
+//! `poll_next`, one of which copied the set-aside field of the poll guard on
+//! every poll so the guard's out-of-line drop could read it), and the slot's
+//! thread-exit destructor was checked on every access. Designs measured
+//! slower and dropped: a `Mutex` slot shared with the body (~20 ns more than
+//! `async-stream` per item), and a `Cell` slot saved and restored with
+//! `take`/`set` on every poll (the extra moves of a large item, ~6% more
+//! gateway CPU per 2000-chunk stream).
 
 use std::cell::{Cell, RefCell};
 use std::future::Future;
 use std::marker::PhantomData;
+use std::mem::ManuallyDrop;
 use std::pin::Pin;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::task::{Context, Poll};
@@ -62,9 +77,15 @@ pub trait Yielded: Sized + 'static {
 
 /// One thread's slot for an item type: the item in flight, and which
 /// generator of the type this thread is polling (`0`: none).
+///
+/// The item cell is never dropped: it holds an item only inside one
+/// `poll_next` (which always empties it before returning, on unwind too), so
+/// it is empty whenever its thread could exit. Without drop glue the slot
+/// needs no thread-exit destructor, and so no "registered yet?" check on
+/// every access.
 pub struct Slot<T> {
     active: Cell<u64>,
-    item: RefCell<Option<T>>,
+    item: ManuallyDrop<RefCell<Option<T>>>,
 }
 
 impl<T> Slot<T> {
@@ -72,7 +93,7 @@ impl<T> Slot<T> {
     pub const fn new() -> Self {
         Self {
             active: Cell::new(0),
-            item: RefCell::new(None),
+            item: ManuallyDrop::new(RefCell::new(None)),
         }
     }
 }
@@ -143,23 +164,25 @@ impl<T: Yielded> Future for Emit<T> {
     type Output = ();
 
     #[inline]
-    fn poll(mut self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()> {
-        let Some(item) = self.item.take() else {
+    fn poll(self: Pin<&mut Self>, _cx: &mut Context<'_>) -> Poll<()> {
+        let this = self.get_mut();
+        if this.item.is_none() {
             // Taken on an earlier poll: the consumer has it.
             return Poll::Ready(());
-        };
+        }
         T::slot().with(|slot| {
             let active = slot.active.get();
-            if active != self.id {
+            if active != this.id {
                 misused(active);
             }
             let mut held = slot.item.borrow_mut();
+            // Full only for a second emit in the same poll (a body that
+            // awaits two at once): this one stays and goes out on the next
+            // poll. Empty: the item moves straight from this future into the
+            // slot (a swap with the empty slot, inlined: no intermediate copy,
+            // no `memcpy` call).
             if held.is_none() {
-                *held = Some(item);
-            } else {
-                // A second emit in the same poll (only a body that awaits
-                // two at once): it goes out on the next poll.
-                self.item = Some(item);
+                std::mem::swap(&mut *held, &mut this.item);
             }
         });
         // No wake: the `poll_next` polling this body returns the item, and
@@ -201,12 +224,91 @@ where
     }
 }
 
-/// One `poll_next` of a generator: marks it the thread's active generator of
-/// `T` and sets a full slot's content (an enclosing poll's item) aside. The
+/// One `poll_next` of a generator that found the slot empty (every poll but
+/// the nested case below): [`Turn::begin`] marks it the thread's active
+/// generator of `T`, [`Turn::end`] makes the enclosing one active again and
+/// takes the item. Only an id wide, so a poll copies nothing the size of an
+/// item for it. Its drop runs only when the body's poll unwinds (`end`
+/// forgets it): it restores the enclosing generator and drops whatever this
+/// poll left in the slot.
+struct Turn<T: Yielded> {
+    outer_id: u64,
+    item: PhantomData<fn() -> T>,
+}
+
+impl<T: Yielded> Turn<T> {
+    /// `None` when the slot is full (an enclosing poll's item is in it):
+    /// that poll goes through [`poll_beside`].
+    #[inline]
+    fn begin(id: u64) -> Option<Self> {
+        T::slot().with(|slot| {
+            if slot.item.borrow().is_some() {
+                return None;
+            }
+            Some(Self {
+                outer_id: slot.active.replace(id),
+                item: PhantomData,
+            })
+        })
+    }
+
+    /// The item this poll emitted, if any; the enclosing generator is the
+    /// active one again.
+    #[inline]
+    fn end(self) -> Option<T> {
+        let outer_id = self.outer_id;
+        std::mem::forget(self);
+        leave::<T>(outer_id)
+    }
+}
+
+impl<T: Yielded> Drop for Turn<T> {
+    fn drop(&mut self) {
+        // Outside the slot's borrow: an item's own drop may poll.
+        drop(leave::<T>(self.outer_id));
+    }
+}
+
+/// Makes `outer_id` the thread's active generator of `T` again and takes
+/// what is in the slot.
+#[inline]
+fn leave<T: Yielded>(outer_id: u64) -> Option<T> {
+    T::slot().with(|slot| {
+        slot.active.set(outer_id);
+        slot.item.borrow_mut().take()
+    })
+}
+
+/// A `poll_next` that found the slot full: an enclosing poll's item, only
+/// when a body emits and, in the same poll, polls a generator of the same
+/// type. That item is set aside while this generator polls and put back
+/// after, so nested generators never see each other's items.
+#[cold]
+#[inline(never)]
+fn poll_beside<T: Yielded, F: Future<Output = ()>>(
+    id: u64,
+    done: &mut bool,
+    body: Pin<&mut F>,
+    cx: &mut Context<'_>,
+) -> Poll<Option<T>> {
+    #[cfg(test)]
+    tests::BESIDE.with(|n| n.set(n.get() + 1));
+    let enter = Enter::<T>::new(id);
+    let finished = body.poll(cx).is_ready();
+    let item = enter.take();
+    drop(enter);
+    *done = finished;
+    if item.is_none() && !finished {
+        return Poll::Pending;
+    }
+    Poll::Ready(item)
+}
+
+/// [`poll_beside`]'s poll: marks the generator the thread's active one of
+/// `T` and sets the slot's content (the enclosing poll's item) aside. The
 /// poll's [`Enter::take`] restores the enclosing generator; dropping puts the
 /// set-aside item back, on unwind as well (then restoring the enclosing
-/// generator too, and dropping whatever this poll left in the slot). An
-/// empty slot (every poll but the nested case) costs a flag check.
+/// generator too, and dropping whatever this poll left in the slot).
 struct Enter<T: Yielded> {
     outer_id: u64,
     outer: Option<T>,
@@ -215,17 +317,9 @@ struct Enter<T: Yielded> {
 impl<T: Yielded> Enter<T> {
     #[inline]
     fn new(id: u64) -> Self {
-        T::slot().with(|slot| {
-            let outer_id = slot.active.replace(id);
-            let full = slot.item.borrow().is_some();
-            Self {
-                outer_id,
-                outer: if full {
-                    slot.item.borrow_mut().take()
-                } else {
-                    None
-                },
-            }
+        T::slot().with(|slot| Self {
+            outer_id: slot.active.replace(id),
+            outer: slot.item.borrow_mut().take(),
         })
     }
 
@@ -233,28 +327,19 @@ impl<T: Yielded> Enter<T> {
     /// active one again.
     #[inline]
     fn take(&self) -> Option<T> {
-        T::slot().with(|slot| {
-            slot.active.set(self.outer_id);
-            slot.item.borrow_mut().take()
-        })
+        leave::<T>(self.outer_id)
     }
 }
 
 impl<T: Yielded> Drop for Enter<T> {
     fn drop(&mut self) {
-        let left = if let Some(outer) = self.outer.take() {
-            T::slot().with(|slot| {
-                slot.active.set(self.outer_id);
-                slot.item.borrow_mut().replace(outer)
-            })
-        } else if std::thread::panicking() {
-            T::slot().with(|slot| {
-                slot.active.set(self.outer_id);
-                slot.item.borrow_mut().take()
-            })
-        } else {
-            None
-        };
+        // After `take`, the slot is empty and nothing is left over; on
+        // unwind, what this poll left there comes back and is dropped.
+        let outer = self.outer.take();
+        let left = T::slot().with(|slot| {
+            slot.active.set(self.outer_id);
+            std::mem::replace(&mut *slot.item.borrow_mut(), outer)
+        });
         // Outside the slot's borrow: an item's own drop may poll.
         drop(left);
     }
@@ -269,16 +354,18 @@ impl<T: Yielded, F: Future<Output = ()>> Stream for Generator<T, F> {
         if *me.done {
             return Poll::Ready(None);
         }
-        let enter = Enter::<T>::new(*me.id);
+        let Some(turn) = Turn::<T>::begin(*me.id) else {
+            return poll_beside(*me.id, me.done, me.body, cx);
+        };
         let finished = me.body.poll(cx).is_ready();
-        let item = enter.take();
-        drop(enter);
         *me.done = finished;
-        match item {
-            Some(item) => Poll::Ready(Some(item)),
-            None if finished => Poll::Ready(None),
-            None => Poll::Pending,
+        // For the gateway's item types `Ready(Some(item))` has the item's own
+        // layout: one copy, straight from the slot into the result.
+        let item = turn.end();
+        if item.is_none() && !finished {
+            return Poll::Pending;
         }
+        Poll::Ready(item)
     }
 
     fn size_hint(&self) -> (usize, Option<usize>) {
@@ -303,6 +390,20 @@ mod tests {
     use std::sync::atomic::{AtomicU32, Ordering};
     use std::sync::{Arc, Mutex};
 
+    thread_local! {
+        /// Polls this thread sent through [`poll_beside`], the set-aside
+        /// path whose guard holds an item: only a slot full on entry may
+        /// take it.
+        pub(super) static BESIDE: Cell<u32> = const { Cell::new(0) };
+    }
+
+    /// How many polls on this thread took the set-aside path while `f` ran.
+    fn beside_polls(f: impl FnOnce()) -> u32 {
+        let before = BESIDE.with(Cell::get);
+        f();
+        BESIDE.with(Cell::get) - before
+    }
+
     fn poll<S: Stream + Unpin>(s: &mut S) -> Poll<Option<S::Item>> {
         let mut cx = Context::from_waker(std::task::Waker::noop());
         s.poll_next_unpin(&mut cx)
@@ -314,6 +415,20 @@ mod tests {
         fn drop(&mut self) {
             self.0.lock().unwrap().push("dropped");
         }
+    }
+
+    #[test]
+    fn the_common_poll_path_carries_nothing_item_sized() {
+        // What made the first version cost the gateway CPU per item: a slot
+        // with drop glue gets a thread-exit destructor whose registration is
+        // checked on every access, and a poll guard holding an item gets
+        // that field copied on every poll.
+        type Event = Result<omni_ir::stream::StreamEvent, omni_ir::error::GatewayError>;
+        type Frames = Result<hyper::body::Frame<bytes::Bytes>, std::io::Error>;
+        assert!(!std::mem::needs_drop::<Slot<Event>>());
+        assert!(!std::mem::needs_drop::<Slot<Frames>>());
+        assert_eq!(size_of::<Turn<Event>>(), size_of::<u64>());
+        assert_eq!(size_of::<Turn<Frames>>(), size_of::<u64>());
     }
 
     #[test]
@@ -329,12 +444,19 @@ mod tests {
         }));
         assert_eq!(steps.load(Ordering::SeqCst), 0, "lazy");
         assert_eq!(s.size_hint(), (0, None));
-        for i in 1..=3u32 {
-            assert_eq!(poll(&mut s), Poll::Ready(Some(i)));
-            // The body is parked at the emit that produced `i`: no read-ahead.
-            assert_eq!(steps.load(Ordering::SeqCst), i);
-        }
-        assert_eq!(poll(&mut s), Poll::Ready(None));
+        let beside = beside_polls(|| {
+            for i in 1..=3u32 {
+                assert_eq!(poll(&mut s), Poll::Ready(Some(i)));
+                // The body is parked at the emit that produced `i`: no read-ahead.
+                assert_eq!(steps.load(Ordering::SeqCst), i);
+            }
+            assert_eq!(poll(&mut s), Poll::Ready(None));
+        });
+        // An empty slot on entry: every poll took the common path.
+        assert_eq!(
+            beside, 0,
+            "a poll with an empty slot took the set-aside path"
+        );
         assert_eq!(steps.load(Ordering::SeqCst), 13);
         assert!(s.is_terminated());
         assert_eq!(s.size_hint(), (0, Some(0)));
@@ -406,10 +528,18 @@ mod tests {
             y.emit(2).await;
         }));
         let mut out = Vec::new();
-        while let Poll::Ready(Some(i)) = poll(&mut outer) {
-            out.push(i);
-        }
+        let beside = beside_polls(|| {
+            while let Poll::Ready(Some(i)) = poll(&mut outer) {
+                out.push(i);
+            }
+        });
         assert_eq!(out, [1, 11, 21, 31, 2]);
+        // Nested, but the outer item has always gone out before the inner
+        // poll: the slot is empty, so the common path.
+        assert_eq!(
+            beside, 0,
+            "a poll with an empty slot took the set-aside path"
+        );
     }
 
     #[test]
@@ -424,9 +554,13 @@ mod tests {
             let ((), got) = both.await;
             y.emit(got.unwrap() + 1000).await;
         }));
-        assert_eq!(poll(&mut outer), Poll::Ready(Some(1)));
-        assert_eq!(poll(&mut outer), Poll::Ready(Some(1099)));
-        assert_eq!(poll(&mut outer), Poll::Ready(None));
+        let beside = beside_polls(|| {
+            assert_eq!(poll(&mut outer), Poll::Ready(Some(1)));
+            assert_eq!(poll(&mut outer), Poll::Ready(Some(1099)));
+            assert_eq!(poll(&mut outer), Poll::Ready(None));
+        });
+        // Only the inner poll that found the outer item in the slot.
+        assert_eq!(beside, 1);
     }
 
     #[test]
