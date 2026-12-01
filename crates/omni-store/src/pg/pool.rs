@@ -28,6 +28,7 @@ use crate::error::StoreError;
 use std::collections::{HashMap, VecDeque};
 use std::future::Future;
 use std::ops::Deref;
+use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 use tokio::sync::Semaphore;
@@ -116,21 +117,31 @@ impl Pool {
         })
     }
 
-    async fn open(&self) -> Result<Connection, StoreError> {
-        let inner = &self.inner;
-        let connect = inner.config.connect(inner.tls.clone());
-        let (client, connection) = tokio::time::timeout(inner.create, connect)
-            .await
-            .map_err(|_| pool_error(CREATE_TIMEOUT))??;
-        let task = tokio::spawn(async move {
-            if let Err(e) = connection.await {
-                tracing::warn!(reason = %e, "postgres connection error");
-            }
-        });
-        Ok(Connection {
-            client,
-            task,
-            statements: StatementCache::default(),
+    /// Opens a connection, behind one pointer. The connect state (TCP, TLS,
+    /// startup) is about 4 KiB; inline, it would be part of every future
+    /// that checks out a connection, up to `http::server::handle`'s, which
+    /// hyper keeps for each open connection's life. Type-erased, so its code
+    /// exists once rather than inside every caller's. Cold: it runs only
+    /// when no idle connection is left. One allocation per connection opened.
+    #[cold]
+    #[inline(never)]
+    fn open(&self) -> Pin<Box<dyn Future<Output = Result<Connection, StoreError>> + Send + '_>> {
+        Box::pin(async move {
+            let inner = &self.inner;
+            let connect = inner.config.connect(inner.tls.clone());
+            let (client, connection) = tokio::time::timeout(inner.create, connect)
+                .await
+                .map_err(|_| pool_error(CREATE_TIMEOUT))??;
+            let task = tokio::spawn(async move {
+                if let Err(e) = connection.await {
+                    tracing::warn!(reason = %e, "postgres connection error");
+                }
+            });
+            Ok(Connection {
+                client,
+                task,
+                statements: StatementCache::default(),
+            })
         })
     }
 }
@@ -385,5 +396,30 @@ impl GenericClient for Transaction<'_> {
     }
     fn statements(&self) -> &StatementCache {
         self.statements
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{Pool, Settings, tls};
+    use std::time::Duration;
+
+    /// A checkout's future is part of every future that awaits one (the
+    /// admin routes', and through them each connection's in the gateway),
+    /// so opening a connection, which may never happen, stays out of it.
+    #[test]
+    fn a_checkout_future_leaves_the_connect_state_on_the_heap() {
+        let pool = Pool::new(Settings {
+            config: tokio_postgres::Config::new(),
+            tls: tls::Connector::new(),
+            max_size: 1,
+            wait: Duration::from_secs(1),
+            create: Duration::from_secs(1),
+        });
+        let checkout = pool.get();
+        let bytes = std::mem::size_of_val(&checkout);
+        eprintln!("Pool::get state machine bytes={bytes}");
+        // 288 with the connect behind a pointer, 4448 with it inline.
+        assert!(bytes <= 1024, "Pool::get future is {bytes} bytes");
     }
 }
