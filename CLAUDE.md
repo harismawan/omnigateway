@@ -153,6 +153,13 @@ pinned by `test/lib/domain.test.ts` on the Rust cases:
   event) and `scripts/bench/rounds.sh` + `compare.ts` (whole gateway, per request; method in
   `docs/benchmarks/provider-matrix.md`). A fingerprint or feature that adds per-request work says
   how much. Pin for the signing hot spot: `omni-crypto/tests/cch_cost.rs`.
+- `runtime/generator.rs` runs per streamed event. Pinned: the slot has no drop glue (no
+  thread-local destructor check) and the common poll's guard `Turn` is one id
+  (`the_common_poll_path_carries_nothing_item_sized`); only a slot full on entry takes the
+  item-holding `poll_beside` path (`BESIDE` counter in its unit tests). Unpinned, checked by reading
+  the emitted code: an item goes from its emit to the consumer with one `memcpy` call (emit swaps
+  into the slot; `*held = this.item.take()` instead adds calls no test sees). Judge a change there
+  by gateway CPU on `many-chunks` and the `chunks-2000` cases, never a microbenchmark alone.
 
 ## Adding a provider
 
