@@ -1,6 +1,6 @@
 //! Bootstrap (`loadCodeAssist`, `onboardUser`) and quota
-//! (`retrieveUserQuotaSummary`) in the App 2.36.0 / CLI 1.5.19 shape captured on
-//! 2026-11-28 (`scripts/capture/antigravity`, `fixtures/antigravity-2.36.0.json`):
+//! (`retrieveUserQuotaSummary`) in the App 2.37.0 / CLI 1.5.21 shape captured on
+//! 2026-12-01 (`scripts/capture/antigravity`, `fixtures/antigravity-2.37.0.json`):
 //! `daily-cloudcode-pa`, the Hub UA, no `Accept`, `tierId`, and the App's Go
 //! JSON spacing. Then the Google OAuth calls in Go's default-client shape.
 use omni_providers::antigravity::oauth::{load_request, onboard_request};
@@ -8,10 +8,10 @@ use omni_providers::oauth::AuthRequest;
 use serde_json::json;
 
 const HOST: &str = "https://daily-cloudcode-pa.googleapis.com/v1internal:";
-const UA: &str = "antigravity/hub/2.36.0 (aidev_client; os_type=linux; arch=amd64; cl=1031268331)";
+const UA: &str = "antigravity/hub/2.37.0 (aidev_client; os_type=linux; arch=amd64; cl=1033035865)";
 
 fn fixture() -> serde_json::Value {
-    serde_json::from_str(include_str!("fixtures/antigravity-2.36.0.json")).expect("fixture")
+    serde_json::from_str(include_str!("fixtures/antigravity-2.37.0.json")).expect("fixture")
 }
 
 fn names(r: &AuthRequest) -> Vec<&str> {

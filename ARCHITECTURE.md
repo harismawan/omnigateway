@@ -386,8 +386,8 @@ Cloud Code project id). The project id is minted during OAuth and lives on
 `credential.providerData`; the codec refuses a request that would send it blank. Inference uses
 `daily-cloudcode-pa.googleapis.com` — the plain host answers `429 RESOURCE_EXHAUSTED` for an
 account with quota left, which reads as an account problem rather than a URL one. Inference,
-bootstrap and quota share the App 2.36.0 capture's header list and Go JSON spacing
-(`tests/fixtures/antigravity-2.36.0.json`); Google token grants and userinfo wear Go's default
+bootstrap and quota share the App 2.37.0 capture's header list and Go JSON spacing
+(`tests/fixtures/antigravity-2.37.0.json`); Google token grants and userinfo wear Go's default
 client, as the App and CLI sent them.
 
 The OpenAI OAuth leg is the Codex surface and wears Codex 0.172.0's captured fingerprint
