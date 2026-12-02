@@ -80,14 +80,11 @@ pub fn request(
     if provider == "anthropic" {
         headers.push(("anthropic-beta".into(), "oauth-2025-04-20".into()));
         if operation == "usage" {
+            // The plain-HTTP `claude-code/<version>` shape, claiming the
+            // version the billing line claims (validated, read once).
             headers.push((
                 "User-Agent".into(),
-                format!(
-                    "claude-code/{}",
-                    std::env::var("OMNI_ANTHROPIC_CLI_VERSION")
-                        .unwrap_or(omni_crypto::cch::DEFAULT_CLI_VERSION.into())
-                )
-                .into(),
+                format!("claude-code/{}", crate::anthropic::profile::cli_version()).into(),
             ));
         }
     }
@@ -466,5 +463,61 @@ mod tests {
             "CONFLICT: reset claim refused: already_used"
         );
         assert!(request("antigravity", "list", "access", &json!({}), Value::Null).is_none());
+    }
+
+    /// Set in a child to the version its profile must settle on.
+    const UA_CHILD: &str = "OMNI_QUOTA_UA_CHILD";
+
+    /// The Anthropic usage probe claims the profile's validated, once-read
+    /// version. The profile captures its environment once per process, so each
+    /// override runs in a child cleared of every ambient `OMNI_*` value.
+    #[test]
+    fn anthropic_usage_user_agent_claims_the_profile_version() {
+        if let Some(want) = std::env::var_os(UA_CHILD) {
+            let version = crate::anthropic::profile::cli_version();
+            assert_eq!(version, want.to_str().expect("utf-8"));
+            let probe = request("anthropic", "usage", "access", &json!({}), Value::Null)
+                .expect("anthropic usage");
+            let agents = probe
+                .http
+                .headers
+                .iter()
+                .filter(|(name, _)| name.eq_ignore_ascii_case("user-agent"))
+                .map(|(_, value)| value.as_ref())
+                .collect::<Vec<_>>();
+            assert_eq!(agents, [format!("claude-code/{version}")]);
+            return;
+        }
+        let default = omni_crypto::cch::DEFAULT_CLI_VERSION;
+        let overlong = "9".repeat(201);
+        for (set, want) in [
+            ("9.9.9", "9.9.9"),
+            ("9.9.9\u{7f}", default),
+            ("9.9.9\u{1}", default),
+            (overlong.as_str(), default),
+            ("", default),
+        ] {
+            let mut child = std::process::Command::new(std::env::current_exe().expect("exe"));
+            child.args([
+                "quota::tests::anthropic_usage_user_agent_claims_the_profile_version",
+                "--exact",
+            ]);
+            for (name, _) in std::env::vars_os() {
+                if name.to_string_lossy().starts_with("OMNI_") {
+                    child.env_remove(name);
+                }
+            }
+            let out = child
+                .env(UA_CHILD, want)
+                .env("OMNI_ANTHROPIC_CLI_VERSION", set)
+                .output()
+                .expect("child");
+            let stdout = String::from_utf8_lossy(&out.stdout);
+            assert!(
+                out.status.success() && stdout.contains("1 passed"),
+                "{set:?}: {stdout}{}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+        }
     }
 }
