@@ -50,7 +50,7 @@ pub struct Endpoints {
 /// discovery is what runs before there is anything to present. The host
 /// applies the short (15 second) deadline — a connect flow waits on it.
 ///
-/// Captured from 1.0.92: `accept: */*` and the user agent, nothing else — no
+/// Captured from 1.0.98: `accept: */*` and the user agent, nothing else — no
 /// client-identity headers, no version.
 pub fn discovery_request() -> AuthRequest {
     let mut extra = vec![("accept".into(), "*/*".into())];
@@ -152,7 +152,7 @@ pub fn start(
     set("code_challenge", challenge);
     set("code_challenge_method", "S256");
     set("state", state);
-    // 1.0.92 sends a UUIDv7 here (and as `state`, which the host mints).
+    // 1.0.98 sends a UUIDv7 here (and as `state`, which the host mints).
     set("nonce", &nonce());
     // xAI's own client identifies itself here. There is deliberately no
     // `plan` parameter: the widely copied `plan=generic&referrer=hermes-agent`
@@ -176,7 +176,7 @@ pub fn start(
     })
 }
 
-/// A random UUIDv7 stamped with now, the shape 1.0.92's nonce has.
+/// A random UUIDv7 stamped with now, the shape 1.0.98's nonce has.
 fn nonce() -> String {
     let now_ms = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -203,7 +203,7 @@ pub fn pasted_code(code: &str, pending: &PendingFlow) -> Result<String, GatewayE
     Ok(omni_ir::js::trim(raw_code).to_owned())
 }
 
-/// The code exchange: the one OAuth request 1.0.92 sends
+/// The code exchange: the one OAuth request 1.0.98 sends
 /// `x-grok-client-version` on. Body order as captured.
 pub fn exchange_request(raw_code: &str, pending: &PendingFlow, token_url: &str) -> AuthRequest {
     post_token(
@@ -219,7 +219,7 @@ pub fn exchange_request(raw_code: &str, pending: &PendingFlow, token_url: &str) 
     )
 }
 
-/// The refresh grant as 1.0.92 sends it: no version header, and
+/// The refresh grant as 1.0.98 sends it: no version header, and
 /// `refresh_token` before `client_id`.
 pub fn refresh_request(refresh_token: &str, token_url: &str) -> AuthRequest {
     post_token(

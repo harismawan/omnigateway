@@ -149,7 +149,7 @@ count is far harder to diagnose than a recorded degradation.
 results flow through untouched today; a decode test covers a tool result carrying an incomplete
 escape sequence.
 
-`BODY_ORDER` follows the 1.0.92 capture (sorted keys, `temperature` after `tools`); see
+`BODY_ORDER` follows the 1.0.98 capture (sorted keys, `temperature` after `tools`); see
 [Body shape](#body-shape).
 
 ### Images
@@ -194,17 +194,26 @@ needs an IR representation for an opaque provider-owned blob, and that is a sepa
 ## Client Identity
 
 The gateway presents as xAI's own CLI, `@xai-official/grok` on npm (a native Rust binary per
-platform). **Current fingerprint: 1.0.92**, captured 2026-11-28 by running the shipped
-`grok-linux-x64` binary (`grok 1.0.92 (b06756fd6256)`) headless (`grok -p`) in a loopback-only
-network namespace against a local HTTP/1.1 recorder, with synthetic logins: `XAI_API_KEY` for the
-API-key leg, and a completed loopback PKCE login against a fake OIDC issuer
+platform). **Current fingerprint: 1.0.98**, captured 2026-12-02 by running the shipped
+`grok-linux-x64` binary (`grok 1.0.98 (11c359439e88)`) headless (`grok -p`, then `grok -c -p`) in a
+loopback-only network namespace against a local HTTP/1.1 recorder, with synthetic logins:
+`XAI_API_KEY` for the API-key leg, and a completed loopback PKCE login against a fake OIDC issuer
 (`[grok_com_config.oauth2] issuer`) for the session leg; `GROK_CLI_CHAT_PROXY_BASE_URL` and
-`GROK_XAI_API_BASE_URL` pointed both legs at the recorder. The sanitized capture is
-`crates/omni-providers/tests/fixtures/grok-1.0.92.json`, pinned by
+`GROK_XAI_API_BASE_URL` pointed both legs at the recorder, which answers `GET /v1/models` with
+exactly this body (the condition the fixture records; see
+[The models list and the compaction headers](#the-models-list-and-the-compaction-headers)):
+
+```json
+{"object":"list","data":[{"id":"grok-4.6","object":"model","created":1764000000,"owned_by":"xai"}]}
+```
+
+The 1.0.92 binary run through the same harness reproduced its fixture
+exactly; 1.0.97 and 1.0.98 differ from it only in the version string. The sanitized capture is
+`crates/omni-providers/tests/fixtures/grok-1.0.98.json`, pinned by
 `crates/omni-providers/tests/grok_fingerprint.rs`. The version moves only with a new capture, and
 its shape with it.
 
-Two corrections to what third-party clients do, both confirmed by the 1.0.92 binary:
+Two corrections to what third-party clients do, both confirmed by the 1.0.98 binary:
 
 - The product token is **`grok-shell`**, not `grok-cli`. The format is
   `grok-shell/<version> (<os>; <arch>)` with Rust's `std::env::consts` spellings, compiled in:
@@ -221,13 +230,13 @@ Static inference headers (`profile.rs`), lowercase as the client writes them:
 | `x-grok-client-mode` | `headless` |
 | `x-xai-token-auth` | `xai-grok-cli` — **both legs** |
 | `x-authenticateresponse` | `authenticate-response` — **both legs** |
-| `x-grok-client-version` | `1.0.92`, env `OMNI_GROK_CLI_VERSION` |
+| `x-grok-client-version` | `1.0.98`, env `OMNI_GROK_CLI_VERSION` |
 | `x-grok-client-identifier` | `grok-shell` |
 | `accept` | `text/event-stream` |
 | `x-grok-doom-loop-check` | `1024` |
 | `x-grok-exact-repetition-check` | `64` |
 
-1.0.92 sends the two token-auth headers to the API host with an API key too, so they are no longer
+1.0.98 sends the two token-auth headers to the API host with an API key too, so they are no longer
 proxy-only. The two loop-check headers ride every main-turn Responses request (only the
 session-title helper omits them); they are the client's defaults, and what the server does with
 them is not measured.
@@ -247,17 +256,63 @@ deflate` (reqwest's) is sent; the shared transport decodes the answer (`http/dec
 adds `connection: keep-alive`, which the client does not send. `OMNI_ORDER_GROK` reorders the
 inference headers only.
 
+**HTTP/2.** A local TLS server offering `h2` and `http/1.1` got HTTP/2 for every request of an
+API-key `grok -p` run (model list, `/v1/api-key`, title helper, main turn, turn summary), in the
+same header order with `:authority` for `host`: measured on 1.0.92, 1.0.97 and 1.0.98. The session
+leg and the OAuth requests were not run against an `h2` server. Over TLS restricted to `http/1.1`
+the API-key leg is identical to the plain-http capture (same three versions). This transport
+speaks HTTP/1.1 only; whether the real proxy offers `h2` is not measured.
+
+### The models list and the compaction headers
+
+Two main-turn headers depend on model metadata, not on the version. Measured on 1.0.98 with
+controlled `GET /v1/models` answers (API-key leg, `grok -p` then `grok -c -p`; the session leg
+checked with no list and with the fixture's list); the no-list case also on 1.0.92 and 1.0.97
+(API-key leg, one prompt):
+
+- The client reads the list through one OpenAI-shaped source (`remote::model_source::oai`) from
+  `GROK_XAI_API_BASE_URL` with an API key and from `GROK_CLI_CHAT_PROXY_BASE_URL` with a session.
+  A listed entry for the model **replaces** the built-in entry; only `context_window` is inherited
+  when missing (`context_length` is not read as one).
+- `x-compactions-remaining` comes from the entry's `compactions_remaining`; `x-compaction-at` from
+  its `compaction_at_tokens`. Both sit after `x-authenticateresponse` (remaining first), on main
+  turns, compaction requests and the title-refresh helper, never on the title or turn-summary
+  helper. Absent or `null`, the header is not sent.
+- `compaction_at_tokens: <n>` sends `<n>`; `true` sends `auto_compact_threshold_percent` of
+  `context_window` (no percent: 85, so 425000 for an inherited 500000; `context_window: 100000`
+  gives 85000, with percent 50 gives 50000). The value does not change across turns.
+- `compactions_remaining: 1` (an integer) sends that count on every request, before and after an
+  applied summary. `true` sends `1` until the first applied summary and `0` on every request
+  after it, compaction requests included (forced by reporting 450000 input tokens and answering
+  the summary prompt with a nine-section `<summary>`).
+- No list (404) or an empty `data` array leaves the built-in entry (`compaction_at_tokens: true`,
+  `compactions_remaining: 1`, 80 % of 500000), so the client sends `x-compactions-remaining: 1`
+  and `x-compaction-at: 400000` on both legs. A list without `grok-4.6` makes the client switch to
+  a listed model instead (a lone `grok-4` entry: `x-grok-model-override: grok-4` over
+  `/v1/chat/completions`, neither header). The fixture's list carries neither field, so neither
+  header is in the fixture.
+- The same choice moves two body values, not keys: the built-in entry and a documented entry with
+  `capabilities.default_reasoning_effort: "high"` add `reasoning.effort: "high"`, and the built-in
+  entry (`supports_backend_search: true`) adds the `x_search` tool.
+
+What a real account produces: xAI's published `GET /v1/models` entry (`id, aliases,
+context_length, created, object, owned_by`, token prices, `long_context_threshold`,
+`capabilities`) has neither compaction field; served verbatim in that shape, the client sent
+neither header. That is the API host, so an API-key account most likely sends neither. The
+session leg reads `cli-chat-proxy`'s own list, whose shape is undocumented: if it mirrors the
+built-in entry, the client sends both. Not measured; the gateway sends neither header.
+
 **The version.** The 0.2.120 default was an on-the-wire observation borrowed from CLIProxyAPI,
 chosen because xAI's source tree only showed a build-time `GROK_VERSION` falling back to the crate
 version. xAI now ships the CLI itself on npm, so the version is a quote of a shipped artefact:
-`grok --version` and every `x-grok-client-version` the binary sends read `1.0.92`. CLIProxyAPI
+`grok --version` and every `x-grok-client-version` the binary sends read `1.0.98`. CLIProxyAPI
 (secondary source) records the proxy answering **426** below `1.0.13` from 2026-10-01 (their
-issue #6249), so 0.2.120 would be refused. Live acceptance of 1.0.92 is not measured; the env
+issue #6249), so 0.2.120 would be refused. Live acceptance of 1.0.98 is not measured; the env
 override remains the operator's fix for the next gate.
 
 ### Per-request headers
 
-Captured semantics (1.0.92, across a two-prompt session with a tool loop):
+Captured semantics (1.0.98, as 1.0.92, across a two-prompt session with a tool loop):
 
 - `x-grok-conv-id` = `x-grok-session-id` = body `prompt_cache_key`: one UUIDv7 per session,
   stable across prompts.
@@ -290,12 +345,12 @@ API key; an API-key credential here has none, so it sends none.
 
 ### Body shape
 
-Captured from 1.0.92: top-level keys are written **sorted** (`include, input, max_output_tokens,
-model, prompt_cache_key, reasoning, store, stream, text, tool_choice, tools`), except
-`temperature`, which follows `tools` (seen only on the session-title helper). `BODY_ORDER` follows
-that, placing keys the client never sent (`instructions`, `metadata`, `parallel_tool_calls`,
-`service_tier`) at their sorted position. A `function_call` input item is `type, arguments,
-call_id, name`.
+Captured from 1.0.98 (as 1.0.92): top-level keys are written **sorted** (`include, input,
+max_output_tokens, model, prompt_cache_key, reasoning, store, stream, text, tool_choice,
+tools`), except `temperature`, which follows `tools` (seen only on the session-title helper).
+`BODY_ORDER` follows that, placing keys the client never sent (`instructions`, `metadata`,
+`parallel_tool_calls`, `service_tier`) at their sorted position. A `function_call` input item is
+`type, arguments, call_id, name`.
 
 Two body differences are recorded and **not** adopted, because they change translation rather
 than identity: the client sends its system prompt as `input[0]` with `role: "system"` and never
@@ -320,8 +375,8 @@ sends `instructions`; and it sends text-only message `content` as a plain string
 Authorize and token endpoints come from OIDC discovery rather than being hardcoded, matching xAI's
 client (`protocol.rs:306`).
 
-**1.0.92 capture.** Client id, scopes, `referrer=grok-build` and the authorize query order
-(`response_type, client_id, redirect_uri, scope, code_challenge, code_challenge_method, state,
+**1.0.98 capture** (as 1.0.92). Client id, scopes, `referrer=grok-build` and the authorize query
+order (`response_type, client_id, redirect_uri, scope, code_challenge, code_challenge_method, state,
 nonce, referrer`) are unchanged; `state` and `nonce` are UUIDv7s (the codec's nonce now is; the
 host mints `state`). The OAuth requests carry none of the inference identity headers:
 
@@ -526,12 +581,19 @@ Recorded so a future reader knows which numbers were quoted and which were chose
    confirms acceptance. The one first-hand probe in the corpus (pi-xai-oauth ADR 0002) never got past
    a 402 entitlement gate, which is itself worth knowing — **entitlement is checked before schema
    validation**, so an unentitled account cannot be used to test parameter support.
-2. **`x-grok-client-version: 1.0.92`** — quoted from the shipped binary and its own wire, but
+2. **`x-grok-client-version: 1.0.98`** — quoted from the shipped binary and its own wire, but
    live acceptance by the proxy is not measured; the only rejection on record is CLIProxyAPI's 426
    below 1.0.13. Env-overridable for this reason. HTTP/2 against the real TLS proxy is also
-   unmeasured: the capture is HTTP/1.1, and this transport speaks nothing else.
+   unmeasured: the capture is HTTP/1.1, the client takes `h2` when a server offers it, and this
+   transport speaks nothing else.
 3. **Responses SSE event set** — assumed to match OpenAI's. No authoritative enumeration exists, which
    is why unknown events must fail visibly.
+4. **`x-compactions-remaining` / `x-compaction-at` on the session leg** — not sent. The client sends
+   them exactly when its model entry carries `compactions_remaining` / `compaction_at_tokens`
+   ([measured](#the-models-list-and-the-compaction-headers)), and on the session leg that entry
+   comes from `cli-chat-proxy`'s `GET /v1/models`, whose shape is unknown. A real session account
+   would send `1` / `400000` for `grok-4.6` if the proxy's entry matches the built-in one; nothing
+   observed settles it, and what the proxy does with either header is unknown.
 
 Resolved since the first draft, and recorded here so the reasoning is not repeated: image input is
 documented for all six models; `maxOutputTokens` is a published 128,000 API default; and the params
@@ -542,12 +604,12 @@ the proxy genuinely rejects are enumerated above with a verbatim error message b
 - Cap `Retry-After` in `packages/providers/src/http.ts` for every provider, and decide whether an
   HTTP-date should fall back to exponential backoff. Optionally read `x-should-retry`, which xAI
   emits and the shared retry path currently ignores.
-- Decide whether to send the system prompt as a `role: "system"` input item. xAI's own 1.0.92
+- Decide whether to send the system prompt as a `role: "system"` input item. xAI's own 1.0.98
   client does exactly that, always as `input[0]`, and never sends `instructions` — first-hand
   evidence that the proxy accepts a system role in `input`. The adapter still sends mid-conversation
   system turns as `developer` (`grok:system-turn-as-developer`) and the top-level system as
   `instructions`; changing either moves the cache key and the translation, not just identity.
-- Text-only message `content` as a plain string, as 1.0.92 sends it.
+- Text-only message `content` as a plain string, as 1.0.98 sends it.
 - Round-trip xAI's encrypted reasoning content instead of dropping thinking blocks.
 - Server-side tools (`web_search`, `x_search`, `code_execution`) as Anthropic-native-style
   provider-owned tool definitions.
@@ -566,3 +628,8 @@ the proxy genuinely rejects are enumerated above with a verbatim error message b
   agent id, a UUIDv7 nonce, and OAuth requests without the inference identity headers (`accept:
   */*`; version header on the code exchange only; refresh form `refresh_token` before
   `client_id`). Urgent because the proxy reportedly answers 426 below 1.0.13.
+- **2026-12-02** — moved to **1.0.98** (npm `latest`, published 2026-12-01; 1.0.97 captured the
+  same way on the way) from a new capture (fixture `grok-1.0.98.json`, replacing
+  `grok-1.0.92.json`). Every recorded flow — both inference legs, the title helper, discovery,
+  code exchange, refresh, the authorize query — and the per-request id semantics, body and form
+  key order match 1.0.92 apart from the version, so only the version moved.

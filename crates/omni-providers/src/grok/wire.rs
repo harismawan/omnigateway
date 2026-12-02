@@ -61,7 +61,7 @@ fn encode_tool_choice(c: &ToolChoice) -> Value {
 /// conversation keeps, so that is what is hashed. An empty input omits
 /// `firstInput` entirely, exactly as `JSON.stringify` drops `undefined`.
 ///
-/// Shaped as a UUIDv7 because 1.0.92 sends its session id here — the same
+/// Shaped as a UUIDv7 because 1.0.98 sends its session id here — the same
 /// value as `x-grok-conv-id`, which the codec reads back from this field. The
 /// instant is drawn from the digest into a past window, so a conversation
 /// keeps one key without a clock.
@@ -114,7 +114,7 @@ pub fn to_grok_wire(req: &ChatRequest, model: &str) -> Encoded {
         // both its position and its operator standing, inside the cacheable
         // prefix. Recorded still: the role is not the one the client wrote.
         // The original reason — that the backend refuses a `system` turn in
-        // `input` — is contradicted by xAI's own 1.0.92 client, which sends
+        // `input` — is contradicted by xAI's own 1.0.98 client, which sends
         // its system prompt as `input[0]` with `role: "system"`; switching is
         // a translation change, left open in the design's follow-ups.
         let as_developer = message.role == Role::System;
@@ -152,7 +152,7 @@ pub fn to_grok_wire(req: &ChatRequest, model: &str) -> Encoded {
                 }
                 ContentBlock::ToolUse(u) => {
                     flush(&mut parts, &mut input);
-                    // 1.0.92's key order: `arguments` before `call_id`.
+                    // 1.0.98's key order: `arguments` before `call_id`.
                     input.push(json!({
                         "type": "function_call",
                         "arguments": jsjson::to_string(&u.input),
