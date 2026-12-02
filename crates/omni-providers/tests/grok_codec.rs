@@ -1,5 +1,5 @@
 //! The wire grok puts on the socket. Header names, values and order are
-//! pinned against a 2026-11-28 capture of `@xai-official/grok` 1.0.92
+//! pinned against a 2026-12-02 capture of `@xai-official/grok` 1.0.98
 //! (`profile.rs`); the remaining literals were carried over from the TS
 //! adapter (`grokCodec.test.ts`, `grok.test.ts`).
 //!
@@ -31,7 +31,7 @@ use serde_json::{Map, Value, json};
 const PROXY: &str = "https://cli-chat-proxy.grok.com/v1/responses";
 const API: &str = "https://api.x.ai/v1/responses";
 
-/// The cache key `base()` derives: a UUIDv7, the shape 1.0.92 sends.
+/// The cache key `base()` derives: a UUIDv7, the shape 1.0.98 sends.
 /// Computed independently (Python `hashlib`) from the old 32-hex prefix
 /// digest `af75e45150ba5505736d80ccdd119119` through `thread_id_from`'s
 /// published steps, so the pin is not the function checking itself.
@@ -191,7 +191,7 @@ fn an_oauth_credential_goes_to_the_proxy_in_the_captured_session_order() {
     assert_eq!(sent.method, "POST");
     assert_eq!(sent.url, PROXY);
     assert_eq!(sent.body, body(OAUTH_KEY));
-    // 1.0.92's session leg: the bearer lands after the group id and the user
+    // 1.0.98's session leg: the bearer lands after the group id and the user
     // agent moves up. `traceparent` is captured but not sent;
     // `host`/`content-length` are given so they land in captured order.
     assert_eq!(
@@ -264,7 +264,7 @@ fn an_api_key_goes_to_the_api_host_in_the_captured_api_key_order() {
         header_of(&sent.headers, "Authorization"),
         Some("Bearer xai-key")
     );
-    // 1.0.92 sends both to the API host with an API key too.
+    // 1.0.98 sends both to the API host with an API key too.
     assert_eq!(
         header_of(&sent.headers, "x-xai-token-auth"),
         Some("xai-grok-cli")
@@ -310,7 +310,7 @@ fn the_conversation_id_is_the_cache_key_and_the_request_id_is_the_gateways() {
     // One value joins stdout, `request_logs` and the upstream rather than three.
     assert_eq!(header_of(headers, "x-grok-req-id"), Some("abc"));
     let conv = header_of(headers, "x-grok-conv-id").expect("conv id");
-    // 1.0.92 sends one session id as conversation, session and cache key.
+    // 1.0.98 sends one session id as conversation, session and cache key.
     assert_eq!(header_of(headers, "x-grok-session-id"), Some(conv));
     let body: Value = serde_json::from_str(&built.request.body).expect("body");
     assert_eq!(body["prompt_cache_key"], json!(conv));
@@ -392,7 +392,7 @@ fn the_turn_index_counts_user_prompts_not_tool_results() {
         ]
     })));
     let built = build(&req, "grok-4.6", &api_key(), None);
-    // 1.0.92 keeps the prompt's index across the tool loop answering it.
+    // 1.0.98 keeps the prompt's index across the tool loop answering it.
     assert_eq!(
         header_of(&built.request.headers, "x-grok-turn-idx"),
         Some("2")
@@ -690,7 +690,7 @@ fn round_trips_a_tool_call_and_its_result_as_top_level_input_items() {
             {"type": "function_call_output", "call_id": "call_1", "output": "found"}
         ])
     );
-    // Map equality ignores key order; 1.0.92 writes `arguments` second.
+    // Map equality ignores key order; 1.0.98 writes `arguments` second.
     let call = omni_ir::jsjson::to_string(&encoded.body["input"][1]);
     assert_eq!(
         call,
@@ -866,7 +866,7 @@ fn sends_the_device_identity_frozen_onto_the_credential() {
 fn mints_a_synthetic_but_stable_agent_id() {
     let a = mint();
     assert_eq!(a.agent_id.len(), 36);
-    // v5-shaped, as 1.0.92's machine-hash id is.
+    // v5-shaped, as 1.0.98's machine-hash id is.
     assert_eq!(a.agent_id.as_bytes()[14], b'5');
     assert!(
         a.agent_id
@@ -890,7 +890,7 @@ fn serializes_the_body_in_the_profiles_field_order() {
     ));
     let built = build(&req, "grok-4.6", &oauth(json!({})), None);
     let body: Map<String, Value> = serde_json::from_str(&built.request.body).expect("body");
-    // 1.0.92 sorts its keys; `reasoning` would sit after `prompt_cache_key`,
+    // 1.0.98 sorts its keys; `reasoning` would sit after `prompt_cache_key`,
     // but this request asks for none, and an absent field is skipped.
     assert_eq!(
         body.keys().map(String::as_str).collect::<Vec<_>>(),

@@ -62,26 +62,53 @@ App capture, below).
 
 ## Current inference fingerprint
 
-Captured 2026-11-28 from the official **Antigravity App 2.36.0**, Linux x86_64,
-Hub UI (archive SHA-256 `6fe418f0…608fb6`, GCS CRC32C verified), for an agent
-turn on `gemini-pro-agent`, and from the **CLI 1.5.19** (`linux_amd64`, manifest
-SHA-512 verified). See the
-[capture procedure](../../../scripts/antigravity-capture/README.md) and
-[sanitized fixture](../../../crates/omni-providers/tests/fixtures/antigravity-2.36.0.json).
+Captured 2026-12-01 from the official **Antigravity App 2.37.0**, Linux x86_64,
+Hub UI (archive SHA-256 `a415d936…049ab9`, GCS CRC32C verified), for two agent
+turns on `gemini-pro-agent`, and from the **CLI 1.5.21** (`linux_amd64`, archive
+SHA-256 `45c992ac…21426b`, manifest SHA-512 verified). See the
+[capture procedure](../../../scripts/capture/antigravity/README.md) and
+[sanitized fixture](../../../crates/omni-providers/tests/fixtures/antigravity-2.37.0.json).
 The CLI sent the same ordered envelope and header names, but its own UA
-(`antigravity/cli/1.5.19 (…; cl=1031513713; auth_method=consumer)`). The App
+(`antigravity/cli/1.5.21 (…; cl=1033148117; auth_method=consumer)`). The App
 also made a `checkpoint` request; the gateway only sends agent turns.
 
 | Field | App wire |
 | --- | --- |
-| User-Agent | `antigravity/hub/2.36.0 (aidev_client; os_type=linux; arch=amd64; cl=1031268331)` |
+| User-Agent | `antigravity/hub/2.37.0 (aidev_client; os_type=linux; arch=amd64; cl=1033035865)` |
 | HTTP/1.1 header order | `Host`, `User-Agent`, `Content-Length`, `Authorization`, `Content-Type`, `Accept-Encoding` |
 | Framing and media type | `Content-Length`, `Content-Type: application/json`; no `Transfer-Encoding` or `Accept` |
 | Body bytes | one space after every structural comma, none after a colon, no other whitespace |
 | Envelope order | `project`, `requestId`, `request`, `model`, `userAgent`, `requestType` |
 | Envelope identity | `userAgent: antigravity`, `requestType: agent`, `requestId: agent/<cascade uuid>/<Unix ms>/<trajectory uuid>/<last_step_index + 1>` |
 
-**What moved since 2.34.0** (recorded 2026-11-21; see History): the UA version
+**What moved since 2.36.0** (recorded 2026-11-28; see History): only the UA
+version and build, App `cl=1031268331` → `cl=1033035865` and CLI 1.5.19
+`cl=1031513713` → 1.5.21 `cl=1033148117`. Every other field the fixture records
+was re-observed unchanged: request line, header names, order and values,
+framing, body spacing (no violation on any Cloud Code body of either client),
+envelope order and identity, `requestId` derivation (`last_step_index` 0 and 2
+gave segments 1 and 3), bootstrap bodies, the refresh grant (its form
+byte-identical to `oauth::refresh_request`), userinfo, the CLI quota RPC and
+the CLI code exchange.
+
+**One call outside the fixture: `tokeninfo`.** The 2.37.0 App also sent `GET
+/oauth2/v3/tokeninfo?access_token=…` to `www.googleapis.com` (Go's default
+client: `Host, User-Agent: Go-http-client/1.1, Accept-Encoding: gzip`). It
+appeared in both App runs, each a startup from a login seeded with an expiry
+in the past, in the order refresh grant → `tokeninfo` → `loadCodeAssist`, with
+userinfo later in the sequence; the unonboarded run sent a second one after
+`onboardUser`, again before a refresh. Whether a login that has not expired
+triggers it was not tested, and the CLI 1.5.21 sent none in either run.
+Whether 2.36.0 made the call is **unknown**: its fixture does not record it,
+and its raw capture no longer exists. The gateway deliberately does not send
+it: it carries the access token in a query string, and adding an outbound call
+is a behaviour change, not a fingerprint bump.
+
+The 2.37.0 recording ran under `xvfb-run` (RHEL 10, with Xvfb added; it is not
+installed by default), driven over `--remote-debugging-port` from inside the
+namespace.
+
+**What moved from 2.34.0 to 2.36.0**: the UA version
 and build (`cl=1026637980` → `cl=1031268331`), and the agent turn's framing —
 2.34 sent it `Transfer-Encoding: chunked` in the order `Host, User-Agent,
 Transfer-Encoding, Authorization, Content-Type, Accept-Encoding`; 2.36 sends a
@@ -90,7 +117,8 @@ header list (`profile::cloud_code_headers`). The body spacing is Go
 `protojson`'s single-line output, which seeds that space from a hash of its
 binary (`google.golang.org/protobuf/internal/detrand`, present in the shipped
 `language_server`): it held on every Cloud Code body from both 2.36.0 and
-1.5.19, but a later build may drop it, so it moves only with a capture.
+1.5.19 (and again from 2.37.0 and 1.5.21), but a later build may drop it, so
+it moves only with a capture.
 Whether 2.34.0 spaced its bodies was not recorded. The envelope, its order and
 the request keys are unchanged.
 
@@ -115,7 +143,7 @@ the old UA, set `OMNI_UA_ANTIGRAVITY='antigravity/ide/2.12.2 darwin/arm64'`.
 That restores only the UA, not the previous header order, framing or envelope.
 
 **Bootstrap and quota follow the same capture** *(owner decision,
-2026-11-21, carried to 2.36.0)*. The App 2.36.0 recording supplied the
+2026-11-21, carried to 2.36.0 and 2.37.0)*. The App 2.37.0 recording supplied the
 bootstrap fingerprint: `loadCodeAssist` and `onboardUser` on
 `daily-cloudcode-pa`, the Hub UA, no `Accept` or `X-Goog-Api-Client`, the order
 above, and `onboardUser` with `{"tierId":…, "metadata":{"ideType":"ANTIGRAVITY"}}`
@@ -124,7 +152,7 @@ onboarding run used `CAPTURE_UNONBOARDED=1`). The builders supply `Host` and
 `Content-Length` themselves, since the transports would otherwise append them
 after the ordered list; the order is pinned on the socket in
 `http_client.rs`. The **quota RPC** (`retrieveUserQuotaSummary`,
-`{"project":…}`) was again seen only from the CLI (1.5.19), on
+`{"project":…}`) was again seen only from the CLI (1.5.21), on
 `daily-cloudcode-pa` with the same header order; no App quota summary was
 recorded. Sending it with the App's profile is a **gateway choice**, not an
 observed App request. One deliberate wire difference remains on these RPCs:
@@ -139,9 +167,9 @@ every tier is the next live check. Builders: Rust `oauth::code_assist_request`
 
 **Token grants and userinfo now follow the capture too** (2026-11-28). They
 kept omniroute's `antigravity/ide/2.12.2 darwin/arm64` identity (with `Accept:
-text/event-stream`) only because 2.34.0's recording held none. The 2.36.0 App
-refreshed an expired synthetic token and read `GET /oauth2/v2/userinfo`; the
-CLI 1.5.19 did the authorization-code exchange from a pasted code. All of them
+text/event-stream`) only because 2.34.0's recording held none. The 2.36.0 and
+2.37.0 Apps refreshed an expired synthetic token and read `GET /oauth2/v2/userinfo`; the
+CLIs 1.5.19 and 1.5.21 did the authorization-code exchange from a pasted code. All of them
 are Go's default client: `User-Agent: Go-http-client/1.1`, no `Accept`, order
 `Host, User-Agent, [Content-Length], [Authorization], Content-Type,
 Accept-Encoding`, and a form whose keys are sorted (`url.Values.Encode`) — the
@@ -165,7 +193,7 @@ is not adopted.
 
 - authorize `https://accounts.google.com/o/oauth2/v2/auth`
 - token `https://oauth2.googleapis.com/token`
-- userinfo `https://www.googleapis.com/oauth2/v2/userinfo` (the App 2.36.0 and CLI 1.5.19 path; `v1?alt=json` before 2026-11-28)
+- userinfo `https://www.googleapis.com/oauth2/v2/userinfo` (the App 2.36.0/2.37.0 and CLI 1.5.19/1.5.21 path; `v1?alt=json` before 2026-11-28)
 - redirect: `https://antigravity.google/oauth-callback`, Antigravity's own hosted
   callback, with the paste-the-URL fallback every provider here uses. It was a
   loopback first; see History for why that could not stay and what it drags with
@@ -971,6 +999,19 @@ them against 51 real 429s on the reporting key. Measured separately: the account
 admits exactly **10 concurrent** requests on this model, `200`×10 and
 `RATE_LIMIT_EXCEEDED` for the rest at bursts of 12, 30 and 60.
 
+### The App 2.36.0 fingerprint (2026-11-28), superseded by 2.37.0
+
+App 2.36.0 Linux x86_64 Hub (archive SHA-256 `6fe418f0…608fb6`) and CLI 1.5.19
+(`971a4aa7…6dae90`) set the profile until 2026-12-01. Its wire was today's
+except for the builds: Hub UA `antigravity/hub/2.36.0 (aidev_client;
+os_type=linux; arch=amd64; cl=1031268331)`, CLI UA `antigravity/cli/1.5.19
+(…; cl=1031513713; auth_method=consumer)`.
+
+The 2.36.0 recording was made on RHEL 10 before Xvfb was added (it is not
+installed by default), where `--ozone-platform=headless` crashed the App: it
+ran under `weston --backend=headless` with `--ozone-platform=wayland`, driven
+over `--remote-debugging-port` from inside the namespace.
+
 ### The App 2.34.0 fingerprint (2026-11-21), superseded by 2.36.0
 
 The first App recording, App 2.34.0 Linux x86_64 Hub (archive SHA-256
@@ -989,8 +1030,3 @@ recording did. Body spacing was not recorded. The chunked agent turn needed the
 shared transport's one provider exception (`http/wire.rs`: no automatic
 `Content-Length` beside an explicit `Transfer-Encoding: chunked`); since 2.36.0
 the codec sends no such header.
-
-The 2.36.0 recording was made on RHEL 10, which ships no Xvfb and on which
-`--ozone-platform=headless` crashed the App: it ran under `weston
---backend=headless` with `--ozone-platform=wayland`, driven over
-`--remote-debugging-port` from inside the namespace.

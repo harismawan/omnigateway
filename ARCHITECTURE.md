@@ -386,19 +386,19 @@ Cloud Code project id). The project id is minted during OAuth and lives on
 `credential.providerData`; the codec refuses a request that would send it blank. Inference uses
 `daily-cloudcode-pa.googleapis.com` — the plain host answers `429 RESOURCE_EXHAUSTED` for an
 account with quota left, which reads as an account problem rather than a URL one. Inference,
-bootstrap and quota share the App 2.36.0 capture's header list and Go JSON spacing
-(`tests/fixtures/antigravity-2.36.0.json`); Google token grants and userinfo wear Go's default
+bootstrap and quota share the App 2.37.0 capture's header list and Go JSON spacing
+(`tests/fixtures/antigravity-2.37.0.json`); Google token grants and userinfo wear Go's default
 client, as the App and CLI sent them.
 
 The OpenAI OAuth leg is the Codex surface and wears Codex 0.172.0's captured fingerprint
 (`tests/fixtures/codex-0.172.0.json`, `openai_fingerprint_literals.rs`); it moves only with a new
-capture (`scripts/capture/codex/README.md`). The Anthropic leg wears Claude Code 2.1.332's
-interactive-TUI fingerprint (`tests/fixtures/claude-code-2.1.332.json`,
+capture (`scripts/capture/codex/README.md`). The Anthropic leg wears Claude Code 2.1.333's
+interactive-TUI fingerprint (`tests/fixtures/claude-code-2.1.333.json`,
 `anthropic_fingerprint_literals.rs`): request line, headers, the billing line with its prompt
 fields, and a per-conversation session family constructed in `anthropic/identity.rs` and keyed by
 the credential's stored `providerData.idSalt` (so it survives a token refresh). The codec
 serializes the body last and `omni_crypto::cch::sign_anthropic_body` writes the `cch` token over it
-as the client's runtime would (pinned against the 2.1.332 binary by
+as the client's runtime would (pinned against the 2.1.333 binary by
 `omni-crypto/tests/data/cch.json`); the one later rewrite, the guardrail judge's surrogate restore,
 re-signs through `omni_providers::adapter::rewrite_sealed_body`. It moves only with a new capture
 (`scripts/capture/claude/README.md`). `custom` is the

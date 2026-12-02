@@ -25,7 +25,7 @@ and non-streaming collection continue to use the normal dispatch pipeline.
 ## Evidence and confidence
 
 Reconnaissance used public npm `@qoder-ai/qodercli` **1.1.82**; the profile now tracks
-**1.1.101** (see [CLI 1.1.101 capture](#cli-11101-capture-2026-11-28)). Extracted the embedded
+**1.1.103** (see [CLI 1.1.103 capture](#cli-11103-capture-2026-12-01)). Extracted the embedded
 298606-byte auth WASM solely for local protocol experiments; do not vendor the bundle.
 106 input comparisons confirmed a native JS body encoder and MD5 signature against WASM.
 An instrumented, in-memory test-key replacement confirmed AES-128-CBC (IV equals key,
@@ -55,8 +55,9 @@ Live login, refresh, model listing and inference are **not verified**. Endpoint 
 model-list response decoding, and server enforcement of UMID remain implementation gates.
 Do not claim a working live provider from mocked tests. If authenticated requests demand
 an unavailable UMID token, report the blocker; do not invent a successful fallback or launch
-the CLI behind the scenes. Research scripts currently live in `/tmp/opencode/qoder/`;
-durable fixtures must be self-contained, synthetic, and copied into the tests.
+the CLI behind the scenes. The research and capture scripts are not kept; the capture method is
+listed under [How the capture is run](#how-the-capture-is-run) so a later bump can rebuild it.
+Durable fixtures must be self-contained, synthetic, and copied into the tests.
 
 ## Authentication
 
@@ -127,7 +128,7 @@ base64 auth JSON, wrapped key, Unix timestamp seconds, encoded body and path
 Auth JSON fields: version v1, UUID requestId, info encryptUserInfo, cosyVersion, ideVersion "".
 Use requestStartedAt and requestId supplied to codec; deterministic documented fallbacks
 when absent, with no clock/randomness in buildRequest. CLI profile version override
-`OMNI_QODER_CLI_VERSION`, default `1.1.101`; the header shape is captured (below). No real
+`OMNI_QODER_CLI_VERSION`, default `1.1.103`; the header shape is captured (below). No real
 device headers or hostname.
 
 Decode direct OpenAI-like SSE and `{statusCodeValue,body}` envelopes. Handle DONE,
@@ -135,6 +136,77 @@ notification records and NOT_EXCEED_QUOTA as control frames. EXCEED_QUOTA must n
 treated as success; map to an existing retryable quota/rate error. Reject malformed JSON,
 business-error payloads and truncated streams visibly. Keep usage uncached/cache-read
 arithmetic disjoint. Tests pin error behavior before and after first output.
+
+### CLI 1.1.103 capture (2026-12-01)
+
+`@qoder-ai/qodercli` 1.1.103 (`latest`, published 2026-12-01; npm tarball SHA-256
+`086a93be…8e48`) and 1.1.101 were both run under node v22.23.1 through the same kind of
+local recorder (`HTTPS_PROXY`, scratch CA trusted via `NODE_EXTRA_CA_CERTS`, synthetic device
+login), inside a loopback-only network namespace (`unshare -rn`), so nothing could leave the
+machine: `qodercli login` (poll, userinfo, enterprise + public discovery, model listing and a
+refresh forced by a 30 s token) and one `-p` chat turn. The 1.1.101 run reproduces every header
+list of the replaced `qoder-cli-1.1.101.json` exactly, so the harness and the node patch level
+(v22.21.1 then) change nothing.
+
+Every one of the seven recorded requests carries the same header names, order and casing,
+the same query keys, the same body key paths and the same fixed values in both versions; only
+`Cosy-Version` and the COSY auth JSON's `cosyVersion` (and `business.version`, which this
+integration does not send) read `1.1.103`. All seven embedded WASM modules are byte-identical,
+the 298161-byte auth WASM included (SHA-256 `f266b9d2…bf96`): RSA wrapping key, AES/MD5
+scheme, body alphabet, signed-field set and `decrypt_server_response` are unchanged, so
+`qoder-catalog.json` does not move. 1.1.102 (2026-11-30) was skipped.
+
+The CLI bundles its own undici (hence `user-agent: undici`, not node's `node`). That code changed
+between 1.1.101 and 1.1.103 (no version string is embedded), yet its wire output is unchanged.
+The next recapture must check the undici tail (`accept`, `accept-language`, `sec-fetch-mode`,
+`user-agent`, `accept-encoding`) again rather than assume it.
+
+Calls the CLI makes that the gateway does not: `/algo/api/v1/ping` (api and center),
+`/algo/api/v2/config/getDataPolicy`, `/ide-text/latest`, `/api/v3/user/status`,
+`/sash/api/v1/metrics/events`, `/algo/api/v2/service/business/finish`, `/algo/api/v1/tracking`,
+an OSS fetch from `qoder-ide.oss-accelerate.aliyuncs.com`, and HTTPDNS lookups
+(`GET https://<ip>/183012/ss` against 203.107.1.1/.97/.100, 203.119.238.240, 106.11.25.239,
+59.82.99.47 and `resolvers-cn.httpdns.aliyuncs.com`, sent as plain absolute-URI proxy requests).
+The recorder answered all of them with 404 (the OSS fetch failed TLS), and the CLI still
+completed the chat turn, so none of them gates chat. Whether the server notices an account that
+chats but never reports (`business/finish`, `tracking`) is unverified. `Cosy-Data-Policy` is
+sent as `disagree` (`qoder/codec.rs`, `qoder/oauth.rs` model listing), but `getDataPolicy` got
+only the recorder's 404 in both captures, so a real account's value has never been observed.
+The 1.1.101 control run made the same calls (ping, `getDataPolicy`, `/ide-text/latest`,
+`/api/v3/user/status`, `metrics/events`, `business/finish`, `tracking` and the HTTPDNS lookups);
+whether it also made the OSS fetch was not recorded.
+
+#### How the capture is run
+
+The scripts are not kept; this is enough to rebuild them (no Python, per `scripts/README.md`):
+
+1. Fetch the release and the previous one, each into its own empty directory outside the
+   repository; record URL, bytes and SHA-256 and check npm's `dist.integrity`. The fixture's
+   `archiveSha256` is the tarball's SHA-256.
+2. Extract every embedded WASM from `bundle/qodercli.js` (base64 runs starting `AGFzbQ`) for
+   both versions and compare hashes. The auth WASM carries the RSA-1024 wrapping PEM (compare it
+   with `QODER_PUBLIC_KEY`), the Cosy header names and `decrypt_server_response`.
+3. Make a scratch CA and a leaf for `qoder.sh`, `*.qoder.sh`, `qoder.com`, `*.qoder.com` and
+   `*.aliyuncs.com`.
+4. Write a recorder (node or Bun) on 127.0.0.1:18770 that answers `CONNECT`, terminates TLS with
+   the leaf and writes each request's head (request line and headers in wire order and casing)
+   and body. Answer with synthetic values: poll `{token, refresh_token, user_id, user_name,
+   expires_in: 30}`; refresh `{device_token, token, refresh_token, expires_in}`; userinfo
+   `{id, uid, name, email}`; enterprise discovery 404 (forces the public fallback); public
+   discovery, body-encoded, `{inferNodes:[{url:"https://api.qoder.sh",type:"public",region:"2"}]}`;
+   model list, body-encoded, `{assistant:[…]}`, which must include key `auto` (the CLI's default
+   model) or `-p` fails; chat, SSE `data:{headers:{},body:"<chunk JSON>",statusCodeValue:200,
+   statusCode:"OK"}` frames ending with body `[DONE]`; anything else 404.
+5. Inside `unshare -rn` (bring `lo` up), start the recorder and run each version with
+   `env -i HOME=<fresh dir> PATH=/usr/bin:/bin HTTPS_PROXY=http://127.0.0.1:18770
+   NODE_EXTRA_CA_CERTS=<ca.pem> node <pkg>/bundle/qodercli.js login`, wait 35 s so the token
+   lapses, then run `… qodercli.js -p "say hi"`. The working directory must not be the download
+   directory.
+6. For each request kind the fixture records, compare header-name lists, query keys, decoded
+   body key paths and the fixed values between the two versions. Generate the fixture from the
+   first occurrence of each kind; check that the generator, run on the previous version's
+   capture, reproduces the committed fixture byte for byte.
+7. Delete the raw captures: they carry the real hostname (`Cosy-MachineHostname`) and local paths.
 
 ### CLI 1.1.101 capture (2026-11-28)
 

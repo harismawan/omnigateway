@@ -8,7 +8,7 @@ use rsa::PublicKey;
 use rsa::pkcs8::DecodePublicKey as _;
 
 /// Public wrapping key shipped in Qoder CLI 1.1.82 and, byte-identical, 1.1.101
-/// (not the profile-storage key).
+/// and 1.1.103 (not the profile-storage key).
 pub const QODER_PUBLIC_KEY: &str = "-----BEGIN PUBLIC KEY-----
 MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDA8iMH5c02LilrsERw9t6Pv5Nc
 4k6Pz1EaDicBMpdpxKduSZu5OANqUq8er4GM95omAGIOPOh+Nx0spthYA2BqGz+l

@@ -2,11 +2,11 @@
 use crate::agent_identity::{AGENT_PREAMBLE, REWRITES, banned};
 use serde_json::{Value, json};
 
-/// `system[1]` of the interactive TUI on both legs (2.1.332 capture), the
+/// `system[1]` of the interactive TUI on both legs (2.1.333 capture), the
 /// identity that goes with `cc_entrypoint=cli`. `claude -p` (`sdk-cli`) sends
 /// one of the Agent SDK lines instead.
 pub const TUI_IDENTITY: &str = super::wire::OAUTH_IDENTITY;
-/// The three identity lines the client chooses between (`tPo` in 2.1.332). A
+/// The three identity lines the client chooses between (`d2r` in 2.1.333). A
 /// client's own copy is dropped so the line is sent once, in its place.
 const IDENTITY_LINES: [&str; 3] = [
     TUI_IDENTITY,

@@ -4,7 +4,7 @@ use omni_ir::error::{ErrorCode, GatewayError};
 use serde_json::Value;
 
 const CLIENT_ID: &str = "9d1c250a-e61b-44d9-88ed-5944d1962f5e";
-/// Claude Code 2.1.332's claude.ai sign-in, captured 2026-11-28
+/// Claude Code 2.1.333's claude.ai sign-in, captured 2026-12-01 (unchanged since 2.1.332)
 /// (`claude auth login --claudeai`, synthetic code, recorder behind a local
 /// CA; `scripts/capture/claude/README.md`): authorize at claude.com, exchange
 /// and refresh at platform.claude.com, the manual-paste redirect.

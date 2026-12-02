@@ -1,19 +1,30 @@
 //! Grok CLI identity, captured once before serving.
 //!
-//! Captured 2026-11-28 from `@xai-official/grok` 1.0.92 (`grok 1.0.92
-//! (b06756fd6256)`, the npm `latest`), run headless (`grok -p`) against a
-//! local recorder in a loopback-only network namespace with synthetic logins:
-//! an `XAI_API_KEY` for the API-key leg and a completed loopback PKCE login
-//! against a fake issuer for the session leg. Every header name, value and
-//! position below is from that capture, as are the OAuth request shapes in
-//! `auth_headers`. Constructed rather than captured: the per-request id
-//! values (see `codec.rs`), the `host`/`content-length` placement the shared
-//! transport can express, and the `connection: keep-alive` it adds.
+//! Captured 2026-12-02 from `@xai-official/grok` 1.0.98 (`grok 1.0.98
+//! (11c359439e88)`, the npm `latest`), run headless (`grok -p`, then
+//! `grok -c -p`) against a local recorder in a loopback-only network namespace
+//! with synthetic logins: an `XAI_API_KEY` for the API-key leg and a completed
+//! loopback PKCE login against a fake issuer for the session leg. Every header
+//! name, value and position below is from that capture, as are the OAuth
+//! request shapes in `auth_headers`. Constructed rather than captured: the
+//! per-request id values (see `codec.rs`), the `host`/`content-length`
+//! placement the shared transport can express, and the `connection:
+//! keep-alive` it adds.
 //!
-//! Unmeasured: the capture is HTTP/1.1 over plain http, where the client
-//! writes lowercase names in this order; against the real TLS proxy it may
-//! negotiate HTTP/2, which this transport cannot. Live acceptance of 1.0.92 by
-//! cli-chat-proxy is not measured — CLIProxyAPI records a 426 below 1.0.13.
+//! The recorder answered `GET /v1/models` with a one-entry `grok-4.6` list
+//! carrying no compaction fields (verbatim in the fixture's `method`). The
+//! client's model entry decides `x-compactions-remaining`/`x-compaction-at`:
+//! with no list its built-in entry sends both, and what cli-chat-proxy's list
+//! makes a session account send is unmeasured; neither is sent here. See
+//! "The models list and the compaction headers" in
+//! `docs/superpowers/specs/2026-08-15-xai-provider-design.md`.
+//!
+//! The capture is HTTP/1.1, where the client writes lowercase names in this
+//! order (plain http; TLS checked on the API-key leg). A local TLS server
+//! offering h2 gets HTTP/2 with the same order on that leg; this transport
+//! cannot, and whether the real proxy offers h2 is unmeasured. Live
+//! acceptance of 1.0.98 by cli-chat-proxy is not measured — CLIProxyAPI
+//! records a 426 below 1.0.13.
 //!
 //! The version stays operator-overridable (`OMNI_GROK_CLI_VERSION`) because
 //! the proxy gates on it: a stale value is then an operator fix rather than a
@@ -29,7 +40,7 @@ use crate::{header_order, http::HeaderPair};
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 /// The client release the headers below were captured from.
-pub const CLI_VERSION: &str = "1.0.92";
+pub const CLI_VERSION: &str = "1.0.98";
 
 /// Capture before serving; library consumers capture on first use.
 pub fn initialize() {
@@ -143,7 +154,7 @@ const OAUTH_ORDER: &[&str] = &[
 /// base position but takes the override's value and casing; unlisted names
 /// append.
 ///
-/// `x-xai-token-auth` and `x-authenticateresponse` ride both legs: 1.0.92
+/// `x-xai-token-auth` and `x-authenticateresponse` ride both legs: 1.0.98
 /// sends them to the API host with an API key too. The two loop-check values
 /// are the client's defaults on every main-turn Responses request (only the
 /// session-title helper omits them); what the server does with them is not
@@ -171,7 +182,7 @@ pub(crate) fn headers(extra: Vec<HeaderPair>, oauth: bool) -> Vec<HeaderPair> {
     ordered(merge(base, extra), order, true)
 }
 
-/// The OAuth requests (discovery, code exchange, refresh) as 1.0.92 sends
+/// The OAuth requests (discovery, code exchange, refresh) as 1.0.98 sends
 /// them: no client-identity headers, `accept: */*`, and `x-grok-client-version`
 /// only on the code exchange — callers pass it in `extra` there. Fixed order,
 /// not operator-overridable.
@@ -196,7 +207,7 @@ pub(crate) fn auth_headers(extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
 }
 
 /// reqwest's `accept-encoding` with its `gzip`, `brotli`, `zstd` and `deflate`
-/// features, as 1.0.92 sends it on every request.
+/// features, as 1.0.98 sends it on every request.
 const ACCEPT_ENCODING: &str = "gzip, br, zstd, deflate";
 
 /// The `x-grok-client-version` pair the code exchange carries.
@@ -234,7 +245,7 @@ pub(crate) fn host_of(url: &str) -> Option<String> {
     })
 }
 
-/// The captured top-level body order. 1.0.92 writes its keys sorted, except
+/// The captured top-level body order. 1.0.98 writes its keys sorted, except
 /// `temperature`, which follows `tools` (seen on its session-title helper,
 /// the only request that set it). Keys the client never sent sit at their
 /// sorted position; anything unlisted appends.
@@ -284,9 +295,9 @@ mod tests {
 
     #[test]
     fn the_user_agent_uses_rusts_own_platform_spellings() {
-        let ua = super::user_agent("1.0.92");
+        let ua = super::user_agent("1.0.98");
         let expected = format!(
-            "grok-shell/1.0.92 ({}; {})",
+            "grok-shell/1.0.98 ({}; {})",
             std::env::consts::OS,
             std::env::consts::ARCH
         );

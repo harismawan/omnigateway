@@ -10,7 +10,7 @@ use serde_json::{Map, Value};
 /// at connect time and then frozen onto the credential — upstream needs it
 /// stable, not true.
 ///
-/// v5-shaped, as 1.0.92's own `agent_id` is (a UUIDv5 over a machine hash,
+/// v5-shaped, as 1.0.98's own `agent_id` is (a UUIDv5 over a machine hash,
 /// cached at `$GROK_HOME/agent_id`); here the name hashed is random.
 /// Credentials minted before this kept their v4 id, which stays frozen.
 #[derive(Debug, Clone, PartialEq, Eq)]

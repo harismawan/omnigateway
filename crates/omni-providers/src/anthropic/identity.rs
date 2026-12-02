@@ -1,7 +1,7 @@
 //! The per-session and per-prompt identity the Claude Code TUI sends with a
 //! main-loop turn, constructed for one gateway conversation.
 //!
-//! Captured from 2.1.332 (`tests/fixtures/claude-code-2.1.332.json`): every
+//! Captured from 2.1.333 (`tests/fixtures/claude-code-2.1.333.json`): every
 //! main-loop request carries `X-Claude-Code-Session-Id` (one per session),
 //! `x-claude-code-prompt-id` (one per typed prompt, also the billing line's
 //! `cc_prompt_id`), `x-client-request-id` (one per request), and
@@ -29,7 +29,7 @@ use omni_ir::request::{ChatRequest, ContentBlock, Role};
 use serde_json::{Map, Value};
 use sha2::{Digest as _, Sha256};
 
-/// The used-tool list's ceilings in 2.1.332 (`vPr`, `A`, `H`): entries,
+/// The used-tool list's ceilings in 2.1.333 (`Bjo`, `L`, `U`): entries,
 /// header bytes, bytes per name.
 const MAX_TOOLS: usize = 64;
 const MAX_TOOLS_BYTES: usize = 7168;

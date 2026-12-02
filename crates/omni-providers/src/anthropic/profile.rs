@@ -44,11 +44,12 @@ fn safe(s: &str) -> bool {
 #[cfg(test)]
 #[allow(clippy::items_after_test_module)]
 mod tests {
-    #[cfg(unix)]
-    #[test]
-    fn nonunicode_environment_subprocess() {
-        use std::os::unix::ffi::OsStringExt;
-        let out = std::process::Command::new(std::env::current_exe().expect("exe"))
+    use super::*;
+
+    /// [`startup_profile_subprocess`] in a child with the startup values set,
+    /// which must report that it ran: `--exact` on a missing name passes.
+    fn startup_child(command: &mut std::process::Command) {
+        let out = command
             .args([
                 "--exact",
                 "anthropic::profile::tests::startup_profile_subprocess",
@@ -56,22 +57,54 @@ mod tests {
             .env("OMNI_PROFILE_CHILD", "1")
             .env("OMNI_ANTHROPIC_CLI_VERSION", "startup")
             .env("OMNI_UA_ANTHROPIC", "startup-agent")
-            .env("UNRELATED", std::ffi::OsString::from_vec(vec![255]))
             .output()
             .expect("child");
+        let stdout = String::from_utf8_lossy(&out.stdout);
         assert!(
-            out.status.success(),
-            "{}",
+            out.status.success() && stdout.contains("1 passed"),
+            "{stdout}{}",
             String::from_utf8_lossy(&out.stderr)
+        );
+    }
+
+    /// The environment is captured once: a later source is ignored.
+    #[test]
+    fn startup_profile_subprocess() {
+        if std::env::var_os("OMNI_PROFILE_CHILD").is_some() {
+            initialize();
+            // Supply a changed environment source without unsafe process-wide
+            // mutation. The same OnceLock boundary used by initialize ignores it.
+            capture(|| HashMap::from([("OMNI_ANTHROPIC_CLI_VERSION".into(), "later".into())]));
+            assert_eq!(env("OMNI_ANTHROPIC_CLI_VERSION", "fallback"), "startup");
+            assert!(
+                headers(vec![])
+                    .iter()
+                    .any(|(k, v)| k == "User-Agent" && v == "startup-agent")
+            );
+            return;
+        }
+        startup_child(&mut std::process::Command::new(
+            std::env::current_exe().expect("exe"),
+        ));
+    }
+
+    /// A non-UTF-8 variable elsewhere in the environment does not stop capture.
+    #[cfg(unix)]
+    #[test]
+    fn nonunicode_environment_subprocess() {
+        use std::os::unix::ffi::OsStringExt;
+        startup_child(
+            std::process::Command::new(std::env::current_exe().expect("exe"))
+                .env("UNRELATED", std::ffi::OsString::from_vec(vec![255])),
         );
     }
 }
 
-/// The Claude Code 2.1.332 interactive TUI's own headers, in its wire order.
+/// The Claude Code 2.1.333 interactive TUI's own headers, in its wire order.
 ///
-/// Captured 2026-11-28 from the real client against a local recorder
+/// Captured 2026-12-01 from the real client against a local recorder
 /// (`scripts/capture/claude/`, fixture
-/// `tests/fixtures/claude-code-2.1.332.json`), API-key and OAuth legs, in the
+/// `tests/fixtures/claude-code-2.1.333.json`), API-key and OAuth legs, in the
 /// shape it sends to api.anthropic.com. These are the values every request
 /// shares; the codec adds the per-request ones in their captured positions:
 /// `Accept: application/json` (also while streaming), `X-Stainless-Timeout`,
