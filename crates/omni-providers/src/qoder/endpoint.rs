@@ -7,7 +7,7 @@
 
 use omni_ir::jsjson::JsValue;
 
-/// The inference origins this integration trusts. CLI 1.1.101 ships one
+/// The inference origins this integration trusts. CLI 1.1.101 and 1.1.103 ship one
 /// (`api.qoder.sh`, regions told apart by `X-Qoder-Region`); 1.1.82 shipped
 /// the three per-region hosts, which stay trusted so credentials elected
 /// before the consolidation keep working until their next refresh.

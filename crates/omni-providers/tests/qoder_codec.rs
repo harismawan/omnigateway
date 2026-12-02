@@ -183,7 +183,7 @@ fn signs_encoded_chat_using_fresh_secret_origin_and_preserves_history_tool_corre
         parts[2],
         md5_hex(&[parts[1], "wrapped", "1700000001", &built.request.body, PATH].join("\n"))
     );
-    // The 1.1.101 capture's head: undici's framing, the elected node's region,
+    // The 1.1.103 capture's head: undici's framing, the elected node's region,
     // the WASM signer's sorted Cosy headers, the pipeline's `Cosy-MachineOS`,
     // then undici's defaults (no hostname).
     let names: Vec<&str> = built
@@ -241,7 +241,7 @@ fn signs_encoded_chat_using_fresh_secret_origin_and_preserves_history_tool_corre
         ("Cosy-MachineType", "5"),
         ("Cosy-Scene", "assistant"),
         ("Cosy-User", "u1"),
-        ("Cosy-Version", "1.1.101"),
+        ("Cosy-Version", "1.1.103"),
         ("Login-Version", "v2"),
         ("X-Model-Key", "synthetic"),
         ("X-Model-Source", "system"),
@@ -261,7 +261,7 @@ fn signs_encoded_chat_using_fresh_secret_origin_and_preserves_history_tool_corre
     )
     .expect("utf8");
     assert!(
-        auth_json.ends_with(r#""cosyVersion":"1.1.101","ideVersion":""}"#),
+        auth_json.ends_with(r#""cosyVersion":"1.1.103","ideVersion":""}"#),
         "{auth_json}"
     );
     assert!(built.degradations.is_empty());
@@ -443,11 +443,11 @@ fn a_bundle_minted_before_regions_sends_no_region_header() {
     assert_eq!(err.code, ErrorCode::Auth);
 }
 
-/// The captured 1.1.101 head, minus the names the gateway deliberately never
+/// The captured 1.1.103 head, minus the names the gateway deliberately never
 /// sends (`notSent`).
 fn captured_head(request: &str) -> Vec<String> {
     let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/qoder-cli-1.1.101.json")).expect("fixture");
+        serde_json::from_str(include_str!("fixtures/qoder-cli-1.1.103.json")).expect("fixture");
     let not_sent = fixture["notSent"].as_object().expect("notSent");
     fixture["requests"][request]["headers"]
         .as_array()
@@ -469,11 +469,24 @@ fn the_chat_head_is_the_captured_cli_head() {
         .collect();
     assert_eq!(names, captured_head("chat"));
     let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/qoder-cli-1.1.101.json")).expect("fixture");
+        serde_json::from_str(include_str!("fixtures/qoder-cli-1.1.103.json")).expect("fixture");
     let captured = fixture["requests"]["chat"]["url"].as_str().expect("url");
-    // Same path and query; the fixture's host is the 1.1.101 default origin.
+    // Same path and query; the fixture's host is the default origin.
     assert_eq!(
         built.request.url.strip_prefix("https://api3.qoder.sh"),
         captured.strip_prefix("https://api.qoder.sh")
+    );
+    // Version and shape move together: the head claims the captured release.
+    let version = built
+        .request
+        .headers
+        .iter()
+        .find(|(n, _)| n == "Cosy-Version")
+        .map(|(_, v)| v.to_string())
+        .expect("Cosy-Version");
+    let client = fixture["client"].as_str().expect("client");
+    assert!(
+        client.starts_with(&format!("@qoder-ai/qodercli {version} ")),
+        "{version} vs {client}"
     );
 }

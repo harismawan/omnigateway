@@ -1,13 +1,13 @@
-//! Qoder CLI client identity, captured 2026-11-28 from `@qoder-ai/qodercli`
-//! 1.1.101 (node 22, undici) against a local TLS recorder with a synthetic
+//! Qoder CLI client identity, captured 2026-12-01 from `@qoder-ai/qodercli`
+//! 1.1.103 (node 22, undici) against a local TLS recorder with a synthetic
 //! device login — login, model listing, refresh and one chat turn. The CLI's
 //! own headers, their order and casing are the capture's; the WASM-built
-//! Cosy headers were also reproduced by driving the shipped auth WASM with
-//! synthetic inputs. Constructed, not captured: `Cosy-MachineHostname` and
-//! the UMID/`Cosy-MachineCode` headers are never sent (no real device
-//! identity). undici's `accept-encoding: br, gzip, deflate` (node 22's value
-//! for `https:`) is sent where undici writes it; the transport decodes the
-//! answer (`http::decode`).
+//! Cosy headers were also reproduced by driving the shipped auth WASM (the
+//! same bytes in 1.1.101 and 1.1.103) with synthetic inputs. Constructed, not
+//! captured: `Cosy-MachineHostname` and the UMID/`Cosy-MachineCode` headers
+//! are never sent (no real device identity). undici's `accept-encoding: br,
+//! gzip, deflate` (node 22's value for `https:`) is sent where undici writes
+//! it; the transport decodes the answer (`http::decode`).
 //!
 //! The env overrides (`OMNI_QODER_CLI_VERSION`, `OMNI_ORDER_QODER`) make a
 //! stale value an operator fix rather than a release.
@@ -46,7 +46,7 @@ fn env(name: &str, fallback: &str) -> String {
 /// `QODER_VERSION`: the CLI version every Cosy header claims.
 pub(crate) fn version() -> &'static str {
     static VERSION: OnceLock<String> = OnceLock::new();
-    VERSION.get_or_init(|| env("OMNI_QODER_CLI_VERSION", "1.1.101"))
+    VERSION.get_or_init(|| env("OMNI_QODER_CLI_VERSION", "1.1.103"))
 }
 
 /// The region header the CLI attaches to every request bound for an origin
@@ -54,7 +54,8 @@ pub(crate) fn version() -> &'static str {
 pub(crate) const REGION_HEADER: &str = "X-Qoder-Region";
 
 /// The global build's region for its built-in `center`/`openapi`/inference
-/// origins (`Ww("2")` in the 1.1.101 endpoint table).
+/// origins (`X-Qoder-Region: "2"` in the endpoint table of 1.1.101 and
+/// 1.1.103).
 pub(crate) const DEFAULT_REGION: &str = "2";
 
 /// `Cosy-MachineOS`: `${arch}_${process.platform}`, with node's `x64` and

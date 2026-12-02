@@ -18,11 +18,11 @@ dollar token prices. Quota meters remain unknown; no quota probe is implemented.
 Text, reasoning, portable tools and model-supported images use the native CLI
 protocol. Parallel tool arguments are buffered until the upstream stream ends
 to preserve valid tool blocks. Unsupported features are recorded as degradations.
-`OMNI_QODER_CLI_VERSION` overrides the default CLI profile version `1.1.101`.
+`OMNI_QODER_CLI_VERSION` overrides the default CLI profile version `1.1.103`.
 
 ## Verification limits
 
-This integration tracks public `@qoder-ai/qodercli` 1.1.101. Its request shapes
+This integration tracks public `@qoder-ai/qodercli` 1.1.103. Its request shapes
 were captured from the real CLI against a local recorder with a synthetic login,
 and native encoding/signing was compared with its shipped WASM; encryption and mocked login,
 refresh, discovery, streaming and collection have automated tests. **Live account

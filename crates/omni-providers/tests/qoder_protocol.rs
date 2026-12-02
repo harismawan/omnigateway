@@ -111,7 +111,8 @@ fn encrypts_utf8_auth_with_aes128_cbc_iv_key_and_wraps_16_key_bytes_with_pkcs1()
 
 /// The shipped wrapping key, pinned by value: a key that still parses but differs
 /// in one modulus digit passes every round-trip above and fails only upstream.
-/// Values read with `openssl rsa -pubin -noout -text` from the committed PEM.
+/// Values read with `openssl rsa -pubin -noout -text` from the committed PEM, which is
+/// byte-identical to the one in the CLI 1.1.103 auth WASM (unchanged since 1.1.82).
 #[test]
 fn the_shipped_wrapping_key_is_qoder_s_exact_rsa_1024_key() {
     const MODULUS: &str = "c0f22307e5cd362e296bb04470f6de8fbf935ce24e8fcf511a0e2701329769c4\

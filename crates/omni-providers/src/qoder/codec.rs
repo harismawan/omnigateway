@@ -63,10 +63,11 @@ fn build_request(input: &CodecInput<'_>) -> Result<CodecRequest<()>, GatewayErro
     omni_ir::deep::insert(&mut auth, "ideVersion".into(), json!(""));
     let auth_base64 = B64.encode(omni_ir::jsjson::to_string(&Value::Object(auth)));
     let signature = omni_crypto::qoder::sign_auth(&auth_base64, &bundle.key, &date, &body, PATH);
-    // The 1.1.101 capture's order: the endpoint's region header first (set on
-    // the request before signing), the WASM signer's headers in its sorted
-    // order, then the pipeline's `Cosy-MachineOS`. `Cosy-MachineHostname`
-    // follows in the CLI and is never sent from here.
+    // The captured order (1.1.101, unchanged in 1.1.103): the endpoint's
+    // region header first (set on the request before signing), the WASM
+    // signer's headers in its sorted order, then the pipeline's
+    // `Cosy-MachineOS`. `Cosy-MachineHostname` follows in the CLI and is
+    // never sent from here.
     let mut cli: Vec<HeaderPair> = Vec::new();
     if let Some(region) = &bundle.region {
         cli.push((super::profile::REGION_HEADER.into(), region.clone().into()));
