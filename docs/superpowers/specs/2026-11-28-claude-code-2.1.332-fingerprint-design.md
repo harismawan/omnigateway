@@ -6,6 +6,11 @@ bump, and what the gateway deliberately does not reproduce. The header table in
 the [client-identity design](2026-07-31-client-identity-profiles-design.md) is
 the summary; this is the evidence.
 
+> Since 2026-12-01 the gateway presents as 2.1.333, which kept this shape and
+> moved only the version and its `cc_version` suffix:
+> [Claude Code 2.1.333 fingerprint](2026-12-01-claude-code-2.1.333-fingerprint-design.md).
+> This document describes 2.1.332 as measured.
+
 ## Current fingerprint — 2026-11-28
 
 Measured from `@anthropic-ai/claude-code` **2.1.332** (npm, published

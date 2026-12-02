@@ -88,12 +88,12 @@ not retained as a fallback.
 Originally captured from OmniRoute, which derives them from mitmproxy traces of the real
 binaries; OpenAI, Anthropic and Kimi now follow local captures of the real clients as noted below. `${...}` marks an environment-substitutable value.
 
-**Anthropic** — Claude Code 2.1.332 interactive TUI, local capture 2026-11-28:
-[Claude Code fingerprint](2026-11-28-claude-code-2.1.332-fingerprint-design.md).
+**Anthropic** — Claude Code 2.1.333 interactive TUI, local capture 2026-12-01:
+[Claude Code fingerprint](2026-11-28-claude-code-2.1.332-fingerprint-design.md), [2.1.333 re-measurement](2026-12-01-claude-code-2.1.333-fingerprint-design.md).
 
 | Header | Value |
 | --- | --- |
-| `User-Agent` | `claude-cli/${2.1.332} (external, cli)` |
+| `User-Agent` | `claude-cli/${2.1.333} (external, cli)` |
 | `x-app` | `cli` |
 | `anthropic-dangerous-direct-browser-access` | `true` |
 | `X-Stainless-Lang` | `js` |
@@ -176,7 +176,7 @@ measured), not the gateway's deadline, so the codec sends `600`.
 
 ### Header order
 
-Anthropic's order is the one captured from Claude Code 2.1.332: Bun's
+Anthropic's order is the one captured from Claude Code 2.1.333: Bun's
 `fetch` sorts the SDK's headers (Title-Case first, then lowercase), then writes
 `Connection`, `Host`, `Accept-Encoding`, `Content-Length`. The codec sends the
 first three itself so the shared transport's `Content-Length` lands last.
@@ -320,7 +320,7 @@ Real Claude Code prepends a system block carrying a billing header and an
 integrity token over the request body:
 
 ```
-system[0] = "x-anthropic-billing-header: cc_version=2.1.332.<3 hex>; cc_entrypoint=cli; cch=<5 hex>;"
+system[0] = "x-anthropic-billing-header: cc_version=2.1.333.<3 hex>; cc_entrypoint=cli; cch=<5 hex>;"
 ```
 
 The token is what Claude Code's runtime (its Bun fork's native `fetch`)
@@ -341,7 +341,7 @@ against canonical XXH64 vectors: `""` → `ef46db3751d8e999`, `"a"` →
 OmniRoute's `xxhash-wasm` import exists because Node has no built-in.
 
 `cc_version` is the CLI version plus a three-hex-digit suffix that is **not** a
-build revision. Verified again from the 2.1.332 binary (2026-11-28; `say hi` → `0b8`): the CLI takes the characters at
+build revision. Verified again from the 2.1.333 binary (2026-12-01; `say hi` → `8f9`): the CLI takes the characters at
 indices 4, 7 and 20 of the first non-meta user text (`"0"` where the text is shorter),
 prepends the unchanged salt `59cf53e54c78`, appends the version string, SHA-256s that and
 keeps the first three hex digits. So the suffix is one value per conversation.
@@ -402,7 +402,7 @@ a header no real client would emit.
 
 ```
 OMNI_UA_ANTHROPIC=                          # replaces the whole User-Agent string
-OMNI_ANTHROPIC_CLI_VERSION=2.1.332
+OMNI_ANTHROPIC_CLI_VERSION=2.1.333
 OMNI_ANTHROPIC_STAINLESS_PACKAGE_VERSION=0.128.0
 OMNI_ANTHROPIC_STAINLESS_RUNTIME_VERSION=v26.12.1
 OMNI_ANTHROPIC_STAINLESS_OS=                # blank = derive from host

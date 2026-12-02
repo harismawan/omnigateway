@@ -6,7 +6,12 @@
 //! native binary and checked against it (2026-11-28): every TUI capture (both
 //! legs, first and later turns, tool loops, api.anthropic.com and a local base
 //! URL) and 39 synthetic bodies posted through the binary's own `fetch`
-//! (`tests/data/cch.json`) reproduce. The runtime:
+//! reproduced. Checked again against the 2.1.333 binary (2026-12-01): those
+//! 2.1.332 bodies, posted unchanged, came back with their 2.1.332 tokens; the
+//! vectors were then moved to 2.1.333 bodies (`cc_version=2.1.333.8f9`, so
+//! the tokens changed) and re-recorded from that runtime (`tests/data/cch.json`,
+//! provenance in its `source`), and every 2.1.333 TUI capture reproduces. The
+//! runtime:
 //!
 //! 1. signs only a request whose URL contains `/v1/messages` and that carries
 //!    `anthropic-version` (the codec sends both);
@@ -45,17 +50,17 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 /// xxHash64 seed of the `cch` token, from the 2.1.332 runtime's state
 /// initialisation (`v3 = seed`; `v2 = seed + PRIME64_2` is the immediate
-/// `0x101840560aff1db7` beside it).
+/// `0x101840560aff1db7` beside it); both immediates are in 2.1.333 too.
 pub const CCH_SEED: u64 = 0x4d65_9218_e32a_3268;
 const CCH_MASK: u64 = 0xf_ffff;
 pub const CCH_PLACEHOLDER: &str = "00000";
-/// Salt of the `cc_version` suffix. Read again from the 2.1.332 binary
-/// (2026-11-28) and checked against its capture: `"say hi"` gives `0b8`.
+/// Salt of the `cc_version` suffix. Read again from the 2.1.333 binary
+/// (2026-12-01) and checked against its capture: `"say hi"` gives `8f9`.
 const CCV_SALT: &str = "59cf53e54c78";
 /// `ANTHROPIC_CLI_VERSION` without an `OMNI_ANTHROPIC_CLI_VERSION` override:
 /// the Claude Code release the Anthropic profile presents as. The profile's
 /// User-Agent reads this same constant.
-pub const DEFAULT_CLI_VERSION: &str = "2.1.332";
+pub const DEFAULT_CLI_VERSION: &str = "2.1.333";
 pub const BILLING_PREFIX: &str = "x-anthropic-billing-header:";
 
 const SYSTEM_KEY: &[u8] = b"\"system\":[";

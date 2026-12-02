@@ -45,7 +45,7 @@ fn xxhash64_matches_bun_on_every_length() {
     }
 }
 
-/// The `cch` token against the 2.1.332 runtime itself: each body in
+/// The `cch` token against the 2.1.333 runtime itself: each body in
 /// `tests/data/cch.json` was posted through the native binary's own `fetch`
 /// and the bytes it sent recorded (`scripts/capture/claude/cch-oracle.ts`).
 /// `null` is a body the runtime left unchanged.
