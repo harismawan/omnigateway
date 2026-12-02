@@ -1,21 +1,21 @@
 {
-  "client": "@xai-official/grok 1.0.92 (npm latest; native grok-linux-x64, `grok 1.0.92 (b06756fd6256)`), Linux x64",
-  "capturedAt": "2026-11-28",
+  "client": "@xai-official/grok 1.0.98 (npm latest; native grok-linux-x64, `grok 1.0.98 (11c359439e88)`), Linux x64",
+  "capturedAt": "2026-12-02",
   "packageSha256": {
-    "@xai-official/grok-1.0.92.tgz": "14a0b923d2f72c87c7e80523cc2f50f08fa3ac321fd1551259d9a769ff4147ac",
-    "@xai-official/grok-linux-x64-1.0.92.tgz": "e1bffe06ede232bf995617662ec7050ef90371bd974d1a631954b9636f8f6098"
+    "@xai-official/grok-1.0.98.tgz": "ac2c9a942271717a76fa3249cea482f9a9523bb6bb93284b7521a72c68cd87c6",
+    "@xai-official/grok-linux-x64-1.0.98.tgz": "a8e2d7575f2aeab029f3813c065a0091382b8568abaff53b2ebd1cf242959284"
   },
-  "method": "Run headless (`grok -p`) in a loopback-only network namespace against a local HTTP/1.1 recorder: GROK_CLI_CHAT_PROXY_BASE_URL and GROK_XAI_API_BASE_URL pointed at it; [grok_com_config.oauth2] issuer pointed at a fake OIDC issuer for a synthetic loopback PKCE login (refresh forced by a short expires_in); XAI_API_KEY synthetic for the API-key leg. Values below are placeholders where they are ids, tokens or lengths; names, casing, order and body keys are as recorded.",
-  "residual": "Not sent by the gateway: traceparent (provider HTTP carries no trace header). accept-encoding is sent (the transport decodes the answer). The transport adds connection: keep-alive, which the client did not send. HTTP/2 against the real TLS proxy is not measured.",
+  "method": "Run headless (`grok -p`, then `grok -c -p` for a second prompt) in a loopback-only network namespace against a local HTTP/1.1 recorder: GROK_CLI_CHAT_PROXY_BASE_URL and GROK_XAI_API_BASE_URL pointed at it (`/v1`), answering GET /v1/models with exactly {\"object\":\"list\",\"data\":[{\"id\":\"grok-4.6\",\"object\":\"model\",\"created\":1764000000,\"owned_by\":\"xai\"}]}; [grok_com_config.oauth2] issuer pointed at a fake OIDC issuer for a synthetic loopback PKCE login (refresh forced by a short expires_in); XAI_API_KEY synthetic for the API-key leg; the first main turn answered with a list_dir call so the next request replays it. The 1.0.92 binary run through the same harness reproduced grok-1.0.92.json exactly; 1.0.97 and 1.0.98 differ from it only in the version, on every flow below. The API-key leg repeated over TLS (http/1.1 only) with a throwaway CA (SSL_CERT_FILE): same names, values and order. Values below are placeholders where they are ids, tokens or lengths; names, casing, order and body keys are as recorded.",
+  "residual": "Not sent by the gateway: traceparent (provider HTTP carries no trace header). accept-encoding is sent (the transport decodes the answer). The transport adds connection: keep-alive, which the client did not send. x-compactions-remaining and x-compaction-at (after x-authenticateresponse, main turns) follow the client's model entry, which a listed entry replaces: sent only when it carries compactions_remaining (integer: that count on every turn; true: 1, then 0 after the first applied summary) or compaction_at_tokens (integer: that value; true: auto_compact_threshold_percent, default 85, of context_window). With no list (1.0.92, 1.0.97, 1.0.98) or an empty one (1.0.98) the built-in grok-4.6 entry sends 1 and 400000; the method's list carries neither, so neither is recorded. xAI's documented GET /v1/models entry (API-key leg) has neither field; the session leg reads cli-chat-proxy's undocumented list, so whether a real session account sends them is not measured. Not sent. A local TLS server offering h2 gets HTTP/2 for every request of an API-key run (same order, :authority for host; 1.0.92, 1.0.97, 1.0.98); this transport speaks HTTP/1.1 only, and whether the real proxy offers h2 is not measured. Details: docs/superpowers/specs/2026-08-15-xai-provider-design.md.",
   "inferenceOAuth": {
     "requestLine": "POST /v1/responses HTTP/1.1",
     "headers": [
       ["content-type", "application/json"],
-      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["user-agent", "grok-shell/1.0.98 (linux; x86_64)"],
       ["x-grok-client-mode", "headless"],
       ["x-xai-token-auth", "xai-grok-cli"],
       ["x-authenticateresponse", "authenticate-response"],
-      ["x-grok-client-version", "1.0.92"],
+      ["x-grok-client-version", "1.0.98"],
       ["x-grok-client-identifier", "grok-shell"],
       ["x-grok-conv-group-id", "<uuid-v5>"],
       ["authorization", "Bearer <token>"],
@@ -53,10 +53,10 @@
       ["x-grok-client-mode", "headless"],
       ["x-xai-token-auth", "xai-grok-cli"],
       ["x-authenticateresponse", "authenticate-response"],
-      ["x-grok-client-version", "1.0.92"],
+      ["x-grok-client-version", "1.0.98"],
       ["x-grok-client-identifier", "grok-shell"],
       ["x-grok-conv-group-id", "<uuid-v5>"],
-      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["user-agent", "grok-shell/1.0.98 (linux; x86_64)"],
       ["traceparent", "00-<trace-id>-<span-id>-01"],
       ["x-grok-conv-id", "<uuid-v7>"],
       ["x-grok-req-id", "<uuid-v4>"],
@@ -90,10 +90,10 @@
       ["x-grok-client-mode", "headless"],
       ["x-xai-token-auth", "xai-grok-cli"],
       ["x-authenticateresponse", "authenticate-response"],
-      ["x-grok-client-version", "1.0.92"],
+      ["x-grok-client-version", "1.0.98"],
       ["x-grok-client-identifier", "grok-shell"],
       ["x-grok-conv-group-id", "<uuid-v5>"],
-      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["user-agent", "grok-shell/1.0.98 (linux; x86_64)"],
       ["x-grok-conv-id", ""],
       ["x-grok-req-id", ""],
       ["x-grok-model-override", "grok-4.6"],
@@ -121,7 +121,7 @@
     "requestLine": "GET /.well-known/openid-configuration HTTP/1.1",
     "headers": [
       ["accept", "*/*"],
-      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["user-agent", "grok-shell/1.0.98 (linux; x86_64)"],
       ["accept-encoding", "gzip, br, zstd, deflate"],
       ["host", "<host>"]
     ]
@@ -129,10 +129,10 @@
   "codeExchange": {
     "requestLine": "POST /oauth2/token HTTP/1.1",
     "headers": [
-      ["x-grok-client-version", "1.0.92"],
+      ["x-grok-client-version", "1.0.98"],
       ["content-type", "application/x-www-form-urlencoded"],
       ["accept", "*/*"],
-      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["user-agent", "grok-shell/1.0.98 (linux; x86_64)"],
       ["accept-encoding", "gzip, br, zstd, deflate"],
       ["host", "<host>"],
       ["content-length", "<n>"]
@@ -144,7 +144,7 @@
     "headers": [
       ["content-type", "application/x-www-form-urlencoded"],
       ["accept", "*/*"],
-      ["user-agent", "grok-shell/1.0.92 (linux; x86_64)"],
+      ["user-agent", "grok-shell/1.0.98 (linux; x86_64)"],
       ["accept-encoding", "gzip, br, zstd, deflate"],
       ["host", "<host>"],
       ["content-length", "<n>"]

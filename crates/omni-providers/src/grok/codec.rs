@@ -45,7 +45,7 @@ fn derived_uuid(value: &str) -> String {
 }
 
 /// The user prompts in the conversation: user turns carrying anything but
-/// tool results. 1.0.92 counts `x-grok-turn-idx` per prompt from 1 and keeps
+/// tool results. 1.0.98 counts `x-grok-turn-idx` per prompt from 1 and keeps
 /// it across the tool loop that answers one, which is what this reproduces
 /// from the history alone.
 fn turn_index(request: &omni_ir::request::ChatRequest) -> usize {
@@ -64,7 +64,7 @@ fn turn_index(request: &omni_ir::request::ChatRequest) -> usize {
 
 /// The per-request identifiers xAI's client sends on a main turn.
 ///
-/// Captured from 1.0.92: `x-grok-conv-id` and `x-grok-session-id` are one
+/// Captured from 1.0.98: `x-grok-conv-id` and `x-grok-session-id` are one
 /// UUIDv7 that is also the body's `prompt_cache_key` and is stable for the
 /// whole session; `x-grok-conv-group-id` is a v5-shaped id per session;
 /// `x-grok-req-id` is one id per user prompt, reused across its tool loop. The

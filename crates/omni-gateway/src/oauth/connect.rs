@@ -3413,7 +3413,7 @@ mod tests {
         assert_eq!(sent.method, "POST");
         assert_eq!(sent.body, GROK_EXCHANGE_BODY);
         assert!(!sent.body.contains("client_secret"));
-        // 1.0.92's code exchange: the version header, the form type and
+        // 1.0.98's code exchange: the version header, the form type and
         // `accept: */*` — and none of the inference identity headers.
         for pair in [
             (
