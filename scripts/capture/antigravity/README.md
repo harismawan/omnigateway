@@ -1,8 +1,8 @@
 # Antigravity capture harness
 
-The inference profile is based on a Linux x86_64 **Antigravity App** 2.36.0
-Hub agent turn, recorded 2026-11-28, with the quota RPC and token exchange from
-the CLI 1.5.19. See the [sanitized fixture][fixture] and the [provider
+The inference profile is based on a Linux x86_64 **Antigravity App** 2.37.0
+Hub agent turn, recorded 2026-12-01, with the quota RPC and token exchange from
+the CLI 1.5.21. See the [sanitized fixture][fixture] and the [provider
 design][design]. Record the App and CLI separately: the CLI is not evidence for
 the App's identity.
 
@@ -52,7 +52,8 @@ the App's identity.
    Wait for `cap/ready`, then run the real client (set its absolute path):
 
    - **App:** launch `xvfb-run -a "$APP" --no-sandbox --disable-gpu`. Where
-     there is no Xvfb (RHEL 10), run `weston --backend=headless
+     there is no Xvfb (RHEL 10 does not install it by default, but it can be
+     added; App 2.37.0 was recorded under it), run `weston --backend=headless
      --socket=wl-cap &` with `XDG_RUNTIME_DIR` set to a private directory, then
      `WAYLAND_DISPLAY=wl-cap "$APP" --no-sandbox --disable-gpu
      --ozone-platform=wayland`; `--ozone-platform=headless` crashed App 2.36.0.
@@ -68,10 +69,15 @@ the App's identity.
      use an empty scratch home instead of seeding it, run in a PTY, and paste
      `synthetic-auth-code` at the authorization prompt. Do not visit the Google URL.
    - **Onboarding:** set `CAPTURE_UNONBOARDED=1` on a fresh recorder run to
-     return a tier but no project from the initial bootstrap RPC.
+     return a tier but no project from the initial bootstrap RPC. App 2.37.0
+     records `onboardUser`, then rejects the recorder's answer (its `response`
+     carries no `@type`) and stays on the sign-in screen; record the agent turn
+     in a separate run without the variable.
 
-5. Find `streamGenerateContent`, `loadCodeAssist`, `onboardUser` and
-   `retrieveUserQuotaSummary` in `cap/index.txt`. Inspect an entry with
+5. Find `streamGenerateContent`, `loadCodeAssist`, `onboardUser`,
+   `retrieveUserQuotaSummary` and `tokeninfo` in `cap/index.txt`; App 2.37.0
+   sent `tokeninfo` at startup from an expired seed, and whether other
+   versions or a valid seed send it is still open. Inspect an entry with
    `"$BUN" "$S/show.ts" "$W/cap" 016`, replacing `016` with its number.
    `.head.txt` and `.body.bin` retain raw HTTP/1.1 header and body bytes,
    including chunk delimiters. **Do not commit raw traces:** they include
@@ -82,6 +88,6 @@ the App's identity.
 The recorder never forwards requests. The capture does not establish HTTP/2
 behavior or live backend acceptance.
 
-[fixture]: ../../../crates/omni-providers/tests/fixtures/antigravity-2.36.0.json
+[fixture]: ../../../crates/omni-providers/tests/fixtures/antigravity-2.37.0.json
 [design]: ../../../docs/superpowers/specs/2026-09-05-antigravity-provider-design.md#current-inference-fingerprint
 [codex]: ../codex/README.md

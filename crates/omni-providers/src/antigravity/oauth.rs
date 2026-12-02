@@ -76,8 +76,8 @@ pub fn exchange_request(code: &str, pending: &PendingFlow) -> Result<AuthRequest
     ]))
 }
 
-/// A token grant as Go's `url.Values.Encode` writes it, which the CLI 1.5.19
-/// exchange and the App 2.36.0 refresh showed: keys sorted, then each side
+/// A token grant as Go's `url.Values.Encode` writes it, which the CLI 1.5.21
+/// exchange and the App 2.37.0 refresh showed: keys sorted, then each side
 /// escaped by `url.QueryEscape` (alphanumerics and `-_.~` kept, space as `+`,
 /// everything else `%XX`).
 fn token_request(pairs: &[(&str, &str)]) -> AuthRequest {
@@ -118,8 +118,8 @@ fn token_request(pairs: &[(&str, &str)]) -> AuthRequest {
     }
 }
 
-/// The host must apply the userinfo step's 15 second timeout. The App 2.36.0
-/// and CLI 1.5.19 read `v2/userinfo`; it carries `email` as `v1` did.
+/// The host must apply the userinfo step's 15 second timeout. The App 2.37.0
+/// and CLI 1.5.21 read `v2/userinfo`; it carries `email` as `v1` did.
 pub fn email_request(access: &str) -> AuthRequest {
     AuthRequest {
         url: "https://www.googleapis.com/oauth2/v2/userinfo".into(),
