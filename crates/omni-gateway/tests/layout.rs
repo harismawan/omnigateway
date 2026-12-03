@@ -9,6 +9,9 @@
 //! of one (read line by line from the root). The roots are the `[[test]]`
 //! entries, plus cargo's inferred ones unless the crate sets
 //! `autotests = false`.
+//!
+//! Re-exec tests: a file that re-runs its own test binary for a child by name
+//! also checks the child's libtest summary, since a missing name passes.
 
 use std::path::Path;
 
@@ -359,5 +362,111 @@ fn every_integration_test_file_is_built_once() {
         }
     }
     assert!(checked > 0, "no crate has a tests/ file to check");
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// Every `.rs` file under `dir`, recursively.
+fn rust_files(dir: &Path, out: &mut Vec<std::path::PathBuf>) {
+    for (name, is_dir) in names(dir) {
+        let path = dir.join(&name);
+        if is_dir {
+            rust_files(&path, out);
+        } else if name.ends_with(".rs") {
+            out.push(path);
+        }
+    }
+}
+
+/// Files that define the re-exec helpers or this guard rather than re-run a
+/// child: they hold every needle, so scanning them proves nothing.
+const RE_EXEC_EXEMPT: &[&str] = &[
+    "omni-gateway/tests/layout.rs",
+    "omni-gateway/tests/common/mod.rs",
+    "omni-providers/tests/common/mod.rs",
+];
+
+/// Re-exec files the scan must find; one missing means the needles went stale
+/// (or the file moved: update this list).
+const RE_EXEC_KNOWN: &[&str] = &[
+    "omni-gateway/tests/dispatch_depth.rs",
+    "omni-gateway/tests/refresh.rs",
+    "omni-ir/tests/coercion_depth.rs",
+    "omni-providers/src/response_format.rs",
+    "omni-providers/tests/outbound_depth.rs",
+    "omni-store/tests/pg_required.rs",
+];
+
+/// A test that re-runs its own binary for one child test by name must check
+/// that the child ran it: `--exact` on a name that matches no test runs 0
+/// tests and exits 0. Checked per call site, as text: in a file that spawns
+/// such a child (it names `current_exe()` or `common::rerun(`), each `"--exact"`
+/// literal and each `common::rerun(` call is matched by a `child_passed(` call
+/// or a quoted libtest summary (`test result: ok. 1 passed;`, or the named
+/// failure for a child expected to fail). A local wrapper around one
+/// `common::rerun(` counts once however often it is run.
+#[test]
+fn re_exec_tests_require_the_child_ran() {
+    const SPAWNS: [&str; 2] = ["\"--exact\"", "common::rerun("];
+    const CHECKS: [&str; 3] = [
+        "child_passed(",
+        "\"test result: ok. 1 passed;\"",
+        "\"test result: FAILED. 0 passed; 1 failed;\"",
+    ];
+    let crates = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .parent()
+        .expect("crates directory");
+    let mut files = Vec::new();
+    for (krate, is_dir) in names(crates) {
+        for part in ["src", "tests"] {
+            let dir = crates.join(&krate).join(part);
+            if is_dir && dir.is_dir() {
+                rust_files(&dir, &mut files);
+            }
+        }
+    }
+    let mut found = Vec::new();
+    let mut failures = Vec::new();
+    for file in files {
+        let name = file
+            .strip_prefix(crates)
+            .expect("under crates/")
+            .components()
+            .map(|c| c.as_os_str().to_string_lossy())
+            .collect::<Vec<_>>()
+            .join("/");
+        if RE_EXEC_EXEMPT.contains(&name.as_str()) {
+            continue;
+        }
+        let source = std::fs::read_to_string(&file)
+            .unwrap_or_else(|e| panic!("read {}: {e}", file.display()));
+        if !source.contains("current_exe()") && !source.contains("common::rerun(") {
+            continue;
+        }
+        let count = |needles: &[&str]| -> usize {
+            needles
+                .iter()
+                .map(|needle| source.matches(needle).count())
+                .sum()
+        };
+        let (spawns, checks) = (count(&SPAWNS), count(&CHECKS));
+        if spawns == 0 {
+            continue;
+        }
+        if checks < spawns {
+            failures.push(format!(
+                "{name}: {spawns} child re-run(s) by name, {checks} check(s) that the child ran \
+                 (use common::child_passed or require `test result: ok. 1 passed;`)"
+            ));
+        }
+        found.push(name);
+    }
+    let missing: Vec<_> = RE_EXEC_KNOWN
+        .iter()
+        .filter(|known| !found.iter().any(|name| name == *known))
+        .collect();
+    assert!(
+        missing.is_empty(),
+        "re-exec files not found, the needles are stale: {missing:?} (found {found:?})"
+    );
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }

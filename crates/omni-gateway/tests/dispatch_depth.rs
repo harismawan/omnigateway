@@ -302,12 +302,7 @@ fn run_case(name: &'static str, anthropic: bool, mode: &'static str) {
     let openai = name.starts_with("openai_");
     const CHILD: &str = "OMNI_DISPATCH_DEPTH_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let status = std::process::Command::new(std::env::current_exe().expect("exe"))
-            .args(["--exact", name, "--nocapture"])
-            .env(CHILD, "1")
-            .status()
-            .expect("child");
-        assert!(status.success(), "dispatch depth child: {status}");
+        common::child_passed(common::rerun(name).env(CHILD, "1"), "dispatch depth");
         return;
     }
     std::thread::Builder::new().stack_size(2 * 1024 * 1024).spawn(move || {

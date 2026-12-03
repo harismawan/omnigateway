@@ -213,6 +213,16 @@ exactly; 1.0.97 and 1.0.98 differ from it only in the version string. The saniti
 `crates/omni-providers/tests/grok_fingerprint.rs`. The version moves only with a new capture, and
 its shape with it.
 
+**How the capture is run.** The harness is kept in `scripts/capture/grok/`; its `README.md` is
+the procedure. `capture.ts` is the recorder (the fixture's models list by default,
+`CAPTURE_MODELS` for the compaction experiments, the synthetic OIDC issuer, a `list_dir` call
+answering the first main turn), `browser.sh` the fake browser that completes the loopback login,
+`run.sh` one leg inside `unshare -rn` with `env -i` and a fresh home, and `fixture.ts` the
+generator: it keeps a header value only when it is a client constant matching its per-header
+pattern, shapes ids, and refuses a run whose models list the fixture's `method` does not
+quote. Re-run on 2026-12-02 with the kept harness, a fresh 1.0.98 download regenerates
+`grok-1.0.98.json` byte for byte.
+
 Two corrections to what third-party clients do, both confirmed by the 1.0.98 binary:
 
 - The product token is **`grok-shell`**, not `grok-cli`. The format is

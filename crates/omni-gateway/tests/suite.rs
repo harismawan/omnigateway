@@ -17,6 +17,7 @@ mod layout;
 mod lazy_streams;
 mod maintenance_queue;
 mod preseed;
+mod rerun_check;
 mod rtk;
 mod screening_dispatch;
 mod server;

@@ -1,5 +1,8 @@
 use omni_providers::oauth::FlowResult;
 use serde_json::{Value, json};
+
+mod common;
+
 fn result(value: Value) -> FlowResult {
     FlowResult {
         id_token: None,
@@ -48,15 +51,6 @@ fn carrier_depth() {
         return;
     }
     for mode in ["clone", "drop", "merge"] {
-        let out = std::process::Command::new(std::env::current_exe().expect("exe"))
-            .args(["--exact", "carrier_depth"])
-            .env("FLOW_DEPTH", mode)
-            .output()
-            .expect("child");
-        assert!(
-            out.status.success(),
-            "{mode}: {}",
-            String::from_utf8_lossy(&out.stderr)
-        );
+        common::child_passed(common::rerun("carrier_depth").env("FLOW_DEPTH", mode), mode);
     }
 }

@@ -18,6 +18,8 @@ use omni_providers::kilo::codec::KiloCodec;
 use omni_providers::kilo::wire::to_kilo_wire;
 use serde_json::{Map, Value, json};
 
+mod common;
+
 const URL: &str = "https://ai-gateway.kilo.ai/api/v1/chat/completions";
 const MODEL: &str = "anthropic/claude-sonnet-5";
 
@@ -901,21 +903,12 @@ fn the_kilo_vendor_bag_overrides_in_place_and_appends_the_rest() {
 // The environment is captured once per process, so each override runs in a child.
 
 fn in_child(test: &str, envs: &[(&str, &str)]) {
-    let mut command = std::process::Command::new(std::env::current_exe().expect("exe"));
-    command
-        .args([test, "--exact", "--nocapture"])
-        .env("OMNI_ORDER_CHILD", "1");
+    let mut command = common::rerun(test);
+    command.env("OMNI_ORDER_CHILD", "1");
     for (k, v) in envs {
         command.env(k, v);
     }
-    let out = command.output().expect("child");
-    assert!(
-        out.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
-    );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
+    common::child_passed(&mut command, test);
 }
 
 #[test]

@@ -302,16 +302,24 @@ mod tests {
                 .expect("join");
             return;
         }
-        let status = std::process::Command::new(std::env::current_exe().expect("exe"))
+        // `--exact` on a name that matches no test runs 0 tests and exits 0:
+        // the child must report that it passed this one.
+        let out = std::process::Command::new(std::env::current_exe().expect("exe"))
             .args([
                 "--exact",
                 "response_format::tests::removed_json_on_small_stack",
                 "--nocapture",
             ])
             .env(CHILD, "1")
-            .status()
+            .output()
             .expect("child");
-        assert!(status.success(), "deep removal child: {status}");
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("test result: ok. 1 passed;"),
+            "deep removal child: {}\n{stdout}{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
     }
 
     fn nested(levels: usize) -> Value {

@@ -1,6 +1,8 @@
 use omni_providers::{anthropic::decode::AnthropicDecoder, codec::StreamDecoder, sse::SseMessage};
 use std::collections::VecDeque;
 
+mod common;
+
 #[test]
 fn retained_safeguards_depth_subprocess() {
     if std::env::var_os("OMNI_SAFEGUARDS_CHILD").is_some() {
@@ -44,19 +46,9 @@ fn retained_safeguards_depth_subprocess() {
             .expect("worker");
         return;
     }
-    let run = std::process::Command::new(std::env::current_exe().expect("exe"))
-        .args([
-            "--exact",
-            "retained_safeguards_depth_subprocess",
-            "--nocapture",
-        ])
-        .env("OMNI_SAFEGUARDS_CHILD", "1")
-        .output()
-        .expect("subprocess");
-    assert!(
-        run.status.success(),
-        "{}",
-        String::from_utf8_lossy(&run.stderr)
+    common::child_passed(
+        common::rerun("retained_safeguards_depth_subprocess").env("OMNI_SAFEGUARDS_CHILD", "1"),
+        "deep safeguards",
     );
 }
 

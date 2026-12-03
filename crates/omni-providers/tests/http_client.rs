@@ -739,21 +739,10 @@ fn a_partial_antigravity_order_override_leaves_the_rest_in_captured_order() {
         );
         return;
     }
-    let out = std::process::Command::new(std::env::current_exe().expect("exe"))
-        .args([
-            "a_partial_antigravity_order_override_leaves_the_rest_in_captured_order",
-            "--exact",
-            "--nocapture",
-        ])
-        .env("OMNI_ORDER_CHILD", "1")
-        .env("OMNI_ORDER_ANTIGRAVITY", "Authorization")
-        .output()
-        .expect("child");
-    assert!(
-        out.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+    common::child_passed(
+        common::rerun("a_partial_antigravity_order_override_leaves_the_rest_in_captured_order")
+            .env("OMNI_ORDER_CHILD", "1")
+            .env("OMNI_ORDER_ANTIGRAVITY", "Authorization"),
+        "antigravity order override",
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
 }

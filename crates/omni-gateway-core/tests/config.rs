@@ -27,7 +27,7 @@ fn config_reads_the_process_environment_and_no_dotenv() {
         .expect("child");
     let stdout = String::from_utf8_lossy(&out.stdout);
     assert!(
-        out.status.success(),
+        out.status.success() && stdout.contains("test result: ok. 1 passed;"),
         "{stdout}{}",
         String::from_utf8_lossy(&out.stderr)
     );

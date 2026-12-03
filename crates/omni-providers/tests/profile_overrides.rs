@@ -7,18 +7,15 @@ use omni_ir::request::ChatRequest;
 use omni_providers::codec::{CodecInput, Credentials, ProviderCodec};
 use serde_json::{Map, Value, json};
 
+mod common;
+
 const CHILD: &str = "OMNI_PROFILE_OVERRIDE_CHILD";
 const DEFAULTS: &str = "OMNI_PROFILE_OVERRIDE_DEFAULTS";
 const MARK: &str = "profile-defaults=";
 
 /// This test run again in a child, without any ambient `OMNI_*` value.
 fn rerun() -> std::process::Command {
-    let mut command = std::process::Command::new(std::env::current_exe().expect("exe"));
-    command.args([
-        "order_and_version_overrides_reach_every_profile",
-        "--exact",
-        "--nocapture",
-    ]);
+    let mut command = common::rerun("order_and_version_overrides_reach_every_profile");
     for (name, _) in std::env::vars_os() {
         if name.to_string_lossy().starts_with("OMNI_") {
             command.env_remove(name);
@@ -338,42 +335,30 @@ fn order_and_version_overrides_reach_every_profile() {
         println!("{MARK}{}", Value::Object(defaults));
         return;
     }
-    let out = rerun().env(DEFAULTS, "1").output().expect("defaults child");
-    assert!(
-        out.status.success(),
-        "{}",
-        String::from_utf8_lossy(&out.stderr)
-    );
-    let stdout = String::from_utf8_lossy(&out.stdout);
+    let stdout = common::child_passed(rerun().env(DEFAULTS, "1"), "defaults");
     let defaults = stdout
         .lines()
         .find_map(|l| l.split_once(MARK).map(|(_, json)| json.to_owned()))
         .expect("defaults line");
-    let out = rerun()
-        .env(CHILD, defaults)
-        .env(
-            "OMNI_ORDER_ANTHROPIC",
-            " x-api-key, x-absent ,bad\u{7f}name, ACCEPT",
-        )
-        .env("OMNI_ORDER_GROK", "host,User-Agent")
-        .env("OMNI_ORDER_MUSE", "User-Agent")
-        .env("OMNI_ORDER_QODER", "user-agent,HOST")
-        .env("OMNI_ORDER_OPENAI", "authorization, Originator")
-        .env("OMNI_ORDER_ANTIGRAVITY", "Authorization")
-        .env("OMNI_ANTHROPIC_CLI_VERSION", "9.9.9")
-        .env("OMNI_KIMI_CLI_VERSION", "9.9.9")
-        .env("OMNI_KILO_CLI_VERSION", "9.9.9")
-        .env("OMNI_GROK_CLI_VERSION", "9.9.9")
-        .env("OMNI_MUSE_CLI_VERSION", "9.9.9")
-        .env("OMNI_OPENAI_CLI_VERSION", "9.9.9")
-        .env("OMNI_ANTIGRAVITY_IDE_VERSION", "9.9.9")
-        .output()
-        .expect("child");
-    assert!(
-        out.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+    common::child_passed(
+        rerun()
+            .env(CHILD, defaults)
+            .env(
+                "OMNI_ORDER_ANTHROPIC",
+                " x-api-key, x-absent ,bad\u{7f}name, ACCEPT",
+            )
+            .env("OMNI_ORDER_GROK", "host,User-Agent")
+            .env("OMNI_ORDER_MUSE", "User-Agent")
+            .env("OMNI_ORDER_QODER", "user-agent,HOST")
+            .env("OMNI_ORDER_OPENAI", "authorization, Originator")
+            .env("OMNI_ORDER_ANTIGRAVITY", "Authorization")
+            .env("OMNI_ANTHROPIC_CLI_VERSION", "9.9.9")
+            .env("OMNI_KIMI_CLI_VERSION", "9.9.9")
+            .env("OMNI_KILO_CLI_VERSION", "9.9.9")
+            .env("OMNI_GROK_CLI_VERSION", "9.9.9")
+            .env("OMNI_MUSE_CLI_VERSION", "9.9.9")
+            .env("OMNI_OPENAI_CLI_VERSION", "9.9.9")
+            .env("OMNI_ANTIGRAVITY_IDE_VERSION", "9.9.9"),
+        "overrides",
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
 }
