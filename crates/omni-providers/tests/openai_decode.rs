@@ -1,5 +1,8 @@
 use omni_providers::{codec::StreamDecoder, openai::decode::OpenAiDecoder};
 use std::collections::VecDeque;
+
+mod common;
+
 #[test]
 fn decoder_depth() {
     if let Ok(case) = std::env::var("OPENAI_DECODE_DEPTH") {
@@ -62,15 +65,9 @@ fn decoder_depth() {
         return;
     }
     for case in ["arguments", "native", "unknown", "error"] {
-        let run = std::process::Command::new(std::env::current_exe().expect("exe"))
-            .args(["--exact", "decoder_depth"])
-            .env("OPENAI_DECODE_DEPTH", case)
-            .output()
-            .expect("child");
-        assert!(
-            run.status.success(),
-            "{case}: {}",
-            String::from_utf8_lossy(&run.stderr)
+        common::child_passed(
+            common::rerun("decoder_depth").env("OPENAI_DECODE_DEPTH", case),
+            case,
         );
     }
 }

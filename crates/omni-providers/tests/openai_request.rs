@@ -1,6 +1,9 @@
 #![allow(clippy::unwrap_used)]
 use omni_providers::codec::{CodecInput, Credentials};
 use omni_providers::openai::build_api_key_request;
+
+mod common;
+
 #[test]
 fn missing_token_is_auth() {
     let request = serde_json::from_str(r#"{"model":"m","stream":false,"messages":[]}"#).unwrap();
@@ -21,12 +24,10 @@ fn missing_token_is_auth() {
 #[test]
 fn captured_literal_and_small_stack() {
     if std::env::var_os("OPENAI_DEPTH_CHILD").is_none() {
-        let status = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "captured_literal_and_small_stack"])
-            .env("OPENAI_DEPTH_CHILD", "1")
-            .status()
-            .unwrap();
-        assert!(status.success());
+        common::child_passed(
+            common::rerun("captured_literal_and_small_stack").env("OPENAI_DEPTH_CHILD", "1"),
+            "captured literal",
+        );
         return;
     }
     std::thread::Builder::new().stack_size(2*1024*1024).spawn(|| {

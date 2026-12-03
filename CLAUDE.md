@@ -61,6 +61,11 @@ sessions, fixed ids) to the base PG database / Redis db 0. Suite files may share
 only through migrations (serialised by `MIGRATION_LOCK`) and rows, keys or databases under ids no
 other file uses. A file in neither place is never built; one in both runs twice. Pin:
 `every_integration_test_file_is_built_once` (`omni-gateway/tests/layout.rs`).
+A test that re-runs its own binary for a child by name requires the child's exact
+`test result: ok. 1 passed;` (a child expected to fail: its named failure, as
+`omni-store/tests/pg_required.rs`), through `common::child_passed` where the crate has it, one
+check per call. Pins: `re_exec_tests_require_the_child_ran` (`omni-gateway/tests/layout.rs`),
+`tests/rerun_check.rs` (`check_child`, in `omni-gateway` and `omni-providers`).
 Loop with `--workspace` plus `--test`/filters: `-p <crate>` resolves different dependency features
 (dev-dependencies of other members) and builds a second full set. Dev builds carry line tables only
 (`[profile.dev]`); `CARGO_PROFILE_DEV_DEBUG=full` gives our crates full DWARF for a debugger.

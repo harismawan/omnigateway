@@ -514,7 +514,7 @@ mod tests {
                 .expect("child");
             let stdout = String::from_utf8_lossy(&out.stdout);
             assert!(
-                out.status.success() && stdout.contains("1 passed"),
+                out.status.success() && stdout.contains("test result: ok. 1 passed;"),
                 "{set:?}: {stdout}{}",
                 String::from_utf8_lossy(&out.stderr)
             );

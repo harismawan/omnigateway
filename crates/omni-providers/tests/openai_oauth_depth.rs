@@ -9,6 +9,8 @@ use omni_providers::{
 };
 use serde_json::{Value, json};
 
+mod common;
+
 fn exercise(case: &str) {
     let raw = if case == "ignored_provider_tool" {
         json!({"model":"m","stream":false,"messages":[],"tools":[{"kind":"provider","provider":"openai","type":"future","name":"f","wire":{}}]})
@@ -303,18 +305,9 @@ fn vendor_carriers_on_small_stack() {
         "native_unknown",
         "cache_fallback",
     ] {
-        let output = std::process::Command::new(std::env::current_exe().expect("exe"))
-            .arg("--exact")
-            .arg("vendor_carriers_on_small_stack")
-            .arg("--nocapture")
-            .env("OPENAI_OAUTH_CARRIER", case)
-            .output()
-            .expect("child");
-        assert!(
-            output.status.success(),
-            "{case}: {:?}: {}",
-            output.status,
-            String::from_utf8_lossy(&output.stderr)
+        common::child_passed(
+            common::rerun("vendor_carriers_on_small_stack").env("OPENAI_OAUTH_CARRIER", case),
+            case,
         );
         eprintln!(
             "{case}: passed ({} levels, 2 MiB)",

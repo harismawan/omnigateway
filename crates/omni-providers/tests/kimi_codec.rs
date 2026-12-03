@@ -15,6 +15,8 @@ use omni_providers::kimi::codec::KimiCodec;
 use omni_providers::kimi::wire::to_chat_wire;
 use serde_json::{Map, Value, json};
 
+mod common;
+
 const URL: &str = "https://api.kimi.com/coding/v1/chat/completions";
 
 const BODY: &str = concat!(
@@ -719,23 +721,12 @@ fn a_partial_kimi_order_override_leaves_the_rest_in_captured_order() {
         assert_eq!(names(&built.request.headers), expected);
         return;
     }
-    let out = std::process::Command::new(std::env::current_exe().expect("exe"))
-        .args([
-            "a_partial_kimi_order_override_leaves_the_rest_in_captured_order",
-            "--exact",
-            "--nocapture",
-        ])
-        .env("OMNI_ORDER_CHILD", "1")
-        .env("OMNI_ORDER_KIMI", "Authorization, X-Msh-Device-Id")
-        .output()
-        .expect("child");
-    assert!(
-        out.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+    common::child_passed(
+        common::rerun("a_partial_kimi_order_override_leaves_the_rest_in_captured_order")
+            .env("OMNI_ORDER_CHILD", "1")
+            .env("OMNI_ORDER_KIMI", "Authorization, X-Msh-Device-Id"),
+        "a_partial_kimi_order_override_leaves_the_rest_in_captured_order",
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
 }
 
 /// `OMNI_KIMI_CLI_VERSION` and `OMNI_UA_KIMI` replace the version and the
@@ -751,24 +742,13 @@ fn kimi_profile_env_overrides_version_and_user_agent() {
         assert!(headers.contains(&("X-Msh-Platform".into(), "kimi_code_cli".into())));
         return;
     }
-    let out = std::process::Command::new(std::env::current_exe().expect("exe"))
-        .args([
-            "kimi_profile_env_overrides_version_and_user_agent",
-            "--exact",
-            "--nocapture",
-        ])
-        .env("OMNI_ORDER_CHILD", "1")
-        .env("OMNI_KIMI_CLI_VERSION", "9.9.9")
-        .env("OMNI_UA_KIMI", "custom-agent/1")
-        .output()
-        .expect("child");
-    assert!(
-        out.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+    common::child_passed(
+        common::rerun("kimi_profile_env_overrides_version_and_user_agent")
+            .env("OMNI_ORDER_CHILD", "1")
+            .env("OMNI_KIMI_CLI_VERSION", "9.9.9")
+            .env("OMNI_UA_KIMI", "custom-agent/1"),
+        "kimi_profile_env_overrides_version_and_user_agent",
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
 }
 
 /// An override outside the printable-ASCII safe set is ignored, not sent.
@@ -782,22 +762,11 @@ fn an_unsafe_kimi_profile_override_falls_back_to_the_default() {
         assert!(headers.contains(&("User-Agent".into(), "kimi-code-cli/2.8.1".into())));
         return;
     }
-    let out = std::process::Command::new(std::env::current_exe().expect("exe"))
-        .args([
-            "an_unsafe_kimi_profile_override_falls_back_to_the_default",
-            "--exact",
-            "--nocapture",
-        ])
-        .env("OMNI_ORDER_CHILD", "1")
-        .env("OMNI_KIMI_CLI_VERSION", "bad\nversion")
-        .env("OMNI_UA_KIMI", "bad\nagent")
-        .output()
-        .expect("child");
-    assert!(
-        out.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&out.stdout),
-        String::from_utf8_lossy(&out.stderr)
+    common::child_passed(
+        common::rerun("an_unsafe_kimi_profile_override_falls_back_to_the_default")
+            .env("OMNI_ORDER_CHILD", "1")
+            .env("OMNI_KIMI_CLI_VERSION", "bad\nversion")
+            .env("OMNI_UA_KIMI", "bad\nagent"),
+        "an_unsafe_kimi_profile_override_falls_back_to_the_default",
     );
-    assert!(String::from_utf8_lossy(&out.stdout).contains("1 passed"));
 }

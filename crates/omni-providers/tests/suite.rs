@@ -39,6 +39,7 @@ mod qoder_catalog;
 mod qoder_codec;
 mod qoder_decode;
 mod qoder_protocol;
+mod rerun_check;
 mod secret_debug;
 mod sse;
 mod upstream_depth;

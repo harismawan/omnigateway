@@ -4,6 +4,8 @@ use omni_providers::codec::{CodecInput, Credentials, ProviderCodec};
 use omni_providers::custom::CustomCodec;
 use serde_json::json;
 
+mod common;
+
 #[test]
 fn anthropic_outbound_depth() {
     if std::env::var_os("OMNI_ANTHROPIC_DEPTH_CHILD").is_some() {
@@ -41,15 +43,9 @@ fn anthropic_outbound_depth() {
         }).expect("thread").join().expect("child");
         return;
     }
-    let output = std::process::Command::new(std::env::current_exe().expect("exe"))
-        .args(["--exact", "anthropic_outbound_depth", "--nocapture"])
-        .env("OMNI_ANTHROPIC_DEPTH_CHILD", "1")
-        .output()
-        .expect("child");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    common::child_passed(
+        common::rerun("anthropic_outbound_depth").env("OMNI_ANTHROPIC_DEPTH_CHILD", "1"),
+        "anthropic outbound depth",
     );
 }
 
@@ -85,15 +81,9 @@ fn ingress_to_custom_build_depth() {
         return;
     }
     for protocol in ["chat_completions", "responses"] {
-        let output = std::process::Command::new(std::env::current_exe().unwrap())
-            .args(["--exact", "ingress_to_custom_build_depth", "--nocapture"])
-            .env("OMNI_DEPTH_CHILD", protocol)
-            .output()
-            .unwrap();
-        assert!(
-            output.status.success(),
-            "{protocol}: {}",
-            String::from_utf8_lossy(&output.stderr)
+        common::child_passed(
+            common::rerun("ingress_to_custom_build_depth").env("OMNI_DEPTH_CHILD", protocol),
+            protocol,
         );
     }
 }
@@ -181,14 +171,8 @@ fn five_provider_outbound_depth() {
         }).expect("thread").join().expect("child");
         return;
     }
-    let output = std::process::Command::new(std::env::current_exe().expect("exe"))
-        .args(["--exact", "five_provider_outbound_depth", "--nocapture"])
-        .env("OMNI_FIVE_DEPTH_CHILD", "1")
-        .output()
-        .expect("child");
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    common::child_passed(
+        common::rerun("five_provider_outbound_depth").env("OMNI_FIVE_DEPTH_CHILD", "1"),
+        "five provider outbound depth",
     );
 }

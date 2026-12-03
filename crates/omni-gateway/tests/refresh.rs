@@ -1,6 +1,8 @@
 #![allow(clippy::unwrap_used)]
 use omni_gateway::oauth::refresh::Refresher;
 
+mod common;
+
 #[test]
 fn refresher_is_a_shared_service() {
     fn shared<T: Send + Sync>() {}
@@ -205,15 +207,9 @@ fn deep_token_host_subprocess() {
             .unwrap();
         return;
     }
-    let output = std::process::Command::new(std::env::current_exe().unwrap())
-        .args(["--exact", "deep_token_host_subprocess"])
-        .env("OMNI_DEEP_TOKEN_CHILD", "1")
-        .output()
-        .unwrap();
-    assert!(
-        output.status.success(),
-        "{}",
-        String::from_utf8_lossy(&output.stderr)
+    common::child_passed(
+        common::rerun("deep_token_host_subprocess").env("OMNI_DEEP_TOKEN_CHILD", "1"),
+        "deep token host",
     );
 }
 struct Unavailable;

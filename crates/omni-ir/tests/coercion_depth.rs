@@ -2,12 +2,20 @@
 fn array_coercion_small_stack() {
     const CHILD: &str = "OMNI_COERCION_DEPTH_CHILD";
     if std::env::var_os(CHILD).is_none() {
-        let status = std::process::Command::new(std::env::current_exe().expect("exe"))
+        let out = std::process::Command::new(std::env::current_exe().expect("exe"))
             .args(["--exact", "array_coercion_small_stack", "--nocapture"])
             .env(CHILD, "1")
-            .status()
+            .output()
             .expect("child");
-        assert!(status.success(), "coercion child: {status}");
+        // `--exact` on a name that matches no test runs 0 tests and exits 0:
+        // the child must report that it passed this one.
+        let stdout = String::from_utf8_lossy(&out.stdout);
+        assert!(
+            out.status.success() && stdout.contains("test result: ok. 1 passed;"),
+            "coercion child: {}\n{stdout}{}",
+            out.status,
+            String::from_utf8_lossy(&out.stderr)
+        );
         return;
     }
     std::thread::Builder::new()

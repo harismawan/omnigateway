@@ -10,6 +10,8 @@ use omni_providers::{
 };
 use serde_json::{Value, json};
 
+mod common;
+
 fn nested() -> Value {
     let mut value = Value::Null;
     for _ in 0..39_990 {
@@ -129,15 +131,9 @@ fn carriers_on_small_stack() {
         "format_schema",
         "format_drop",
     ] {
-        let output = std::process::Command::new(std::env::current_exe().expect("exe"))
-            .args(["--exact", "carriers_on_small_stack", "--nocapture"])
-            .env("OPENAI_CARRIER", case)
-            .output()
-            .expect("child");
-        assert!(
-            output.status.success(),
-            "{case}: {}",
-            String::from_utf8_lossy(&output.stderr)
+        common::child_passed(
+            common::rerun("carriers_on_small_stack").env("OPENAI_CARRIER", case),
+            case,
         );
         eprintln!("{case}: passed (39990 levels, 2 MiB)");
     }
