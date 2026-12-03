@@ -55,8 +55,8 @@ Live login, refresh, model listing and inference are **not verified**. Endpoint 
 model-list response decoding, and server enforcement of UMID remain implementation gates.
 Do not claim a working live provider from mocked tests. If authenticated requests demand
 an unavailable UMID token, report the blocker; do not invent a successful fallback or launch
-the CLI behind the scenes. The research and capture scripts are not kept; the capture method is
-listed under [How the capture is run](#how-the-capture-is-run) so a later bump can rebuild it.
+the CLI behind the scenes. The research scripts are not kept; the capture harness is, in
+`scripts/capture/qoder/` (method under [How the capture is run](#how-the-capture-is-run)).
 Durable fixtures must be self-contained, synthetic, and copied into the tests.
 
 ## Authentication
@@ -178,35 +178,40 @@ whether it also made the OSS fetch was not recorded.
 
 #### How the capture is run
 
-The scripts are not kept; this is enough to rebuild them (no Python, per `scripts/README.md`):
+The harness is kept in `scripts/capture/qoder/`; its `README.md` is the procedure. Each step
+of the method above maps to a file:
 
 1. Fetch the release and the previous one, each into its own empty directory outside the
-   repository; record URL, bytes and SHA-256 and check npm's `dist.integrity`. The fixture's
-   `archiveSha256` is the tarball's SHA-256.
-2. Extract every embedded WASM from `bundle/qodercli.js` (base64 runs starting `AGFzbQ`) for
-   both versions and compare hashes. The auth WASM carries the RSA-1024 wrapping PEM (compare it
-   with `QODER_PUBLIC_KEY`), the Cosy header names and `decrypt_server_response`.
-3. Make a scratch CA and a leaf for `qoder.sh`, `*.qoder.sh`, `qoder.com`, `*.qoder.com` and
-   `*.aliyuncs.com`.
-4. Write a recorder (node or Bun) on 127.0.0.1:18770 that answers `CONNECT`, terminates TLS with
-   the leaf and writes each request's head (request line and headers in wire order and casing)
-   and body. Answer with synthetic values: poll `{token, refresh_token, user_id, user_name,
-   expires_in: 30}`; refresh `{device_token, token, refresh_token, expires_in}`; userinfo
-   `{id, uid, name, email}`; enterprise discovery 404 (forces the public fallback); public
-   discovery, body-encoded, `{inferNodes:[{url:"https://api.qoder.sh",type:"public",region:"2"}]}`;
-   model list, body-encoded, `{assistant:[…]}`, which must include key `auto` (the CLI's default
-   model) or `-p` fails; chat, SSE `data:{headers:{},body:"<chunk JSON>",statusCodeValue:200,
+   repository; record bytes and SHA-256 and check npm's `dist.integrity` (README step 1). The
+   fixture's `archiveSha256` is the tarball's SHA-256.
+2. `wasm.ts` extracts every embedded WASM from `bundle/qodercli.js` (base64 runs starting
+   `AGFzbQ`), compares the two versions' hashes, and checks that the auth module (it carries
+   the Cosy header names and `decrypt_server_response`) still embeds `QODER_PUBLIC_KEY`, the
+   RSA-1024 wrapping PEM, among its three PEM keys.
+3. A scratch CA and a leaf for `qoder.sh`, `*.qoder.sh`, `qoder.com`, `*.qoder.com` and
+   `*.aliyuncs.com` (README step 3).
+4. `capture.ts` is the recorder on 127.0.0.1:18770: it answers `CONNECT`, terminates TLS with
+   the leaf and writes each request's head and body. It answers with synthetic values: poll
+   `{token, refresh_token, user_id, user_name, expires_in: 30}`; refresh `{device_token, token,
+   refresh_token, expires_in}`; userinfo `{id, uid, name, email}`; enterprise discovery 404
+   (forces the public fallback); public discovery, body-encoded,
+   `{inferNodes:[{url:"https://api.qoder.sh",type:"public",region:"2"}]}`; model list,
+   body-encoded, `{assistant:[…]}`, which must include key `auto` (the CLI's default model) or
+   `-p` fails; chat, SSE `data:{headers:{},body:"<chunk JSON>",statusCodeValue:200,
    statusCode:"OK"}` frames ending with body `[DONE]`; anything else 404.
-5. Inside `unshare -rn` (bring `lo` up), start the recorder and run each version with
-   `env -i HOME=<fresh dir> PATH=/usr/bin:/bin HTTPS_PROXY=http://127.0.0.1:18770
-   NODE_EXTRA_CA_CERTS=<ca.pem> node <pkg>/bundle/qodercli.js login`, wait 35 s so the token
-   lapses, then run `… qodercli.js -p "say hi"`. The working directory must not be the download
-   directory.
-6. For each request kind the fixture records, compare header-name lists, query keys, decoded
-   body key paths and the fixed values between the two versions. Generate the fixture from the
-   first occurrence of each kind; check that the generator, run on the previous version's
-   capture, reproduces the committed fixture byte for byte.
+5. `run.sh` runs one version inside `unshare -rn`: the recorder, then `env -i HOME=<fresh dir>
+   PATH=/usr/bin:/bin HTTPS_PROXY=http://127.0.0.1:18770 NODE_EXTRA_CA_CERTS=<ca.pem> node
+   <pkg>/bundle/qodercli.js login`, 35 s so the token lapses, then `… qodercli.js -p "say hi"`,
+   from a working directory outside the package.
+6. `compare.ts` compares the two versions request kind by request kind (header names and values,
+   query keys, decoded body key paths and values, the COSY auth JSON, ids shaped away);
+   `fixture.ts` generates the fixture from the first occurrence of each kind it records.
 7. Delete the raw captures: they carry the real hostname (`Cosy-MachineHostname`) and local paths.
+
+Re-run on 2026-12-02 with the kept harness: the 1.1.103 and 1.1.101 runs regenerate
+`qoder-cli-1.1.103.json` and the replaced `qoder-cli-1.1.101.json` byte for byte, and
+`compare.ts` finds only the version fields moved (`Cosy-Version`, `cosyVersion`,
+`business.version`, and the telemetry's own version and timings).
 
 ### CLI 1.1.101 capture (2026-11-28)
 
