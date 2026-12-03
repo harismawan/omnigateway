@@ -25,7 +25,7 @@ and non-streaming collection continue to use the normal dispatch pipeline.
 ## Evidence and confidence
 
 Reconnaissance used public npm `@qoder-ai/qodercli` **1.1.82**; the profile now tracks
-**1.1.103** (see [CLI 1.1.103 capture](#cli-11103-capture-2026-12-01)). Extracted the embedded
+**1.1.104** (see [CLI 1.1.104 capture](#cli-11104-capture-2026-12-03)). Extracted the embedded
 298606-byte auth WASM solely for local protocol experiments; do not vendor the bundle.
 106 input comparisons confirmed a native JS body encoder and MD5 signature against WASM.
 An instrumented, in-memory test-key replacement confirmed AES-128-CBC (IV equals key,
@@ -128,7 +128,7 @@ base64 auth JSON, wrapped key, Unix timestamp seconds, encoded body and path
 Auth JSON fields: version v1, UUID requestId, info encryptUserInfo, cosyVersion, ideVersion "".
 Use requestStartedAt and requestId supplied to codec; deterministic documented fallbacks
 when absent, with no clock/randomness in buildRequest. CLI profile version override
-`OMNI_QODER_CLI_VERSION`, default `1.1.103`; the header shape is captured (below). No real
+`OMNI_QODER_CLI_VERSION`, default `1.1.104`; the header shape is captured (below). No real
 device headers or hostname.
 
 Decode direct OpenAI-like SSE and `{statusCodeValue,body}` envelopes. Handle DONE,
@@ -136,6 +136,35 @@ notification records and NOT_EXCEED_QUOTA as control frames. EXCEED_QUOTA must n
 treated as success; map to an existing retryable quota/rate error. Reject malformed JSON,
 business-error payloads and truncated streams visibly. Keep usage uncached/cache-read
 arithmetic disjoint. Tests pin error behavior before and after first output.
+
+### CLI 1.1.104 capture (2026-12-03)
+
+`@qoder-ai/qodercli` 1.1.104 (`latest`, published 2026-12-02; npm tarball 38514246 bytes,
+SHA-256 `ac1ee483…817e`, `dist.integrity` checked) and 1.1.103 were run with the kept harness
+(below) under node v22.23.1, inside `unshare -rn`. Control first: the 1.1.103 run regenerates
+the committed `qoder-cli-1.1.103.json` byte for byte, so the harness and environment had not
+drifted. A second run of each version reproduces the first (1.1.104 regenerates its fixture
+byte for byte; request counts identical).
+
+All seven embedded WASM modules are byte-identical to 1.1.103's (the 298161-byte auth module,
+SHA-256 `f266b9d2…bf96`, still embeds `QODER_PUBLIC_KEY`), so the AES/RSA/MD5 scheme, body
+alphabet and signed-field set did not move; every signed request in both captures (data
+policy, model list, chat, `business/finish`) verifies as MD5 over the auth JSON, `Cosy-Key`,
+`Cosy-Date`, encoded body and `/algo`-less path, with a 172-character `Cosy-Key` and auth JSON
+keys `version, requestId, info, cosyVersion, ideVersion`. Across **every** occurrence of every
+request kind, header names, order and casing, query keys and decoded body key paths are the
+same; header values differ only in `Cosy-Version` (and `content-length`); the undici tail is
+unchanged. Version fields alone moved: `Cosy-Version`, `cosyVersion`, the chat body's
+`business.version`, and the tracking event's `ide_version`/`cli_version`. The fixture differs
+from 1.1.103's only in `client`, `capturedAt` and `archiveSha256`.
+
+Moved outside the fixture, neither of which the gateway sends: the CLI's own prompt drops the
+built-in `deep-research` skill from its skill listing (the chat body is 1300 bytes shorter;
+tools and system sections otherwise identical), and HTTPDNS now resolves once per process,
+seven lookups each for `login` and `-p` (14 in all), where 1.1.103 re-swept before nearly every
+request (84). The other calls (ping, `getDataPolicy`, `/ide-text/latest`, `/api/v3/user/status`,
+`metrics/events`, `business/finish`, `tracking`, the OSS fetch) are made as in 1.1.103, with the
+same counts.
 
 ### CLI 1.1.103 capture (2026-12-01)
 

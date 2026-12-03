@@ -990,7 +990,7 @@ mod tests {
             .collect()
     }
 
-    /// The captured undici tail (1.1.101, unchanged in 1.1.103) for a request
+    /// The captured undici tail (1.1.101, unchanged through 1.1.104) for a request
     /// whose own headers set no `Accept`.
     const UNDICI_TAIL: [(&str, &str); 5] = [
         ("accept", "*/*"),
@@ -1042,7 +1042,7 @@ mod tests {
             ("host", "api.qoder.sh"),
             ("connection", "keep-alive"),
             ("X-Qoder-Region", "2"),
-            ("Cosy-Version", "1.1.103"),
+            ("Cosy-Version", "1.1.104"),
             ("Cosy-ClientType", "5"),
             ("Cosy-MachineOS", &os()),
             ("X-Request-ID", &id),
@@ -1072,7 +1072,7 @@ mod tests {
             ("connection", "keep-alive"),
             ("Content-Type", "application/json"),
             ("X-Qoder-Region", "2"),
-            ("Cosy-Version", "1.1.103"),
+            ("Cosy-Version", "1.1.104"),
             ("Cosy-ClientType", "5"),
             ("Cosy-MachineOS", &os()),
             ("X-Request-ID", &id),
@@ -1110,7 +1110,7 @@ mod tests {
             ("connection", "keep-alive"),
             ("X-Qoder-Region", "2"),
             ("Authorization", "Bearer device-tok"),
-            ("Cosy-Version", "1.1.103"),
+            ("Cosy-Version", "1.1.104"),
             ("Cosy-ClientType", "5"),
             ("Cosy-MachineOS", &os()),
             ("X-Request-ID", &id),
@@ -1129,7 +1129,7 @@ mod tests {
             ("x-gw-user-id", "u1"),
             ("X-Qoder-Region", "2"),
             ("Authorization", "Bearer device-tok"),
-            ("Cosy-Version", "1.1.103"),
+            ("Cosy-Version", "1.1.104"),
             ("Cosy-ClientType", "5"),
             ("Cosy-MachineOS", &os()),
         ]);
@@ -1144,7 +1144,7 @@ mod tests {
             ("host", "center.qoder.sh"),
             ("connection", "keep-alive"),
             ("X-Qoder-Region", "2"),
-            ("Cosy-Version", "1.1.103"),
+            ("Cosy-Version", "1.1.104"),
             ("Cosy-ClientType", "5"),
             ("Cosy-MachineOS", &os()),
         ]);
@@ -1167,7 +1167,7 @@ mod tests {
         assert_eq!(
             String::from_utf8(B64.decode(parts[0]).expect("auth base64")).expect("utf8"),
             format!(
-                r#"{{"version":"v1","requestId":"{request_id}","info":"{info}","cosyVersion":"1.1.103","ideVersion":""}}"#
+                r#"{{"version":"v1","requestId":"{request_id}","info":"{info}","cosyVersion":"1.1.104","ideVersion":""}}"#
             )
         );
         let key = header(listing, "Cosy-Key").expect("key");
@@ -1199,7 +1199,7 @@ mod tests {
             ("Cosy-MachineType", "5"),
             ("Cosy-Scene", "assistant"),
             ("Cosy-User", "u1"),
-            ("Cosy-Version", "1.1.103"),
+            ("Cosy-Version", "1.1.104"),
             ("Login-Version", "v2"),
             ("X-Qoder-Region", "2"),
             ("Cosy-MachineOS", &os()),
@@ -1210,10 +1210,10 @@ mod tests {
         assert_eq!(listing.headers, want);
     }
 
-    /// The captured 1.1.103 head for one request, minus `notSent`.
+    /// The captured 1.1.104 head for one request, minus `notSent`.
     fn captured(request: &str) -> (String, Vec<String>) {
         let fixture: Value =
-            serde_json::from_str(include_str!("../../tests/fixtures/qoder-cli-1.1.103.json"))
+            serde_json::from_str(include_str!("../../tests/fixtures/qoder-cli-1.1.104.json"))
                 .unwrap();
         let not_sent = fixture["notSent"].as_object().unwrap();
         let entry = &fixture["requests"][request];
