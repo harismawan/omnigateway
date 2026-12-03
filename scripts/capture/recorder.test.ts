@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
+import { mkdtempSync, readdirSync, readFileSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -117,8 +117,19 @@ test("jsonKeys keeps the order sent and refuses a non-object", () => {
   expect(() => jsonKeys(Buffer.from("[1]"))).toThrow("not a JSON object");
 });
 
+/** Fixture name prefixes whose files a harness writes with `formatJson` (`grok/fixture.ts`,
+ * `qoder/fixture.ts`); globbed, so a version bump renames nothing here. */
+const FORMATTED_PREFIXES = ["grok-", "qoder-cli-"];
+const formatted = readdirSync(FIXTURES)
+  .filter((name) => name.endsWith(".json") && FORMATTED_PREFIXES.some((p) => name.startsWith(p)))
+  .sort();
+
 describe("formatJson", () => {
-  test.each(["grok-1.0.98.json", "qoder-cli-1.1.103.json"])("reproduces %s", (name) => {
+  test.each(FORMATTED_PREFIXES)("finds a %s fixture to reproduce", (prefix) => {
+    expect(formatted.filter((name) => name.startsWith(prefix))).not.toEqual([]);
+  });
+
+  test.each(formatted)("reproduces %s", (name) => {
     const text = readFileSync(join(FIXTURES, name), "utf8");
     expect(formatJson(JSON.parse(text))).toBe(text);
   });

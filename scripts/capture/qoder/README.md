@@ -8,8 +8,8 @@ real bundle under node against a local TLS-terminating recorder that keeps every
 byte for byte, with a synthetic device login, and compares the embedded WebAssembly that
 holds the signing scheme.
 
-Current measured release: **1.1.103** (2026-12-01, node v22.23.1), fixture
-`crates/omni-providers/tests/fixtures/qoder-cli-1.1.103.json`, read by
+Current measured release: **1.1.104** (2026-12-03, node v22.23.1), fixture
+`crates/omni-providers/tests/fixtures/qoder-cli-1.1.104.json`, read by
 `crates/omni-providers/tests/qoder_codec.rs` and the `oauth.rs` tests. The fixture keeps
 header **names** in wire order and casing, never values.
 
@@ -29,7 +29,7 @@ client trusts the scratch CA only through its own `NODE_EXTRA_CA_CERTS`.
 What the recorder answers, each one a trap a capture hit:
 
 - `GET /api/v1/deviceToken/poll`: `{token, refresh_token, user_id, user_name, expires_in: 30}`.
-  The short life forces the refresh grant (1.1.103 already refreshes during `login`).
+  The short life forces the refresh grant (1.1.103 and 1.1.104 already refresh during `login`).
 - `POST /api/v1/deviceToken/refresh`: `{device_token, token, refresh_token, expires_in: 3600}`;
   `GET /api/v1/userinfo`: `{id, uid, name, email}`.
 - `GET /jarv/api/v1/endpoints/enterprise/encoded`: **404**, which sends the CLI to the public
@@ -74,8 +74,8 @@ the repository root; never run an interpreter from inside a download directory.
    bun scripts/capture/qoder/wasm.ts $W/pkg-<old>/package/bundle/qodercli.js $W/pkg-<new>/package/bundle/qodercli.js
    ```
 
-   1.1.103: seven modules, the auth module 298161 bytes, SHA-256 `f266b9d2…bf96`, all
-   seven identical to 1.1.101's. A moved auth module means the scheme may have moved:
+   1.1.104: seven modules, the auth module 298161 bytes, SHA-256 `f266b9d2…bf96`, all
+   seven identical to 1.1.103's and 1.1.101's. A moved auth module means the scheme may have moved:
    re-derive it (and `crates/omni-providers/tests/fixtures/qoder-catalog.json`) before
    trusting a capture.
 
@@ -116,9 +116,13 @@ the repository root; never run an interpreter from inside a download directory.
    `compare.ts` takes the first occurrence of every request kind. Between two releases
    expect `Cosy-Version`, the auth JSON's `cosyVersion`, the chat body's
    `business.version`, and in `/algo/api/v1/tracking` the CLI's own version and timings
-   (1.1.101 against 1.1.103 showed exactly that); anything more is what moved. The undici tail
-   (`accept`, `accept-language`, `sec-fetch-mode`, `user-agent`, `accept-encoding`) is the
-   CLI's own bundled undici: check it every time.
+   (1.1.101 against 1.1.103, and 1.1.103 against 1.1.104, showed exactly that); the metrics
+   event's `workspace.name` is the run's work directory, and `content-length` follows the
+   bodies. Anything more is what moved. The undici tail (`accept`, `accept-language`,
+   `sec-fetch-mode`, `user-agent`, `accept-encoding`) is the CLI's own bundled undici: check
+   it every time. `compare.ts` sees neither prompt wording (texts over 80 characters compare
+   as `<text>`) nor how often a kind recurs: count `index.txt` per kind as well (1.1.104
+   sends 14 HTTPDNS lookups where 1.1.103 sent 84).
 
 6. **Generate the fixture.** Write the prose a capture cannot (`client`, with the node
    version; `source`; `notSent`) into `$W/meta.json`, starting from the previous fixture;
@@ -141,14 +145,19 @@ the repository root; never run an interpreter from inside a download directory.
    **Check the harness first:** run the *current* release through steps 1-6 with
    `--meta` set to its committed fixture, `--date` to its `capturedAt` and the output in
    `$W`; `cmp $W/qoder-cli-<new>.json crates/omni-providers/tests/fixtures/qoder-cli-<new>.json`
-   must report nothing. 1.1.103 does.
+   must report nothing. 1.1.103 does, and a second 1.1.104 run reproduces its fixture.
 
 7. **Compare against the gateway** and update, in one change: `qoder/profile.rs`
    (`OMNI_QODER_CLI_VERSION` default, pipeline identity, header orders), `qoder/oauth.rs`
    (poll, userinfo, refresh, discovery, model listing), `qoder/codec.rs` and `wire.rs`
    (chat head and envelope), the new fixture with `qoder_codec.rs` and the `oauth.rs`
-   tests pointed at it, and the design's capture section. The version and the shape move
-   together or not at all.
+   tests pointed at it (delete the previous fixture), and the design's capture section. The
+   version and the shape move together or not at all. A version-only bump also touches
+   every place that names the current release: `git grep -n '<old>'` finds them, at
+   1.1.104 the comments in `qoder/crypto.rs`, `qoder/endpoint.rs` and
+   `tests/qoder_protocol.rs`, the version in `docs/qoder.md`, the design's "Evidence and
+   confidence" link and `OMNI_QODER_CLI_VERSION` default, and "Current measured release"
+   above.
 
 8. **Clean up:** delete `$W` (raw captures, homes, CA key). `ps -eo pid,args | grep
    '[q]odercli'` should show nothing.

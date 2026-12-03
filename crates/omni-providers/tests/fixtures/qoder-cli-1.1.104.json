@@ -1,7 +1,7 @@
 {
-  "client": "@qoder-ai/qodercli 1.1.103 (npm), node v22.23.1 (undici), Linux x64",
-  "capturedAt": "2026-12-01",
-  "archiveSha256": "086a93be5cc81a2e32800c7f09b23aefb296ff01cef002323e2c99b6f8468e48",
+  "client": "@qoder-ai/qodercli 1.1.104 (npm), node v22.23.1 (undici), Linux x64",
+  "capturedAt": "2026-12-03",
+  "archiveSha256": "ac1ee483954cfb6660e3132f396a07774cb74d89d4620911ab6c1016ab94817e",
   "source": "HTTPS_PROXY pointed at a local TLS-terminating recorder (scratch CA) answering a synthetic device login; `qodercli login`, `qodercli -p`, and a refresh forced by a 30 s token. Nothing was forwarded upstream. Header NAMES in wire order and casing only: values, ids, tokens and the hostname are not kept.",
   "notSent": {
     "Cosy-MachineHostname": "real machine hostname",
