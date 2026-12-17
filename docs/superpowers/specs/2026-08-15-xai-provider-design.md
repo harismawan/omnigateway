@@ -149,7 +149,7 @@ count is far harder to diagnose than a recorded degradation.
 results flow through untouched today; a decode test covers a tool result carrying an incomplete
 escape sequence.
 
-`BODY_ORDER` follows the 1.0.98 capture (sorted keys, `temperature` after `tools`); see
+`BODY_ORDER` follows the 1.0.112 capture (unchanged since 1.0.92: sorted keys, `temperature` after `tools`); see
 [Body shape](#body-shape).
 
 ### Images
@@ -194,8 +194,8 @@ needs an IR representation for an opaque provider-owned blob, and that is a sepa
 ## Client Identity
 
 The gateway presents as xAI's own CLI, `@xai-official/grok` on npm (a native Rust binary per
-platform). **Current fingerprint: 1.0.98**, captured 2026-12-02 by running the shipped
-`grok-linux-x64` binary (`grok 1.0.98 (11c359439e88)`) headless (`grok -p`, then `grok -c -p`) in a
+platform). **Current fingerprint: 1.0.112**, captured 2026-12-16 by running the shipped
+`grok-linux-x64` binary (`grok 1.0.112 (87734434fd21)`) headless (`grok -p`, then `grok -c -p`) in a
 loopback-only network namespace against a local HTTP/1.1 recorder, with synthetic logins:
 `XAI_API_KEY` for the API-key leg, and a completed loopback PKCE login against a fake OIDC issuer
 (`[grok_com_config.oauth2] issuer`) for the session leg; `GROK_CLI_CHAT_PROXY_BASE_URL` and
@@ -208,8 +208,8 @@ exactly this body (the condition the fixture records; see
 ```
 
 The 1.0.92 binary run through the same harness reproduced its fixture
-exactly; 1.0.97 and 1.0.98 differ from it only in the version string. The sanitized capture is
-`crates/omni-providers/tests/fixtures/grok-1.0.98.json`, pinned by
+exactly; 1.0.97, 1.0.98 and 1.0.112 differ from it only in the version string. The sanitized capture is
+`crates/omni-providers/tests/fixtures/grok-1.0.112.json`, pinned by
 `crates/omni-providers/tests/grok_fingerprint.rs`. The version moves only with a new capture, and
 its shape with it.
 
@@ -220,8 +220,8 @@ answering the first main turn), `browser.sh` the fake browser that completes the
 `run.sh` one leg inside `unshare -rn` with `env -i` and a fresh home, and `fixture.ts` the
 generator: it keeps a header value only when it is a client constant matching its per-header
 pattern, shapes ids, and refuses a run whose models list the fixture's `method` does not
-quote. Re-run on 2026-12-02 with the kept harness, a fresh 1.0.98 download regenerates
-`grok-1.0.98.json` byte for byte.
+quote. Re-run on 2026-12-16 with the kept harness, a fresh 1.0.112 download regenerates
+`grok-1.0.112.json` byte for byte.
 
 Two corrections to what third-party clients do, both confirmed by the 1.0.98 binary:
 
@@ -240,13 +240,13 @@ Static inference headers (`profile.rs`), lowercase as the client writes them:
 | `x-grok-client-mode` | `headless` |
 | `x-xai-token-auth` | `xai-grok-cli` — **both legs** |
 | `x-authenticateresponse` | `authenticate-response` — **both legs** |
-| `x-grok-client-version` | `1.0.98`, env `OMNI_GROK_CLI_VERSION` |
+| `x-grok-client-version` | `1.0.112`, env `OMNI_GROK_CLI_VERSION` |
 | `x-grok-client-identifier` | `grok-shell` |
 | `accept` | `text/event-stream` |
 | `x-grok-doom-loop-check` | `1024` |
 | `x-grok-exact-repetition-check` | `64` |
 
-1.0.98 sends the two token-auth headers to the API host with an API key too, so they are no longer
+1.0.98 and 1.0.112 send the two token-auth headers to the API host with an API key too, so they are no longer
 proxy-only. The two loop-check headers ride every main-turn Responses request (only the
 session-title helper omits them); they are the client's defaults, and what the server does with
 them is not measured.
@@ -315,9 +315,9 @@ built-in entry, the client sends both. Not measured; the gateway sends neither h
 **The version.** The 0.2.120 default was an on-the-wire observation borrowed from CLIProxyAPI,
 chosen because xAI's source tree only showed a build-time `GROK_VERSION` falling back to the crate
 version. xAI now ships the CLI itself on npm, so the version is a quote of a shipped artefact:
-`grok --version` and every `x-grok-client-version` the binary sends read `1.0.98`. CLIProxyAPI
+`grok --version` and every `x-grok-client-version` the binary sends read `1.0.112`. CLIProxyAPI
 (secondary source) records the proxy answering **426** below `1.0.13` from 2026-10-01 (their
-issue #6249), so 0.2.120 would be refused. Live acceptance of 1.0.98 is not measured; the env
+issue #6249), so 0.2.120 would be refused. Live acceptance of 1.0.112 is not measured; the env
 override remains the operator's fix for the next gate.
 
 ### Per-request headers
@@ -591,7 +591,7 @@ Recorded so a future reader knows which numbers were quoted and which were chose
    confirms acceptance. The one first-hand probe in the corpus (pi-xai-oauth ADR 0002) never got past
    a 402 entitlement gate, which is itself worth knowing — **entitlement is checked before schema
    validation**, so an unentitled account cannot be used to test parameter support.
-2. **`x-grok-client-version: 1.0.98`** — quoted from the shipped binary and its own wire, but
+2. **`x-grok-client-version: 1.0.112`** — quoted from the shipped binary and its own wire, but
    live acceptance by the proxy is not measured; the only rejection on record is CLIProxyAPI's 426
    below 1.0.13. Env-overridable for this reason. HTTP/2 against the real TLS proxy is also
    unmeasured: the capture is HTTP/1.1, the client takes `h2` when a server offers it, and this
@@ -643,3 +643,7 @@ the proxy genuinely rejects are enumerated above with a verbatim error message b
   `grok-1.0.92.json`). Every recorded flow — both inference legs, the title helper, discovery,
   code exchange, refresh, the authorize query — and the per-request id semantics, body and form
   key order match 1.0.92 apart from the version, so only the version moved.
+- **2026-12-16** — moved to **1.0.112** (`grok 1.0.112 (87734434fd21)`, npm `latest`) from a new
+  capture with `scripts/capture/grok/` (fixture `grok-1.0.112.json`, replacing `grok-1.0.98.json`).
+  Every recorded flow, header order/values and body/form key order match 1.0.98 apart from the
+  version, so only the version moved.

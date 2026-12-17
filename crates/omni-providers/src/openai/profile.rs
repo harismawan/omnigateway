@@ -42,16 +42,15 @@ pub(super) fn originator() -> String {
     env("OMNI_OPENAI_ORIGINATOR", "codex-tui")
 }
 
-/// The OAuth leg's headers in the order Codex 0.172.0's interactive TUI sent
-/// them in a local synthetic-login capture on 2026-11-28
-/// (`tests/fixtures/codex-0.172.0.json`). The UA platform, arch and terminal
+/// The OAuth leg's headers in the order Codex 0.178.0's interactive TUI sent
+/// them in a local synthetic-login capture on 2026-12-16
+/// (`tests/fixtures/codex-0.178.0.json`). The UA platform, arch and terminal
 /// are the gateway's Windows profile, not the Linux capture's.
 ///
-/// `accept-encoding: zstd,gzip`, new in 0.172.0 between `user-agent` and
-/// `host`, is reqwest's own, added when `codex-rs/http-client/Cargo.toml`
-/// enabled reqwest's `gzip` and `zstd` features. Codex decompresses the answer
-/// transparently, and so does the shared transport (`http::decode`). Whether
-/// the backend compresses SSE for Codex is unmeasured.
+/// `x-codex-exclude-stream-fields` and `x-codex-exclude` (new in 0.178.0 right
+/// after `version`) are added per turn on the OAuth Responses leg (`oauth.rs`);
+/// `accept-encoding: zstd,gzip` is reqwest's own, decoded incrementally by the
+/// shared transport (`http::decode`).
 pub(crate) fn headers(extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
     let table = base();
     let mut base = Vec::with_capacity(table.len() + extra.len());
@@ -102,6 +101,8 @@ fn base() -> &'static [(&'static str, String)] {
 /// The captured wire order; unlisted names follow in base order.
 const DEFAULT_ORDER: &[&str] = &[
     "version",
+    "x-codex-exclude-stream-fields",
+    "x-codex-exclude",
     "x-codex-beta-features",
     "x-codex-window-id",
     "x-codex-turn-metadata",

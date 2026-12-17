@@ -1,7 +1,7 @@
 //! The wire Muse puts on the socket, pinned against literals carried over
 //! from `museCodec.test.ts`.
 //!
-//! The header and body shapes are 1.4.25's (`muse_fingerprint.rs` holds them
+//! The header and body shapes are 1.5.0's (`muse_fingerprint.rs` holds them
 //! against the capture); the values here are the gateway's own. The cache
 //! seeds and the session ids derived from them are computed **outside** this
 //! repository: the seed is `sha256` of the stated JSON truncated to 32

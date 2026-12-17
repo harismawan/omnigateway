@@ -31,13 +31,16 @@ classifier calls instead; these remain billed as token usage. See
 ## OpenAI OAuth (ChatGPT) presents as Codex
 
 **An OpenAI OAuth (ChatGPT) target presents itself as Codex, and answers like
-it.** Requests on that leg follow Codex 0.172.0's captured TUI shape, which
+it.** Requests on that leg follow Codex 0.178.0's captured TUI shape, which
 changes model behaviour for every client routed there, Claude Code included:
 one tool call per turn (`parallel_tool_calls: false`), terser answers
-(`text.verbosity: "low"`), and a request that names no reasoning effort —
+(`text.verbosity: "low"`), a request that names no reasoning effort —
 including adaptive thinking with no effort — runs at the model's Codex catalog
-default (`low` or `medium`) rather than `medium`. A client's own `text`,
-`reasoning` or tool choice still wins field by field. OpenAI API-key targets
+default (`low` or `medium`) rather than `medium`, and requests that do not
+suppress reasoning or display also ask for `reasoning.summary: "auto"` with
+`stream_options.reasoning_summary_delivery: "sequential_cutoff"`. A client's
+own `text`, `reasoning`, `stream_options` or tool choice still wins field by
+field. OpenAI API-key targets
 are unaffected. Credentials connected before this pick up their per-credential
 identity on their next token refresh. Details:
 [the fingerprint design](superpowers/specs/2026-10-16-codex-0163-fingerprint-design.md).

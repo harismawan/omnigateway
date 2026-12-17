@@ -35,7 +35,7 @@ fn env(name: &str, fallback: &str) -> String {
 }
 
 /// The header order Go's `net/http` client writes, as every request in the
-/// 2026-12-01 App 2.37.0 and CLI 1.5.21 captures showed it: `Host`,
+/// 2026-12-16 App 2.41.1 and CLI 1.5.32 captures showed it: `Host`,
 /// `User-Agent`, `Content-Length` (when there is a body), the caller's headers
 /// sorted by name, then the transport's own `Accept-Encoding: gzip` — Go adds
 /// it to any request that sets none, and so does this profile; the shared
@@ -55,8 +55,8 @@ const GO_ORDER: &[&str] = &[
 const GO_USER_AGENT: &str = "Go-http-client/1.1";
 
 /// Token grants and userinfo, on Google's OAuth hosts, as Go's default client
-/// sends them: the App 2.37.0 refresh grant and `GET /oauth2/v2/userinfo`, and
-/// the CLI 1.5.21 authorization-code grant, recorded 2026-12-01. No `Accept`,
+/// sends them: the App 2.41.1 refresh grant and `GET /oauth2/v2/userinfo`, and
+/// the CLI 1.5.32 authorization-code grant, recorded 2026-12-16. No `Accept`,
 /// no client identity. The App's code exchange was not recorded (its login
 /// runs through a browser); the CLI's exchange and the App's refresh share
 /// this shape. `Host` and a non-empty body's `Content-Length` are supplied
@@ -93,24 +93,24 @@ pub(super) const INFERENCE_HOST: &str = "daily-cloudcode-pa.googleapis.com";
 fn hub_user_agent() -> &'static str {
     static AGENT: OnceLock<String> = OnceLock::new();
     AGENT.get_or_init(|| {
-        let version = env("OMNI_ANTIGRAVITY_IDE_VERSION", "2.37.0");
+        let version = env("OMNI_ANTIGRAVITY_IDE_VERSION", "2.41.1");
         env(
             "OMNI_UA_ANTIGRAVITY",
             &format!(
-                "antigravity/hub/{version} (aidev_client; os_type=linux; arch=amd64; cl=1033035865)"
+                "antigravity/hub/{version} (aidev_client; os_type=linux; arch=amd64; cl=1044616450)"
             ),
         )
     })
 }
 
 /// Every Cloud Code RPC — bootstrap (`loadCodeAssist`, `onboardUser`), quota
-/// and the inference turn — as the **App 2.37.0** recording sent it on
-/// 2026-12-01: on [`INFERENCE_HOST`], the Hub UA, and [`GO_ORDER`]
+/// and the inference turn — as the **App 2.41.1** recording sent it on
+/// 2026-12-16: on [`INFERENCE_HOST`], the Hub UA, and [`GO_ORDER`]
 /// (`Host, User-Agent, Content-Length, Authorization, Content-Type,
 /// Accept-Encoding`). No `Accept`, `X-Goog-Api-Client` or chunked framing: App
-/// 2.34.0 sent the agent turn chunked, 2.36.0 and 2.37.0 send it with a
+/// 2.34.0 sent the agent turn chunked, 2.36.0 through 2.41.1 send it with a
 /// length, in the same order as bootstrap. The quota RPC was seen only from the
-/// CLI (1.5.21, same order, its own UA); sending it with this App profile is
+/// CLI (1.5.32, same order, its own UA); sending it with this App profile is
 /// the gateway's choice. Offline capture only: live acceptance is not yet
 /// measured.
 ///
@@ -139,13 +139,12 @@ pub(crate) fn cloud_code_headers(token: &str, body: &str) -> Vec<HeaderPair> {
     )
 }
 
-/// The App's JSON spacing: one space after every structural comma, none after
-/// a colon, no other whitespace — Go `protojson`'s single-line output, seen
-/// on every Cloud Code body of the App 2.37.0 and CLI 1.5.21 captures
-/// (2026-12-01), as on 2.36.0 and 1.5.19 before them. `protojson` seeds that
-/// space from a hash of its binary (`internal/detrand`), so a later build may
-/// drop it; it moves only with a capture. `compact` must be whitespace-free
-/// JSON, as `jsjson` writes it.
+/// Go `protojson` single-line JSON spacing: one space after every structural
+/// comma, none after a colon, no other whitespace — seen on CLI 1.5.32
+/// (2026-12-16) and on App 2.36.0/2.37.0 and CLI 1.5.19/1.5.21 before them.
+/// `protojson` seeds that space from a hash of its binary (`internal/detrand`),
+/// so App 2.41.1's binary emitted compact commas while CLI 1.5.32 kept `, `.
+/// `compact` must be whitespace-free JSON, as `jsjson` writes it.
 pub(crate) fn go_json_spacing(compact: &str) -> String {
     let mut out = String::with_capacity(compact.len() + compact.len() / 8);
     let (mut in_string, mut escaped) = (false, false);

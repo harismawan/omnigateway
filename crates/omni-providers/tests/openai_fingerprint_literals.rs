@@ -9,7 +9,7 @@ const START: f64 = 1_792_140_063_816.0;
 const META: &str = "internal_chat_message_metadata_passthrough";
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("fixtures/codex-0.172.0.json")).unwrap()
+    serde_json::from_str(include_str!("fixtures/codex-0.178.0.json")).unwrap()
 }
 fn request() -> Value {
     serde_json::from_str(r#"{"model":"pool","system":[{"type":"text","text":"be brief"}],"tools":[{"kind":"portable","name":"wait","description":"Waits.","inputSchema":{"type":"object","properties":{"cell_id":{"type":"string"}},"required":["cell_id"],"additionalProperties":false}}],"messages":[{"role":"user","content":[{"type":"text","text":"wait a moment then say hi"}]},{"role":"assistant","content":[{"type":"providerNative","provider":"openai","blockType":"reasoning","data":{"id":"rs_1","summary":[],"encrypted_content":"opaque"}},{"type":"text","text":"Waiting briefly."},{"type":"toolUse","id":"call_1","name":"sleep","input":{"duration_ms":1}}]},{"role":"user","content":[{"type":"toolResult","toolUseId":"call_1","content":"Sleep completed."}]}],"stream":true,"vendor":{"openai":{"prompt_cache_key":"0199a1b2-c3d4-7e5f-8a6b-7c8d9e0f1a2b"}}}"#).unwrap()
@@ -124,10 +124,10 @@ fn captured_headers_and_metadata() {
         ("authorization", "Bearer oa-tok"),
         ("chatgpt-account-id", "acct-9"),
         ("x-codex-routing-hint", "model=gpt-6-astra"),
-        ("version", "0.172.0"),
+        ("version", "0.178.0"),
         (
             "user-agent",
-            "codex-tui/0.172.0 (Windows 10.0.26200; x86_64) WindowsTerminal (codex-tui; 0.172.0)",
+            "codex-tui/0.178.0 (Windows 10.0.26200; x86_64) WindowsTerminal (codex-tui; 0.178.0)",
         ),
     ] {
         assert_eq!(header(&b, n), Some(v));
@@ -179,7 +179,7 @@ fn captured_headers_and_metadata() {
     e.sort();
     assert_eq!(a, e);
     assert_eq!(c["guardian_credits_requested"], "true");
-    assert_eq!(c["mcp_attribution"], r#"{"status":"none"}"#);
+    assert!(c.get("mcp_attribution").is_none());
     assert_eq!(
         c["x-codex-turn-metadata"],
         header(&b, "x-codex-turn-metadata").unwrap()
@@ -260,6 +260,7 @@ fn catalog_and_non_lite_literals() {
         json!([{"provenance":{"type":"user"}}])
     );
     for (model, lite, verbosity, effort, review) in [
+        ("gpt-6.3-astra", true, "low", "low", true),
         ("gpt-6.2-sol", true, "low", "low", true),
         ("gpt-6.2-astra", true, "low", "low", true),
         ("gpt-6-astra", true, "low", "low", true),
@@ -298,6 +299,7 @@ fn catalog_and_non_lite_literals() {
                     "parallel_tool_calls",
                     "reasoning",
                     "store",
+                    "stream_options",
                     "include",
                     "prompt_cache_key",
                     "text",
@@ -309,7 +311,11 @@ fn catalog_and_non_lite_literals() {
                 json!([{"type":"function","name":"wait","description":"Waits.","strict":false,"parameters":request()["tools"][0]["inputSchema"]}])
             );
             assert_eq!(v["parallel_tool_calls"], true);
-            assert_eq!(v["reasoning"], json!({"effort":"medium"}));
+            assert_eq!(v["reasoning"], json!({"effort":"medium","summary":"auto"}));
+            assert_eq!(
+                v["stream_options"],
+                json!({"reasoning_summary_delivery":"sequential_cutoff"})
+            );
             assert_eq!(v["input"][0]["type"], "message");
             assert_eq!(v["input"][0]["role"], "developer");
             assert_eq!(
@@ -324,6 +330,7 @@ fn catalog_and_non_lite_literals() {
         }
     }
     for model in [
+        "gpt-6.3-astra",
         "gpt-6.2-sol",
         "gpt-6.2-astra",
         "gpt-6-astra",
@@ -402,8 +409,51 @@ fn overrides_and_identity_literals() {
     assert_eq!(v["text"], json!({"verbosity":"low","format":format}));
     assert_eq!(
         v["reasoning"],
-        json!({"effort":"high","context":"all_turns"})
+        json!({"effort":"high","summary":"auto","context":"all_turns"})
     );
+    assert_eq!(
+        v["stream_options"],
+        json!({"reasoning_summary_delivery":"sequential_cutoff"})
+    );
+    for suppressed in [
+        json!({"mode":"off"}),
+        json!({"mode":"betweenTools"}),
+        json!({"mode":"budget","budgetTokens":1024}),
+        json!({"mode":"adaptive","effort":"high","display":"omitted"}),
+        json!({"mode":"adaptive","effort":"high","display":"updates"}),
+    ] {
+        let mut r = request();
+        r["reasoning"] = suppressed.clone();
+        let v = body(&build(r, "gpt-6-astra"));
+        assert!(v["reasoning"].get("summary").is_none(), "{suppressed}");
+        assert!(v.get("stream_options").is_none(), "{suppressed}");
+    }
+    for vendor_summary in [json!("none"), Value::Null, json!("")] {
+        let mut r = request();
+        r["vendor"]["openai"]["reasoning"] = json!({"summary": vendor_summary});
+        let v = body(&build(r, "gpt-6-astra"));
+        assert!(v.get("stream_options").is_none(), "{vendor_summary}");
+    }
+    let mut custom_so = request();
+    custom_so["vendor"]["openai"]["stream_options"] =
+        json!({"reasoning_summary_delivery":"custom"});
+    assert_eq!(
+        body(&build(custom_so, "gpt-6-astra"))["stream_options"],
+        json!({"reasoning_summary_delivery":"custom"})
+    );
+    // Stream-exclusion headers stay on the OAuth Responses leg only.
+    let refresh = omni_providers::openai::oauth::refresh_request("rt");
+    let quota =
+        omni_providers::quota::request("openai", "usage", "oa-tok", &json!({}), Value::Null)
+            .unwrap();
+    for headers in [&refresh.headers, &quota.http.headers] {
+        assert!(
+            !headers
+                .iter()
+                .any(|(k, _)| k == "x-codex-exclude-stream-fields" || k == "x-codex-exclude"),
+            "{headers:?}"
+        );
+    }
     assert_eq!(keys(&v)[2], "service_tier");
     assert_eq!(v["service_tier"], "priority");
     assert_eq!(

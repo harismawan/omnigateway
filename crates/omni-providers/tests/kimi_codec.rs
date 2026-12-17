@@ -1,5 +1,5 @@
-//! The wire kimi puts on the socket, pinned against the Kimi Code CLI 2.8.1
-//! capture (`fixtures/kimi-code-2.8.1.json`) and the body shape carried over
+//! The wire kimi puts on the socket, pinned against the Kimi Code CLI 2.10.1
+//! capture (`fixtures/kimi-code-2.10.1.json`) and the body shape carried over
 //! from the TS adapter's bytes (`kimiCodec.test.ts`).
 //!
 //! Order is pinned as much as content: the upstream expects a particular
@@ -35,7 +35,7 @@ const DEV_1_KEY: &str = "fddd422b-f4d8-4396-8218-699a03722346";
 /// deliberately does not send.
 fn captured_chat_names() -> Vec<String> {
     let fixture: Value =
-        serde_json::from_str(include_str!("fixtures/kimi-code-2.8.1.json")).expect("fixture");
+        serde_json::from_str(include_str!("fixtures/kimi-code-2.10.1.json")).expect("fixture");
     fixture["chat"]["headers"]
         .as_array()
         .expect("headers")
@@ -758,8 +758,8 @@ fn an_unsafe_kimi_profile_override_falls_back_to_the_default() {
         omni_providers::kimi::profile::initialize();
         let built = build(&base(), &credentials(Map::new()));
         let headers = &built.request.headers;
-        assert!(headers.contains(&("X-Msh-Version".into(), "2.8.1".into())));
-        assert!(headers.contains(&("User-Agent".into(), "kimi-code-cli/2.8.1".into())));
+        assert!(headers.contains(&("X-Msh-Version".into(), "2.10.1".into())));
+        assert!(headers.contains(&("User-Agent".into(), "kimi-code-cli/2.10.1".into())));
         return;
     }
     common::child_passed(

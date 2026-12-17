@@ -25,7 +25,7 @@ and non-streaming collection continue to use the normal dispatch pipeline.
 ## Evidence and confidence
 
 Reconnaissance used public npm `@qoder-ai/qodercli` **1.1.82**; the profile now tracks
-**1.1.104** (see [CLI 1.1.104 capture](#cli-11104-capture-2026-12-03)). Extracted the embedded
+**1.1.113** (see [CLI 1.1.113 capture](#cli-11113-capture-2026-12-16)). Extracted the embedded
 298606-byte auth WASM solely for local protocol experiments; do not vendor the bundle.
 106 input comparisons confirmed a native JS body encoder and MD5 signature against WASM.
 An instrumented, in-memory test-key replacement confirmed AES-128-CBC (IV equals key,
@@ -128,7 +128,7 @@ base64 auth JSON, wrapped key, Unix timestamp seconds, encoded body and path
 Auth JSON fields: version v1, UUID requestId, info encryptUserInfo, cosyVersion, ideVersion "".
 Use requestStartedAt and requestId supplied to codec; deterministic documented fallbacks
 when absent, with no clock/randomness in buildRequest. CLI profile version override
-`OMNI_QODER_CLI_VERSION`, default `1.1.104`; the header shape is captured (below). No real
+`OMNI_QODER_CLI_VERSION`, default `1.1.113`; the header shape is captured (below). No real
 device headers or hostname.
 
 Decode direct OpenAI-like SSE and `{statusCodeValue,body}` envelopes. Handle DONE,
@@ -136,6 +136,19 @@ notification records and NOT_EXCEED_QUOTA as control frames. EXCEED_QUOTA must n
 treated as success; map to an existing retryable quota/rate error. Reject malformed JSON,
 business-error payloads and truncated streams visibly. Keep usage uncached/cache-read
 arithmetic disjoint. Tests pin error behavior before and after first output.
+
+### CLI 1.1.113 capture (2026-12-16)
+
+`@qoder-ai/qodercli` 1.1.113 (`latest`; npm tarball 38763958 bytes, SHA-256
+`a81e5bec…a196`, `dist.integrity` checked) and 1.1.104 were run with the kept
+harness (`scripts/capture/qoder/`) under node v22.23.1, inside `unshare -rn`.
+All seven embedded WASM modules are byte-identical to 1.1.104's (including the
+298161-byte auth module, SHA-256 `f266b9d2…bf96`, with `QODER_PUBLIC_KEY`).
+Across every request kind, header names, order and casing, query keys and
+envelope key paths are unchanged; only `Cosy-Version`, `cosyVersion`,
+`business.version` and tracking version/timing fields moved (plus built-in
+monitor tool schema text). Fixture: `crates/omni-providers/tests/fixtures/qoder-cli-1.1.113.json`
+(replacing `qoder-cli-1.1.104.json`).
 
 ### CLI 1.1.104 capture (2026-12-03)
 

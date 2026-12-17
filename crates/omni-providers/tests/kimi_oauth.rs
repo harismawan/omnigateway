@@ -1,5 +1,5 @@
-//! Kimi's auth legs and usage probe, pinned against the Kimi Code CLI 2.8.1
-//! capture (`fixtures/kimi-code-2.8.1.json`): header names, casing and order
+//! Kimi's auth legs and usage probe, pinned against the Kimi Code CLI 2.10.1
+//! capture (`fixtures/kimi-code-2.10.1.json`): header names, casing and order
 //! as recorded (`accept-encoding` with undici's https value, not the plain-HTTP
 //! recorder's); form bodies byte for byte with the placeholders filled in.
 
@@ -12,7 +12,7 @@ use omni_providers::oauth::PendingFlow;
 use serde_json::Value;
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("fixtures/kimi-code-2.8.1.json")).expect("fixture")
+    serde_json::from_str(include_str!("fixtures/kimi-code-2.10.1.json")).expect("fixture")
 }
 
 fn device() -> KimiDevice {
@@ -77,9 +77,9 @@ fn every_auth_leg_carries_the_captured_headers_in_the_captured_order() {
         let h = &request.headers;
         assert_eq!(value(h, "host"), "auth.kimi.com");
         assert_eq!(value(h, "connection"), "keep-alive");
-        assert_eq!(value(h, "User-Agent"), "kimi-code-cli/2.8.1");
+        assert_eq!(value(h, "User-Agent"), "kimi-code-cli/2.10.1");
         assert_eq!(value(h, "X-Msh-Platform"), "kimi_code_cli");
-        assert_eq!(value(h, "X-Msh-Version"), "2.8.1");
+        assert_eq!(value(h, "X-Msh-Version"), "2.10.1");
         assert_eq!(value(h, "X-Msh-Device-Model"), "macOS 15.3.1 arm64");
         assert_eq!(value(h, "X-Msh-Os-Version"), "24.3.0");
         assert_eq!(value(h, "X-Msh-Device-Id"), device().device_id);

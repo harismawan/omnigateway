@@ -1,13 +1,13 @@
 //! Muse Code client identity, captured once before serving.
 //!
-//! **Captured 2026-11-29 from Muse Code 1.4.25** (`1.4.25-R9361.1`,
+//! **Captured 2026-12-16 from Muse Code 1.5.0** (`1.5.0-R11039.1`,
 //! `muse-x86-linux` from the `muse` channel), the interactive TUI run under a
 //! pseudo-terminal with every request sent through a local CONNECT proxy to a
 //! loopback TLS recorder — the client's default route to `api.meta.ai` and
 //! `auth.meta.com`, not a `--base-url` override — with a synthetic `muse
 //! login` for the OAuth leg and a synthetic `META_API_KEY` for the API-key
 //! leg (`scripts/capture/muse/`, fixture
-//! `tests/fixtures/muse-code-1.4.25.json`). Every header name, value and
+//! `tests/fixtures/muse-code-1.5.0.json`). Every header name, value and
 //! position below is from that capture, as are the auth requests' shapes in
 //! `auth_headers`. Constructed rather than captured: the session id values
 //! (see `codec.rs`), the `host`/`content-length` placement the shared
@@ -34,10 +34,10 @@ use crate::{header_order, http::HeaderPair};
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 /// The client release the headers below were captured from.
-pub const CLI_VERSION: &str = "1.4.25";
-/// The source commit `muse --version` reports builds 1.4.25 from, which the
+pub const CLI_VERSION: &str = "1.5.0";
+/// The source commit `muse --version` reports builds 1.5.0 from, which the
 /// user agent quotes. Pinned to the release, not to the version override.
-const BUILD: &str = "277a7fe7b7a0138f86e86ee242b96cdde25dfe2b";
+const BUILD: &str = "300ab1e2ca2484f92afc3e81c2333e7d38564546";
 /// The agent the auth calls carry: the login crate's own, not the product's.
 const AUTH_USER_AGENT: &str = "muse-build/0.1.0";
 /// reqwest's default, on every leg; the transport decodes the answer
@@ -117,7 +117,7 @@ const INFERENCE_ORDER: &[&str] = &[
 /// the override's value and casing; unlisted names append.
 ///
 /// `x-client-id` names the surface: `tbh:tui` for the interactive TUI this
-/// profile claims (`tbh:exec` headless). No `x-api-version`: 1.4.25 sends it
+/// profile claims (`tbh:exec` headless). No `x-api-version`: 1.5.0 sends it
 /// on the key mint alone.
 pub(crate) fn headers(extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
     let base = vec![
@@ -160,7 +160,7 @@ pub(crate) fn auth_headers(extra: Vec<HeaderPair>) -> Vec<HeaderPair> {
     ordered(base, extra, AUTH_ORDER)
 }
 
-/// The key mint's `x-api-version`, the one header 1.4.25 still quotes from
+/// The key mint's `x-api-version`, the one header 1.5.0 still quotes from
 /// its auth calls.
 pub(crate) fn api_version() -> String {
     env("OMNI_MUSE_API_VERSION", "1.0.0")

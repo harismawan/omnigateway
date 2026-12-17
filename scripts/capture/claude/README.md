@@ -7,11 +7,11 @@ you what Claude Code *can* send; only a capture tells you what it *does* send.
 This directory runs the real client against a local server that records every
 request byte for byte, with a synthetic API key or a synthetic claude.ai login.
 
-Current measured release: **2.1.333** (2026-11-30), fixture
-`crates/omni-providers/tests/fixtures/claude-code-2.1.333.json`, pinned by
+Current measured release: **2.1.348** (2026-12-15), fixture
+`crates/omni-providers/tests/fixtures/claude-code-2.1.348.json`, pinned by
 `crates/omni-providers/tests/anthropic_fingerprint_literals.rs`. Design and the
 deliberate gaps: `docs/superpowers/specs/2026-11-28-claude-code-2.1.332-fingerprint-design.md`;
-the 2.1.333 measurement: `docs/superpowers/specs/2026-12-01-claude-code-2.1.333-fingerprint-design.md`.
+the 2.1.348 measurement: `docs/superpowers/specs/2026-12-16-claude-code-2.1.348-fingerprint-design.md`.
 
 Nothing here talks to Anthropic. The credentials are fake, the server answers
 locally, and every run happens inside a network namespace that holds only
@@ -121,10 +121,12 @@ committed**.
 
    **`cch`.** The token is written by the binary's runtime, not its
    JavaScript, so only the runtime can say whether a body signs as the gateway
-   signs it. List bodies in `in.json` and preload `cch-oracle.ts` (procedure
-   in its header); `crates/omni-crypto/tests/data/cch.json` was recorded this
-   way. Replaying a captured main-loop body with `cch=00000` restored must give
-   back its captured token.
+   signs it. Up to 2.1.333, listing bodies in `in.json` and preloading
+   `cch-oracle.ts` (procedure in its header) recorded
+   `crates/omni-crypto/tests/data/cch.json`; starting with 2.1.348 the binary
+   ignores `--preload` in `BUN_OPTIONS`, so verify every captured `/v1/messages`
+   body by restoring `cch=00000` and checking that `sign_anthropic_body` gives
+   back its captured token, and verify the seed immediates in the binary.
 
 5. **Compare against the gateway** and update, in one change:
    - `crates/omni-crypto/src/cch.rs` — `DEFAULT_CLI_VERSION`; re-read the

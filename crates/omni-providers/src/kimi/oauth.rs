@@ -19,7 +19,7 @@ use omni_ir::{
 };
 
 /// Public client ID of Kimi Code CLI (`KIMI_CODE_FLOW_CONFIG.clientId`,
-/// unchanged through 2.8.1).
+/// unchanged through 2.10.1).
 const CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
 const AUTH_HOST: &str = "auth.kimi.com";
 const API_HOST: &str = "api.kimi.com";

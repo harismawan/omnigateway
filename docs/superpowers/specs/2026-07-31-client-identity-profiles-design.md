@@ -88,12 +88,12 @@ not retained as a fallback.
 Originally captured from OmniRoute, which derives them from mitmproxy traces of the real
 binaries; OpenAI, Anthropic and Kimi now follow local captures of the real clients as noted below. `${...}` marks an environment-substitutable value.
 
-**Anthropic** — Claude Code 2.1.333 interactive TUI, local capture 2026-12-01:
-[Claude Code fingerprint](2026-11-28-claude-code-2.1.332-fingerprint-design.md), [2.1.333 re-measurement](2026-12-01-claude-code-2.1.333-fingerprint-design.md).
+**Anthropic** — Claude Code 2.1.348 interactive TUI, local capture 2026-12-16:
+[Claude Code fingerprint](2026-11-28-claude-code-2.1.332-fingerprint-design.md), [2.1.348 re-measurement](2026-12-16-claude-code-2.1.348-fingerprint-design.md).
 
 | Header | Value |
 | --- | --- |
-| `User-Agent` | `claude-cli/${2.1.333} (external, cli)` |
+| `User-Agent` | `claude-cli/${2.1.348} (external, cli)` |
 | `x-app` | `cli` |
 | `anthropic-dangerous-direct-browser-access` | `true` |
 | `X-Stainless-Lang` | `js` |
@@ -112,14 +112,16 @@ binaries; OpenAI, Anthropic and Kimi now follow local captures of the real clien
 
 Request line `POST /v1/messages?beta=true` on both legs.
 
-**OpenAI** — Codex `rust-v0.172.0` interactive TUI, HTTP Responses path, default
+**OpenAI** — Codex `rust-v0.178.0` interactive TUI, HTTP Responses path, default
 root thread, in wire order. Captured from the real client, not read off source:
-[current Codex fingerprint](2026-10-16-codex-0163-fingerprint-design.md#current-fingerprint--2026-11-28), which also
+[current Codex fingerprint](2026-10-16-codex-0163-fingerprint-design.md#current-fingerprint--2026-12-16), which also
 covers the body (responses-lite shape, per-turn metadata) and the bump procedure.
 
 | Header | Value |
 | --- | --- |
-| `version` | `${0.172.0}` |
+| `version` | `${0.178.0}` |
+| `x-codex-exclude-stream-fields` | OAuth only: `delta.sequence_number,reasoning.added.encrypted_content` |
+| `x-codex-exclude` | OAuth only: `tools,usage.attribution` |
 | `x-codex-beta-features` | `remote_compaction_v2` |
 | `x-codex-window-id` | OAuth only: `<thread>:0` |
 | `x-codex-turn-metadata` | OAuth only: per-turn JSON, repeated in body `client_metadata` |
@@ -134,7 +136,7 @@ covers the body (responses-lite shape, per-turn metadata) and the bump procedure
 | `authorization` | credential bearer token |
 | `chatgpt-account-id` | OAuth account only |
 | `originator` | `${codex-tui}` |
-| `user-agent` | `${codex-tui}/${0.172.0} (${Windows 10.0.26200}; ${x86_64}) ${WindowsTerminal} (${codex-tui}; ${0.172.0})` |
+| `user-agent` | `${codex-tui}/${0.178.0} (${Windows 10.0.26200}; ${x86_64}) ${WindowsTerminal} (${codex-tui}; ${0.178.0})` |
 | `accept-encoding` | `zstd,gzip` (the transport decodes the answer) |
 | `host` | OAuth only: `chatgpt.com` |
 
@@ -143,7 +145,7 @@ the OAuth authorize URL's `originator` query, unless `OMNI_UA_OPENAI` replaces t
 whole UA. Session headers are sent on both credential legs; the OAuth-only rows
 are the Codex backend's and never reach `api.openai.com`.
 
-**Kimi** — `@moonshot-ai/kimi-code` 2.8.1, local capture 2026-11-28, chat leg:
+**Kimi** — `@moonshot-ai/kimi-code` 2.10.1, local capture 2026-12-16, chat leg:
 [Kimi Code fingerprint](2026-11-28-kimi-code-2.8.1-fingerprint-design.md), which also
 covers the auth and usage legs.
 
@@ -157,9 +159,9 @@ covers the auth and usage legs.
 | `X-Stainless-Arch` | `arm64` |
 | `X-Stainless-Runtime` | `node` |
 | `X-Stainless-Runtime-Version` | `v26.13.1` |
-| `User-Agent` | `kimi-code-cli/${2.8.1}` |
+| `User-Agent` | `kimi-code-cli/${2.10.1}` |
 | `X-Msh-Platform` | `kimi_code_cli` |
-| `X-Msh-Version` | `${2.8.1}` |
+| `X-Msh-Version` | `${2.10.1}` |
 | `accept-language` | `*` |
 | `sec-fetch-mode` | `cors` |
 
@@ -176,19 +178,19 @@ measured), not the gateway's deadline, so the codec sends `600`.
 
 ### Header order
 
-Anthropic's order is the one captured from Claude Code 2.1.333: Bun's
+Anthropic's order is the one captured from Claude Code 2.1.348: Bun's
 `fetch` sorts the SDK's headers (Title-Case first, then lowercase), then writes
 `Connection`, `Host`, `Accept-Encoding`, `Content-Length`. The codec sends the
 first three itself so the shared transport's `Content-Length` lands last.
 
-OpenAI follows the order captured from Codex 0.172.0 and shown above: `host` and
+OpenAI follows the order captured from Codex 0.178.0 and shown above: `host` and
 `content-length` last, as hyper writes them on HTTP/1.1 (an earlier version put
 `host` first, standing in for HTTP/2 `:authority`). The OAuth leg sets `host`
 itself to pin that position; `content-length` is the transport's and lands last.
 Names are lowercase, as hyper emits them — except `Content-Length`, whose casing
 the shared transport writes for every provider.
 
-Kimi's order is captured from Kimi Code CLI 2.8.1 per leg (chat, auth, usage);
+Kimi's order is captured from Kimi Code CLI 2.10.1 per leg (chat, auth, usage);
 see the Kimi fingerprint spec.
 
 Anthropic's session family (`X-Claude-Code-Session-Id`,
@@ -299,7 +301,7 @@ Field orders, from `CLI_FINGERPRINTS`:
   `metadata`. Codex no longer has `instructions`; it stays after `input` for the
   API-key leg, which still sends one. The OAuth leg sends neither `instructions`
   nor `tools` (both ride inside `input`).
-- **Kimi** — captured from Kimi Code CLI 2.8.1: `model`, `messages`, `tools`,
+- **Kimi** — captured from Kimi Code CLI 2.10.1: `model`, `messages`, `tools`,
   `prompt_cache_key`, `thinking`, `response_format`, `max_completion_tokens`,
   `temperature`, `top_p`, `top_k`, `stop`, `seed`, `presence_penalty`,
   `frequency_penalty`, `tool_choice`, `stream`, `stream_options`.
@@ -320,7 +322,7 @@ Real Claude Code prepends a system block carrying a billing header and an
 integrity token over the request body:
 
 ```
-system[0] = "x-anthropic-billing-header: cc_version=2.1.333.<3 hex>; cc_entrypoint=cli; cch=<5 hex>;"
+system[0] = "x-anthropic-billing-header: cc_version=2.1.348.<3 hex>; cc_entrypoint=cli; cch=<5 hex>;"
 ```
 
 The token is what Claude Code's runtime (its Bun fork's native `fetch`)
@@ -341,7 +343,7 @@ against canonical XXH64 vectors: `""` → `ef46db3751d8e999`, `"a"` →
 OmniRoute's `xxhash-wasm` import exists because Node has no built-in.
 
 `cc_version` is the CLI version plus a three-hex-digit suffix that is **not** a
-build revision. Verified again from the 2.1.333 binary (2026-12-01; `say hi` → `8f9`): the CLI takes the characters at
+build revision. Verified again from the 2.1.348 binary (2026-12-16; `say hi` → `3be`): the CLI takes the characters at
 indices 4, 7 and 20 of the first non-meta user text (`"0"` where the text is shorter),
 prepends the unchanged salt `59cf53e54c78`, appends the version string, SHA-256s that and
 keeps the first three hex digits. So the suffix is one value per conversation.
@@ -402,7 +404,7 @@ a header no real client would emit.
 
 ```
 OMNI_UA_ANTHROPIC=                          # replaces the whole User-Agent string
-OMNI_ANTHROPIC_CLI_VERSION=2.1.333
+OMNI_ANTHROPIC_CLI_VERSION=2.1.348
 OMNI_ANTHROPIC_STAINLESS_PACKAGE_VERSION=0.128.0
 OMNI_ANTHROPIC_STAINLESS_RUNTIME_VERSION=v26.12.1
 OMNI_ANTHROPIC_STAINLESS_OS=                # blank = derive from host
@@ -410,7 +412,7 @@ OMNI_ANTHROPIC_STAINLESS_ARCH=              # blank = derive from host
 OMNI_ORDER_ANTHROPIC=                       # comma-separated; blank = built-in order
 
 OMNI_UA_OPENAI=
-OMNI_OPENAI_CLI_VERSION=0.172.0
+OMNI_OPENAI_CLI_VERSION=0.178.0
 OMNI_OPENAI_ORIGINATOR=codex-tui
 OMNI_OPENAI_UA_PLATFORM=Windows 10.0.26200
 OMNI_OPENAI_UA_ARCH=x86_64
@@ -418,7 +420,7 @@ OMNI_OPENAI_UA_TERMINAL=WindowsTerminal
 OMNI_ORDER_OPENAI=
 
 OMNI_UA_KIMI=
-OMNI_KIMI_CLI_VERSION=2.8.1
+OMNI_KIMI_CLI_VERSION=2.10.1
 OMNI_ORDER_KIMI=
 
 # cc_version suffix is derived per conversation (see `ccVersionSuffix`), not configurable
@@ -495,7 +497,7 @@ Stated rather than solved.
 - **Missing Anthropic session headers.** `X-Claude-Code-Session-Id`,
   `x-client-request-id`, `x-claude-code-prompt-id`, `x-claude-code-request-class`,
   `x-claude-1p-request-class` and `x-claude-code-sandy-plover` are absent.
-- **Kimi residuals.** Captured 2.8.1 sends a per-turn `X-Msh-Client-Metadata`
+- **Kimi residuals.** Captured 2.10.1 sends a per-turn `X-Msh-Client-Metadata`
   and `thinking`; the gateway sends neither. Its Stainless values are
   constructed. (`accept-encoding` is sent, with undici's `https:` value.)
 - **Version drift.** Pinned versions age. The environment overrides exist so an

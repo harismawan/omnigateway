@@ -1,8 +1,8 @@
 {
-  "client": "@qoder-ai/qodercli 1.1.104 (npm), node v22.23.1 (undici), Linux x64",
-  "capturedAt": "2026-12-03",
-  "archiveSha256": "ac1ee483954cfb6660e3132f396a07774cb74d89d4620911ab6c1016ab94817e",
-  "source": "HTTPS_PROXY pointed at a local TLS-terminating recorder (scratch CA) answering a synthetic device login; `qodercli login`, `qodercli -p`, and a refresh forced by a 30 s token. Nothing was forwarded upstream. Header NAMES in wire order and casing only: values, ids, tokens and the hostname are not kept.",
+  "client": "@qoder-ai/qodercli 1.1.113 (node v22.23.1)",
+  "capturedAt": "2026-12-16",
+  "archiveSha256": "a81e5bec52b88387dd686cac2ee5990abbbe4923d30fde14fceb5e4f1ceda196",
+  "source": "Local capture of @qoder-ai/qodercli 1.1.113 (npm latest) via HTTPS_PROXY inside a loopback-only network namespace (scripts/capture/qoder/), synthetic device login with short token life to force refresh, enterprise discovery 404 then public discovery, model list with auto, and `qodercli -p \"say hi\"`. Control run of 1.1.104 on the same day; all seven embedded WASM modules are byte-identical and every request header name, order, query and envelope key matches 1.1.104 (only Cosy-Version / cosyVersion / business.version moved). Header names only, in wire order and casing; no credentials, machine ids or hostnames.",
   "notSent": {
     "Cosy-MachineHostname": "real machine hostname",
     "content-length": "written by the gateway HTTP client itself"

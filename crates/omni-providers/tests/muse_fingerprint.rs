@@ -1,5 +1,5 @@
-//! Muse's requests against the sanitized 2026-11-29 capture of Muse Code
-//! 1.4.25 (`fixtures/muse-code-1.4.25.json`): header names, casing and order
+//! Muse's requests against the sanitized 2026-12-16 capture of Muse Code
+//! 1.5.0 (`fixtures/muse-code-1.5.0.json`): header names, casing and order
 //! on both inference legs and the three auth requests, the static values, and
 //! body/form key order. Ids, tokens and lengths are placeholders in the
 //! fixture, so they are checked for presence and shape elsewhere
@@ -18,7 +18,7 @@ use omni_providers::oauth::PendingFlow;
 use serde_json::{Map, Value, json};
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("fixtures/muse-code-1.4.25.json")).expect("fixture")
+    serde_json::from_str(include_str!("fixtures/muse-code-1.5.0.json")).expect("fixture")
 }
 
 const NOT_SENT: [&str; 1] = ["traceparent"];

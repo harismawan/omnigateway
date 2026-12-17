@@ -1,5 +1,5 @@
-//! Grok's requests against the sanitized 2026-12-02 capture of
-//! `@xai-official/grok` 1.0.98 (`fixtures/grok-1.0.98.json`): header names,
+//! Grok's requests against the sanitized 2026-12-16 capture of
+//! `@xai-official/grok` 1.0.112 (`fixtures/grok-1.0.112.json`): header names,
 //! casing and order on both inference legs and the three OAuth requests, the
 //! static values, and body/form key order. Ids, tokens, hosts and lengths are
 //! placeholders in the fixture, so they are checked for presence and shape
@@ -17,7 +17,7 @@ use omni_providers::http::HeaderPair;
 use serde_json::{Map, Value, json};
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("fixtures/grok-1.0.98.json")).expect("fixture")
+    serde_json::from_str(include_str!("fixtures/grok-1.0.112.json")).expect("fixture")
 }
 
 const NOT_SENT: [&str; 1] = ["traceparent"];
@@ -227,7 +227,7 @@ fn the_authorize_url_matches_the_capture() {
     for name in ["client_id", "scope", "referrer"] {
         assert_eq!(get(name), fx["authorize"][name].as_str(), "{name}");
     }
-    // 1.0.98's nonce is a UUIDv7.
+    // 1.0.112's nonce is a UUIDv7.
     let nonce = get("nonce").expect("nonce");
     assert_eq!(nonce.len(), 36);
     assert_eq!(nonce.as_bytes()[14], b'7');

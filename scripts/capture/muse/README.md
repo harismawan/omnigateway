@@ -6,8 +6,8 @@ Muse *can* send; only a capture tells you what it *does* send. This directory ru
 the real client against a local recorder that keeps every request byte for byte,
 with a synthetic login.
 
-Current measured release: **1.4.25** (`1.4.25-R9361.1`, 2026-11-29), fixture
-`crates/omni-providers/tests/fixtures/muse-code-1.4.25.json`, pinned by
+Current measured release: **1.5.0** (`1.5.0-R11039.1`, 2026-12-16), fixture
+`crates/omni-providers/tests/fixtures/muse-code-1.5.0.json`, pinned by
 `crates/omni-providers/tests/muse_fingerprint.rs`. The fixture's `residual` names
 what the gateway deliberately does not reproduce and what no run measured.
 

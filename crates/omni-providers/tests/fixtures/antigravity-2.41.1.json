@@ -1,21 +1,21 @@
 {
-  "client": "Antigravity App 2.37.0, Linux x86_64, Hub UI",
-  "capturedAt": "2026-12-01",
-  "archiveSha256": "a415d936e682172e9309bac93617ff5c885803cc8aef187bb82ce27b1e049ab9",
+  "client": "Antigravity App 2.41.1, Linux x86_64, Hub UI",
+  "capturedAt": "2026-12-16",
+  "archiveSha256": "d9ba40ffc6733c6ce19ce52e3dcb92c354505a8c20f1da7538b10d6591ca2839",
   "requestLine": "POST /v1internal:streamGenerateContent?alt=sse HTTP/1.1",
   "gatewayRequestIdDeviation": "The gateway keeps agent/<gateway id>; the App's extra segments are not reproduced.",
   "headers": [
     ["Host", "daily-cloudcode-pa.googleapis.com"],
     [
       "User-Agent",
-      "antigravity/hub/2.37.0 (aidev_client; os_type=linux; arch=amd64; cl=1033035865)"
+      "antigravity/hub/2.41.1 (aidev_client; os_type=linux; arch=amd64; cl=1044616450)"
     ],
     ["Content-Length", "<body bytes>"],
     ["Authorization", "Bearer <token>"],
     ["Content-Type", "application/json"],
     ["Accept-Encoding", "gzip"]
   ],
-  "bodySpacing": "One space after every structural comma, none after a colon, no other whitespace (Go protojson single-line output), on every Cloud Code body.",
+  "bodySpacing": "Go protojson single-line output (no space after colons; internal/detrand picks `, ` or `,` per binary hash — CLI 1.5.32 emitted `, ` while App 2.41.1 emitted `,`). The gateway keeps one space after every structural comma, matching CLI 1.5.32 and App 2.36.0/2.37.0.",
   "envelope": {
     "project": "<project>",
     "requestId": "agent/<cascade uuid-v4>/<Unix ms, 13 digits>/<trajectory uuid-v4>/<last_step_index + 1>",
@@ -59,9 +59,9 @@
     }
   },
   "cli": {
-    "client": "Antigravity CLI 1.5.21, linux_amd64",
-    "archiveSha256": "45c992ac7a08475fe895a4fc7cbb865f62d8454027f2f5174a5902c4621b426b",
-    "userAgent": "antigravity/cli/1.5.21 (aidev_client; os_type=linux; arch=amd64; cl=1033148117; auth_method=consumer)",
+    "client": "Antigravity CLI 1.5.32, linux_amd64",
+    "archiveSha256": "e27ebe5049e0dd31d5d7340ac02375e15cacc892e879050343ad2446ffb35a5b",
+    "userAgent": "antigravity/cli/1.5.32 (aidev_client; os_type=linux; arch=amd64; cl=1045645575; auth_method=consumer)",
     "retrieveUserQuotaSummary": "{\"project\":\"<project>\"}, same header names and order as the App's Cloud Code RPCs",
     "exchange": {
       "headers": "same names, order and values as the App's refresh",

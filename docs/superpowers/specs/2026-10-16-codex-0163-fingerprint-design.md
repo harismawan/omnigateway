@@ -2,11 +2,57 @@
 
 Status: implemented, 2026-10-16. Builder's calls recorded under "Left to the builder".
 
-## Current fingerprint — 2026-11-28
+## Current fingerprint — 2026-12-16
 
-The current profile and bundled catalog are **Codex 0.172.0** (`rust-v0.172.0`,
-published to npm 2026-11-24). The sanitized fixture is
-`crates/omni-providers/tests/fixtures/codex-0.172.0.json`.
+The current profile and bundled catalog are **Codex 0.178.0** (`rust-v0.178.0`).
+The sanitized fixture is `crates/omni-providers/tests/fixtures/codex-0.178.0.json`.
+
+The real Linux binary (`@openai/codex@0.178.0`, `codex-linux-x64`) was captured
+locally with synthetic login credentials for `gpt-6.2-sol` and `gpt-6-astra` in
+the interactive TUI and an exec tool-history loop. A control capture of 0.172.0
+under the same harness on the same day separated release changes from harness
+artefacts.
+
+Wire changes from 0.172.0:
+
+- **Stream-exclusion headers.** Every `/backend-api/codex/responses` request now
+  carries two headers right after `version`, before `x-codex-beta-features`:
+  `x-codex-exclude-stream-fields: delta.sequence_number,reasoning.added.encrypted_content`
+  and `x-codex-exclude: tools,usage.attribution`. `OpenAiDecoder` neither reads
+  delta sequence numbers nor reads `encrypted_content` on
+  `response.output_item.added` (it reads the finished item on
+  `response.output_item.done`), and ignores response `tools` and
+  `usage.attribution`. Both headers are emitted on the OAuth Responses leg only
+  (not on `/wham/usage`, OAuth token endpoints, or the API-key leg).
+- **Turn metadata.** `x-codex-turn-metadata` adds `"workspace_kind":"projectless"`
+  at the end on TUI turns (matching the gateway's omission of local `workspaces`).
+- **Client metadata.** `client_metadata` drops `mcp_attribution` (8 keys remain).
+- **Reasoning summary & `stream_options`.** The TUI now defaults
+  `model_reasoning_summary` to `auto` for OpenAI providers
+  (`apply_prewarm_reasoning_summary`), and `Feature::ConcurrentReasoningSummaries`
+  is now `Stage::Stable` with `default_enabled: true`, emitting
+  `stream_options: {"reasoning_summary_delivery":"sequential_cutoff"}` between
+  `store` and `include` whenever `reasoning.summary` is present (and not `none`).
+  Explicit `Off` / `BetweenTools` / `Budget` / `Omitted` / `Updates` reasoning
+  configs still omit both `reasoning.summary` and `stream_options`.
+- **Bundled catalog.** `codex-rs/models-manager/models.json` adds
+  `gpt-6.3-astra` (lite, `low` default effort and verbosity,
+  `node_repl_auto_review_required: true`, `supports_reasoning_effort_updates: true`);
+  every existing model's fingerprint defaults are unchanged.
+- **Unchanged.** Header order otherwise, `accept-encoding: zstd,gzip`, lite
+  provenance (`content_item_metadata`), `configuration_update` placement, and
+  history replay item shapes match 0.172.0. No live-account acceptance probe was
+  run.
+
+Sources: [release](https://github.com/openai/codex/releases/tag/rust-v0.178.0),
+[release catalog](https://raw.githubusercontent.com/openai/codex/rust-v0.178.0/codex-rs/models-manager/models.json).
+
+## Previous fingerprint — 2026-11-28
+
+The profile and bundled catalog were **Codex 0.172.0** (`rust-v0.172.0`,
+published to npm 2026-11-24). The sanitized fixture was
+`crates/omni-providers/tests/fixtures/codex-0.172.0.json` (removed with the
+0.178.0 refresh).
 
 The real Linux binary (`@openai/codex@0.172.0`, `codex-linux-x64`) was captured
 locally with synthetic login credentials for `gpt-6.2-sol`, in the interactive TUI

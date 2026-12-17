@@ -1,7 +1,9 @@
 {
-  "source": "Codex 0.172.0, local synthetic-login HTTPS capture on 2026-11-28 using gpt-6.2-sol. Headers, metadata and body from interactive TUI main turn; followUpInput from exec tool loop. Model normalized to gpt-6-astra (same fingerprint defaults); tools reduced to a synthetic function, prompts removed, ids/timestamps replaced, no paths or installation identity. Gateway keeps deterministic UUIDv5 prefix ids rather than captured UUIDv7. Reasoning content:null omitted under the existing native replay exception; tool output timing removed. notSent would hold captured headers the gateway deliberately omits; there are none (accept-encoding is reqwest's, and the shared transport decodes the answer).",
+  "source": "Codex 0.178.0, local synthetic-login HTTPS capture on 2026-12-16 using gpt-6-astra and gpt-6.2-sol (with 0.172.0 captured beside it the same day). Headers, metadata and body from interactive TUI main turn; followUpInput from exec tool loop. Tools reduced to a synthetic function, prompts removed, ids/timestamps replaced, no paths or installation identity. Gateway keeps deterministic UUIDv5 prefix ids rather than captured UUIDv7. Reasoning content:null omitted under the existing native replay exception; tool output timing removed. notSent holds captured headers the gateway deliberately omits; there are none.",
   "headerNames": [
     "version",
+    "x-codex-exclude-stream-fields",
+    "x-codex-exclude",
     "x-codex-beta-features",
     "x-codex-window-id",
     "x-codex-turn-metadata",
@@ -22,7 +24,9 @@
     "content-length"
   ],
   "headerValues": {
-    "version": "0.172.0",
+    "version": "0.178.0",
+    "x-codex-exclude-stream-fields": "delta.sequence_number,reasoning.added.encrypted_content",
+    "x-codex-exclude": "tools,usage.attribution",
     "x-codex-beta-features": "remote_compaction_v2",
     "x-openai-internal-codex-responses-lite": "true",
     "accept": "text/event-stream",
@@ -54,7 +58,8 @@
     "turn_started_at_unix_ms": 0,
     "analytics_enabled": false,
     "model": "gpt-6-astra",
-    "reasoning_effort": "low"
+    "reasoning_effort": "low",
+    "workspace_kind": "projectless"
   },
   "bodyKeys": [
     "model",
@@ -64,6 +69,7 @@
     "parallel_tool_calls",
     "reasoning",
     "store",
+    "stream_options",
     "include",
     "prompt_cache_key",
     "text",
@@ -74,15 +80,15 @@
     "stream": true,
     "tool_choice": "auto",
     "parallel_tool_calls": false,
-    "reasoning": { "effort": "low", "context": "all_turns" },
+    "reasoning": { "effort": "low", "summary": "auto", "context": "all_turns" },
     "store": false,
+    "stream_options": { "reasoning_summary_delivery": "sequential_cutoff" },
     "include": ["reasoning.encrypted_content"],
     "prompt_cache_key": "<thread>",
     "text": { "verbosity": "low" }
   },
   "clientMetadata": {
     "guardian_credits_requested": "true",
-    "mcp_attribution": "{\"status\":\"none\"}",
     "root_turn_id": "<turn>",
     "session_id": "<thread>",
     "thread_id": "<thread>",

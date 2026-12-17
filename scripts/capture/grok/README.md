@@ -7,8 +7,8 @@ in the binary tell you what Grok *can* send; only a capture tells you what it *d
 send. This directory runs the real native binary against a local recorder that keeps
 every request byte for byte, with synthetic credentials only.
 
-Current measured release: **1.0.98** (`grok 1.0.98 (11c359439e88)`, 2026-12-02),
-fixture `crates/omni-providers/tests/fixtures/grok-1.0.98.json`, pinned by
+Current measured release: **1.0.112** (`grok 1.0.112 (87734434fd21)`, 2026-12-16),
+fixture `crates/omni-providers/tests/fixtures/grok-1.0.112.json`, pinned by
 `crates/omni-providers/tests/grok_fingerprint.rs`. The fixture's `method` says how it
 was recorded and its `residual` what the gateway deliberately does not reproduce and
 what no run measured.

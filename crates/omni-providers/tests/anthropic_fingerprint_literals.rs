@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 //! Claude Code literals held against a sanitized capture of the real client
-//! (`fixtures/claude-code-2.1.333.json`, procedure in `scripts/capture/claude/`).
+//! (`fixtures/claude-code-2.1.348.json`, procedure in `scripts/capture/claude/`).
 //! Only what the gateway claims to reproduce is pinned; the fixture's `notSent`
 //! and `notReproduced` list what it deliberately leaves out.
 use omni_providers::anthropic::codec::AnthropicCodec;
@@ -10,7 +10,7 @@ use omni_providers::oauth::PendingFlow;
 use serde_json::Value;
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("fixtures/claude-code-2.1.333.json")).unwrap()
+    serde_json::from_str(include_str!("fixtures/claude-code-2.1.348.json")).unwrap()
 }
 
 const FIRST: &str = r#"{"model":"m","stream":true,"max_tokens":64,"messages":[{"role":"user","content":[{"type":"text","text":"say hi"}]}]}"#;
