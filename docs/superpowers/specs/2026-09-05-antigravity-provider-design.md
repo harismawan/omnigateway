@@ -62,47 +62,44 @@ App capture, below).
 
 ## Current inference fingerprint
 
-Captured 2026-12-01 from the official **Antigravity App 2.37.0**, Linux x86_64,
-Hub UI (archive SHA-256 `a415d936…049ab9`, GCS CRC32C verified), for two agent
-turns on `gemini-pro-agent`, and from the **CLI 1.5.21** (`linux_amd64`, archive
-SHA-256 `45c992ac…21426b`, manifest SHA-512 verified). See the
-[capture procedure](../../../scripts/capture/antigravity/README.md) and
-[sanitized fixture](../../../crates/omni-providers/tests/fixtures/antigravity-2.37.0.json).
+Captured 2026-12-16 from the official **Antigravity App 2.41.1**, Linux x86_64,
+Hub UI (archive SHA-256 `d9ba40ff…ca2839`), for an agent turn on
+`gemini-pro-agent` (plus refresh and bootstrap), and from the **CLI 1.5.32**
+(`linux_amd64`, archive SHA-256 `e27ebe50…fb35a5b`, manifest SHA-512 verified).
+See the [capture procedure](../../../scripts/capture/antigravity/README.md) and
+[sanitized fixture](../../../crates/omni-providers/tests/fixtures/antigravity-2.41.1.json).
 The CLI sent the same ordered envelope and header names, but its own UA
-(`antigravity/cli/1.5.21 (…; cl=1033148117; auth_method=consumer)`). The App
+(`antigravity/cli/1.5.32 (…; cl=1045645575; auth_method=consumer)`). The App
 also made a `checkpoint` request; the gateway only sends agent turns.
 
 | Field | App wire |
 | --- | --- |
-| User-Agent | `antigravity/hub/2.37.0 (aidev_client; os_type=linux; arch=amd64; cl=1033035865)` |
+| User-Agent | `antigravity/hub/2.41.1 (aidev_client; os_type=linux; arch=amd64; cl=1044616450)` |
 | HTTP/1.1 header order | `Host`, `User-Agent`, `Content-Length`, `Authorization`, `Content-Type`, `Accept-Encoding` |
 | Framing and media type | `Content-Length`, `Content-Type: application/json`; no `Transfer-Encoding` or `Accept` |
-| Body bytes | one space after every structural comma, none after a colon, no other whitespace |
+| Body bytes | Go `protojson` single-line output (no space after `:`; `internal/detrand` picks `,` or `, ` per binary — CLI 1.5.32 emitted `, `, App 2.41.1 emitted `,`; gateway keeps `, `) |
 | Envelope order | `project`, `requestId`, `request`, `model`, `userAgent`, `requestType` |
 | Envelope identity | `userAgent: antigravity`, `requestType: agent`, `requestId: agent/<cascade uuid>/<Unix ms>/<trajectory uuid>/<last_step_index + 1>` |
 
-**What moved since 2.36.0** (recorded 2026-11-28; see History): only the UA
-version and build, App `cl=1031268331` → `cl=1033035865` and CLI 1.5.19
-`cl=1031513713` → 1.5.21 `cl=1033148117`. Every other field the fixture records
+**What moved since 2.37.0** (recorded 2026-12-01): only the UA version and
+build, App `2.37.0 cl=1033035865` → `2.41.1 cl=1044616450` and CLI `1.5.21
+cl=1033148117` → `1.5.32 cl=1045645575`. Every other field the fixture records
 was re-observed unchanged: request line, header names, order and values,
-framing, body spacing (no violation on any Cloud Code body of either client),
-envelope order and identity, `requestId` derivation (`last_step_index` 0 and 2
-gave segments 1 and 3), bootstrap bodies, the refresh grant (its form
-byte-identical to `oauth::refresh_request`), userinfo, the CLI quota RPC and
-the CLI code exchange.
+framing, envelope order and identity, `loadCodeAssist`, the refresh grant,
+userinfo, and the CLI quota RPC. App 2.41.1 also sent `tokeninfo` on a valid
+(non-expired) seeded login, confirming it is not limited to expired seeds.
 
-**One call outside the fixture: `tokeninfo`.** The 2.37.0 App also sent `GET
-/oauth2/v3/tokeninfo?access_token=…` to `www.googleapis.com` (Go's default
-client: `Host, User-Agent: Go-http-client/1.1, Accept-Encoding: gzip`). It
-appeared in both App runs, each a startup from a login seeded with an expiry
-in the past, in the order refresh grant → `tokeninfo` → `loadCodeAssist`, with
-userinfo later in the sequence; the unonboarded run sent a second one after
-`onboardUser`, again before a refresh. Whether a login that has not expired
-triggers it was not tested, and the CLI 1.5.21 sent none in either run.
-Whether 2.36.0 made the call is **unknown**: its fixture does not record it,
-and its raw capture no longer exists. The gateway deliberately does not send
-it: it carries the access token in a query string, and adding an outbound call
-is a behaviour change, not a fingerprint bump.
+**One call outside the fixture: `tokeninfo`.** App 2.37.0 and App 2.41.1 both
+sent `GET /oauth2/v3/tokeninfo?access_token=…` to `www.googleapis.com` (Go's
+default client: `Host, User-Agent: Go-http-client/1.1, Accept-Encoding: gzip`).
+In 2.37.0 it appeared on expired-seed startups (refresh grant → `tokeninfo` →
+`loadCodeAssist`, and again after `onboardUser`); in 2.41.1 it also appeared on
+a valid (non-expired) seeded login, confirming it is not limited to expired
+seeds. Neither CLI 1.5.21 nor CLI 1.5.32 sent it. Whether 2.36.0 made the call
+is **unknown**: its fixture does not record it, and its raw capture no longer
+exists. The gateway deliberately does not send it: it carries the access token
+in a query string, and adding an outbound call is a behaviour change, not a
+fingerprint bump.
 
 The 2.37.0 recording ran under `xvfb-run` (RHEL 10, with Xvfb added; it is not
 installed by default), driven over `--remote-debugging-port` from inside the
@@ -143,7 +140,8 @@ the old UA, set `OMNI_UA_ANTIGRAVITY='antigravity/ide/2.12.2 darwin/arm64'`.
 That restores only the UA, not the previous header order, framing or envelope.
 
 **Bootstrap and quota follow the same capture** *(owner decision,
-2026-11-21, carried to 2.36.0 and 2.37.0)*. The App 2.37.0 recording supplied the
+2026-11-21, carried to 2.36.0, 2.37.0 and 2.41.1)*. The App 2.37.0 recording
+(re-observed on App 2.41.1) supplied the
 bootstrap fingerprint: `loadCodeAssist` and `onboardUser` on
 `daily-cloudcode-pa`, the Hub UA, no `Accept` or `X-Goog-Api-Client`, the order
 above, and `onboardUser` with `{"tierId":…, "metadata":{"ideType":"ANTIGRAVITY"}}`
@@ -152,7 +150,7 @@ onboarding run used `CAPTURE_UNONBOARDED=1`). The builders supply `Host` and
 `Content-Length` themselves, since the transports would otherwise append them
 after the ordered list; the order is pinned on the socket in
 `http_client.rs`. The **quota RPC** (`retrieveUserQuotaSummary`,
-`{"project":…}`) was again seen only from the CLI (1.5.21), on
+`{"project":…}`) was again seen only from the CLI (1.5.21 and 1.5.32), on
 `daily-cloudcode-pa` with the same header order; no App quota summary was
 recorded. Sending it with the App's profile is a **gateway choice**, not an
 observed App request. One deliberate wire difference remains on these RPCs:
@@ -167,9 +165,8 @@ every tier is the next live check. Builders: Rust `oauth::code_assist_request`
 
 **Token grants and userinfo now follow the capture too** (2026-11-28). They
 kept omniroute's `antigravity/ide/2.12.2 darwin/arm64` identity (with `Accept:
-text/event-stream`) only because 2.34.0's recording held none. The 2.36.0 and
-2.37.0 Apps refreshed an expired synthetic token and read `GET /oauth2/v2/userinfo`; the
-CLIs 1.5.19 and 1.5.21 did the authorization-code exchange from a pasted code. All of them
+text/event-stream`) only because 2.34.0's recording held none. The 2.36.0, 2.37.0 and 2.41.1 Apps refreshed an expired synthetic token and read
+`GET /oauth2/v2/userinfo`; the CLIs 1.5.19, 1.5.21 and 1.5.32 did the authorization-code exchange from a pasted code. All of them
 are Go's default client: `User-Agent: Go-http-client/1.1`, no `Accept`, order
 `Host, User-Agent, [Content-Length], [Authorization], Content-Type,
 Accept-Encoding`, and a form whose keys are sorted (`url.Values.Encode`) — the
@@ -193,7 +190,7 @@ is not adopted.
 
 - authorize `https://accounts.google.com/o/oauth2/v2/auth`
 - token `https://oauth2.googleapis.com/token`
-- userinfo `https://www.googleapis.com/oauth2/v2/userinfo` (the App 2.36.0/2.37.0 and CLI 1.5.19/1.5.21 path; `v1?alt=json` before 2026-11-28)
+- userinfo `https://www.googleapis.com/oauth2/v2/userinfo` (the App 2.36.0/2.37.0/2.41.1 and CLI 1.5.19/1.5.21/1.5.32 path; `v1?alt=json` before 2026-11-28)
 - redirect: `https://antigravity.google/oauth-callback`, Antigravity's own hosted
   callback, with the paste-the-URL fallback every provider here uses. It was a
   loopback first; see History for why that could not stay and what it drags with

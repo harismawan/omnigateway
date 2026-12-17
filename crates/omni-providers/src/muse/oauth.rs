@@ -12,8 +12,8 @@
 //! endpoints, client id and grant type from the launcher shell script served
 //! at `api.meta.ai/muse-launcher.sh`, and the mint path and its response shape
 //! from the release binary. Meta publishes no reference for any of it. The
-//! request shapes — headers, order, the mint's body — are the 1.4.25 login
-//! capture's (`profile.rs`, `tests/fixtures/muse-code-1.4.25.json`).
+//! request shapes — headers, order, the mint's body — are the 1.5.0 login
+//! capture's (`profile.rs`, `tests/fixtures/muse-code-1.5.0.json`).
 use crate::oauth::{
     AuthRequest, AuthorizeStart, DeviceError, FlowResult, PendingFlow, token_error,
 };

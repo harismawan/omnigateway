@@ -1,12 +1,12 @@
 //! Kimi Code CLI identity, captured once before serving.
 //!
-//! The identity is `@moonshot-ai/kimi-code` 2.8.1 (npm, 2026-11-26; source
+//! The identity is `@moonshot-ai/kimi-code` 2.10.1 (npm, 2026-12; source
 //! github.com/MoonshotAI/kimi-code), the TypeScript CLI that has claimed
 //! `kimi-code-cli/<version>` and `X-Msh-Platform: kimi_code_cli` since 0.x
 //! (`CLI_USER_AGENT_PRODUCT`, `CLI_MSH_PLATFORM` in its `dist/main.mjs`). The
 //! archived Python `kimi-cli` is a different client and is not mirrored.
 //!
-//! **Captured** (2026-11-28, the 2.8.1 package run under node v26.13.1 against
+//! **Captured** (2026-12-16, the 2.10.1 package run under node v22.23.1 against
 //! a local recorder via `KIMI_CODE_BASE_URL`/`KIMI_CODE_OAUTH_HOST`, synthetic
 //! token): every header name, its casing and its position on the three legs
 //! below, the auth form bodies, and the chat body's key order. Chat goes
@@ -46,7 +46,7 @@ use crate::{header_order, http::HeaderPair};
 static ENV: OnceLock<HashMap<String, String>> = OnceLock::new();
 
 /// The Kimi Code CLI release the profile claims.
-pub(crate) const CLI_VERSION: &str = "2.8.1";
+pub(crate) const CLI_VERSION: &str = "2.10.1";
 /// The `openai` SDK bundled in that release (`VERSION` in `dist/main.mjs`).
 const STAINLESS_PACKAGE_VERSION: &str = "6.34.0";
 /// undici's `accept-encoding` for an `https:` URL under node v26.13.1.
@@ -224,7 +224,7 @@ fn ordered(mut base: Vec<HeaderPair>, extra: Vec<HeaderPair>, default: &[&str]) 
     }
 }
 
-/// The 2.8.1 chat body order: `flatten` writes `model, messages, tools`, then
+/// The 2.10.1 chat body order: `flatten` writes `model, messages, tools`, then
 /// the pipeline's params (`prompt_cache_key`, `thinking`, `response_format`,
 /// `max_completion_tokens`, then `encodeSampling`'s fields), and the openai
 /// SDK's `sendStream` appends `stream, stream_options`. Captured for the keys

@@ -275,17 +275,20 @@ pub(crate) fn encode_mode(
             json!(!catalog.lite),
         );
         let mut effort = catalog.effort;
-        let mut summary = false;
+        let mut summary = true;
         match &req.reasoning {
             Some(ReasoningConfig::Off) => {
                 effort = "low";
+                summary = false;
                 note(&mut notes, "openai:reasoning-off-as-lowest");
             }
             Some(ReasoningConfig::BetweenTools) => {
                 effort = "low";
+                summary = false;
                 note(&mut notes, "openai:reasoning-between-tools-as-lowest");
             }
             Some(ReasoningConfig::Budget { .. }) => {
+                summary = false;
                 note(&mut notes, "openai:reasoning-budget-dropped")
             }
             Some(ReasoningConfig::Adaptive {
@@ -346,6 +349,19 @@ pub(crate) fn encode_mode(
                     deep::insert(&mut body, k.clone(), deep::clone(v));
                 }
             }
+        }
+        let has_summary = crate::response_format::prototype_get(&body, &prototype.0, "reasoning")
+            .and_then(|v| v.get("summary"))
+            .is_some_and(|v| v.as_str().is_some_and(|s| !s.is_empty() && s != "none"));
+        if has_summary
+            && crate::response_format::prototype_get(&body, &prototype.0, "stream_options")
+                .is_none()
+        {
+            deep::insert(
+                &mut body,
+                "stream_options".into(),
+                json!({"reasoning_summary_delivery": "sequential_cutoff"}),
+            );
         }
     } else {
         match &req.reasoning {

@@ -315,7 +315,7 @@ fn child(defaults: &Map<String, Value>) {
     );
     assert_eq!(
         value(head("antigravity"), "user-agent"),
-        "antigravity/hub/9.9.9 (aidev_client; os_type=linux; arch=amd64; cl=1033035865)"
+        "antigravity/hub/9.9.9 (aidev_client; os_type=linux; arch=amd64; cl=1044616450)"
     );
 }
 

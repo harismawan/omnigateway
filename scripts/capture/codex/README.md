@@ -6,8 +6,8 @@ tells you what Codex *can* send; only a capture tells you what it *does* send
 for a given model and entry point. This directory runs the real client against a
 local server that records every request byte for byte, with a synthetic login.
 
-Current measured release: **0.172.0** (2026-11-28), fixture
-`crates/omni-providers/tests/fixtures/codex-0.172.0.json`. See the design's "Current
+Current measured release: **0.178.0** (2026-12-16), fixture
+`crates/omni-providers/tests/fixtures/codex-0.178.0.json`. See the design's "Current
 fingerprint" section for additions and deliberate gaps. Captured headers the gateway
 deliberately omits sit under the fixture's `notSent`.
 

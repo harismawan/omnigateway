@@ -1,8 +1,8 @@
 # Antigravity capture harness
 
-The inference profile is based on a Linux x86_64 **Antigravity App** 2.37.0
-Hub agent turn, recorded 2026-12-01, with the quota RPC and token exchange from
-the CLI 1.5.21. See the [sanitized fixture][fixture] and the [provider
+The inference profile is based on a Linux x86_64 **Antigravity App** 2.41.1
+Hub agent turn, recorded 2026-12-16, with the quota RPC and token exchange from
+the CLI 1.5.32. See the [sanitized fixture][fixture] and the [provider
 design][design]. Record the App and CLI separately: the CLI is not evidence for
 the App's identity.
 
@@ -76,8 +76,8 @@ the App's identity.
 
 5. Find `streamGenerateContent`, `loadCodeAssist`, `onboardUser`,
    `retrieveUserQuotaSummary` and `tokeninfo` in `cap/index.txt`; App 2.37.0
-   sent `tokeninfo` at startup from an expired seed, and whether other
-   versions or a valid seed send it is still open. Inspect an entry with
+   sent `tokeninfo` at startup from an expired seed and App 2.41.1 sent it
+   from a valid seed as well, while CLI 1.5.21/1.5.32 did not. Inspect an entry with
    `"$BUN" "$S/show.ts" "$W/cap" 016`, replacing `016` with its number.
    `.head.txt` and `.body.bin` retain raw HTTP/1.1 header and body bytes,
    including chunk delimiters. **Do not commit raw traces:** they include
@@ -88,6 +88,6 @@ the App's identity.
 The recorder never forwards requests. The capture does not establish HTTP/2
 behavior or live backend acceptance.
 
-[fixture]: ../../../crates/omni-providers/tests/fixtures/antigravity-2.37.0.json
+[fixture]: ../../../crates/omni-providers/tests/fixtures/antigravity-2.41.1.json
 [design]: ../../../docs/superpowers/specs/2026-09-05-antigravity-provider-design.md#current-inference-fingerprint
 [codex]: ../codex/README.md

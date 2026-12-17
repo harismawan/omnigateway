@@ -557,3 +557,10 @@ mode, which adds `stream_options` only in `strict`, and reads usage from the fin
 validates any of these headers (none was refused, because nothing reached Kilo); how it treats an
 id whose embedded time is off; the extension's `kilo serve` path (driven with `kilo run` under the
 extension's environment, which shares the request code).
+
+**2026-12-16 — Kilo 7.9.0 inspected, deliberately not bumped.** `@kilocode/cli` 7.9.0 removes
+`kilo auth login -p kilo` and `/api/device-auth/codes` in favour of a new managed-account OAuth
+flow (`kilo account login` via `https://uts.kiloapps.io` with `/auth/device/code`,
+`/auth/device/token`, and `refresh_token` lifecycle, stored in `kilo-uts`), while inference
+headers and bundled `ai-sdk/provider-utils/4.0.23` / `Bun 1.4.4` are unchanged. Kept at
+`7.8.40` so version and auth shape stay aligned until the UTS OAuth migration is designed.

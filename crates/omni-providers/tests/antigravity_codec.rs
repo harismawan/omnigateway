@@ -1,10 +1,10 @@
-//! The agent turn against the App 2.37.0 capture (`fixtures/antigravity-2.37.0.json`,
-//! `scripts/capture/antigravity`, 2026-12-01).
+//! The agent turn against the App 2.41.1 capture (`fixtures/antigravity-2.41.1.json`,
+//! `scripts/capture/antigravity`, 2026-12-16).
 
 #[test]
 fn matches_app_headers_and_envelope_order_but_keeps_gateway_request_id() {
     use omni_providers::codec::{CodecInput, Credentials};
-    let raw = include_str!("fixtures/antigravity-2.37.0.json");
+    let raw = include_str!("fixtures/antigravity-2.41.1.json");
     let fixture: serde_json::Value = serde_json::from_str(raw).expect("capture");
     let request =
         serde_json::from_str(r#"{"model":"gemini-pro-agent","messages":[],"stream":true}"#)
@@ -46,7 +46,8 @@ fn matches_app_headers_and_envelope_order_but_keeps_gateway_request_id() {
         .map(|(n, v)| (n.to_string(), v.to_string()))
         .collect();
     assert_eq!(sent, headers);
-    // The App's Go JSON spacing: a space after each structural comma only.
+    // Go protojson single-line comma spacing (CLI 1.5.32 / App 2.36.0-2.37.0;
+    // App 2.41.1 emitted compact commas): a space after each structural comma only.
     assert_eq!(
         built.body,
         r#"{"project":"p", "requestId":"agent/id", "request":{"contents":[]}, "model":"gemini-pro-agent", "userAgent":"antigravity", "requestType":"agent"}"#

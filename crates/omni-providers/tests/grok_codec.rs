@@ -1,5 +1,5 @@
 //! The wire grok puts on the socket. Header names, values and order are
-//! pinned against a 2026-12-02 capture of `@xai-official/grok` 1.0.98
+//! pinned against a 2026-12-16 capture of `@xai-official/grok` 1.0.112
 //! (`profile.rs`); the remaining literals were carried over from the TS
 //! adapter (`grokCodec.test.ts`, `grok.test.ts`).
 //!

@@ -2002,14 +2002,14 @@ mod tests {
     const KIMI_CLIENT_ID: &str = "17e5f671-d194-4dfb-9706-5516cb48c098";
     const KIMI_TOKEN_URL: &str = "https://auth.kimi.com/api/oauth/token";
     const KIMI_EXCHANGE_BODY: &str = "client_id=17e5f671-d194-4dfb-9706-5516cb48c098&device_code=dc-1&grant_type=urn%3Aietf%3Aparams%3Aoauth%3Agrant-type%3Adevice_code";
-    /// Kimi Code CLI 2.8.1's auth-leg order (`kimi-code-2.8.1.json`), less
+    /// Kimi Code CLI 2.10.1's auth-leg order (`kimi-code-2.10.1.json`), less
     /// the per-request `content-length` that `kimi_headers` appends.
     const KIMI_AUTH_HEADERS: [(&str, &str); 14] = [
         ("host", "auth.kimi.com"),
         ("connection", "keep-alive"),
-        ("User-Agent", "kimi-code-cli/2.8.1"),
+        ("User-Agent", "kimi-code-cli/2.10.1"),
         ("X-Msh-Platform", "kimi_code_cli"),
-        ("X-Msh-Version", "2.8.1"),
+        ("X-Msh-Version", "2.10.1"),
         ("X-Msh-Device-Name", "MacBook-Pro"),
         ("X-Msh-Device-Model", "macOS 15.3.1 arm64"),
         ("X-Msh-Os-Version", "24.3.0"),

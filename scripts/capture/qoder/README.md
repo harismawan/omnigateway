@@ -8,8 +8,8 @@ real bundle under node against a local TLS-terminating recorder that keeps every
 byte for byte, with a synthetic device login, and compares the embedded WebAssembly that
 holds the signing scheme.
 
-Current measured release: **1.1.104** (2026-12-03, node v22.23.1), fixture
-`crates/omni-providers/tests/fixtures/qoder-cli-1.1.104.json`, read by
+Current measured release: **1.1.113** (2026-12-16, node v22.23.1), fixture
+`crates/omni-providers/tests/fixtures/qoder-cli-1.1.113.json`, read by
 `crates/omni-providers/tests/qoder_codec.rs` and the `oauth.rs` tests. The fixture keeps
 header **names** in wire order and casing, never values.
 
