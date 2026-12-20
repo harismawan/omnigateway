@@ -247,8 +247,10 @@ pub fn to_wire_with_options(
     let id = model_id(model);
     let ceiling = match id {
         "claude-haiku-4-5" => Some(64000.0),
-        "claude-fable-5-1" | "claude-opus-5-5" | "claude-fable-5" | "claude-opus-5"
-        | "claude-sonnet-5-5" | "claude-sonnet-5" | "claude-haiku-5-5" => Some(128000.0),
+        "claude-fable-5-2" | "claude-fable-5-1" | "claude-opus-5-5" | "claude-fable-5"
+        | "claude-opus-5" | "claude-sonnet-5-5" | "claude-sonnet-5" | "claude-haiku-5-5" => {
+            Some(128000.0)
+        }
         _ => None,
     };
     let max = req.max_tokens.unwrap_or(match (saved_max, ceiling) {

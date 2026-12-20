@@ -45,9 +45,9 @@ are unaffected. Credentials connected before this pick up their per-credential
 identity on their next token refresh. Details:
 [the fingerprint design](superpowers/specs/2026-10-16-codex-0163-fingerprint-design.md).
 
-## GPT-6.2 Sol and Astra
+## GPT-6.3 Astra and GPT-6.2 Sol / Astra
 
-**GPT-6.2 Sol and Astra** are available for OpenAI API keys and ChatGPT OAuth.
+**GPT-6.3 Astra**, **GPT-6.2 Sol**, and **GPT-6.2 Astra** are available for OpenAI API keys and ChatGPT OAuth.
 The existing default model is unchanged. API input caps are 922K; OAuth uses
 Codex's defaults, 500K for Sol and 272K for Astra (128K output on both legs).
 Catalog prices are the short-context tier: above 272K input, input/cache rates
@@ -56,8 +56,14 @@ routinely using the long tier.
 
 ## Pricing a flat per-target rate cannot express
 
-Two providers price in ways a flat per-target rate cannot express — xAI above
-200K context and Kilo's `kilo-auto/*` routers.
+Several providers price in ways a flat per-target rate cannot express:
+
+- **OpenAI** (GPT-5.6 and GPT-6.x): long-context rates above 272K input (see above), plus the 12-hour cache-write tier (`cacheWrite1h` is left `0`).
+- **Anthropic** (`claude-haiku-5-5`): higher tier above 100K prompt tokens ($0.50 / $2.50 vs. $0.10 / $0.50).
+- **xAI** (Grok): long-context rates at or above 200K prompt tokens (2× standard).
+- **Kimi** (K3 / K3.1 Pro): Chat Completions reports a single `cache_write_tokens` counter without a 5m/1h TTL split, so all Kimi cache writes price at `cacheWrite5m` even when a 1h TTL is requested.
+- **Meta** (Muse): `muse-ember-1.0` long-context tier above 200K input tokens, and subscription-only `muse-wonder-full-1.0` (unpriced, recorded as `0`).
+- **Kilo**: `kilo-auto/*` routers choose the upstream model per request (unpriced, recorded as `0`).
 
 ## Qoder provider
 

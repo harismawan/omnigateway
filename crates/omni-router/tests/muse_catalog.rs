@@ -1,33 +1,27 @@
-//! Muse's four catalog rows, pinned against literals and cross-checked with
+//! Muse's six catalog rows, pinned against literals and cross-checked with
 //! the generated `provider-catalog.json` the dashboard serves.
 
 #[test]
-fn builtin_muse_lists_four_rows_at_the_published_rates() {
+fn builtin_muse_lists_six_rows_at_the_published_rates() {
     let providers = omni_router::Providers::builtin();
     let muse = providers.get("muse").expect("provider");
     // (id, input, output, cacheRead, contextWindow, maxOutputTokens).
-    // Contributor rows bill a fraction of the standard rate because Meta
-    // trains on that traffic; cache reads price at the published rate, and
-    // nothing bills a write premium.
+    // `muse-wonder-full-1.0` is subscription-only in Muse Code (zero = unpriced).
+    // Cache reads price at the published rate, and nothing bills a write premium.
     let expected = [
+        (
+            "muse-wonder-full-1.0",
+            0.0,
+            0.0,
+            0.0,
+            1_048_576.0,
+            943_718.0,
+        ),
+        ("muse-wonder-1.0", 4.0, 20.0, 0.2, 1_048_576.0, 943_718.0),
         ("muse-spark-1.3", 1.25, 4.25, 0.15, 1_048_576.0, 943_718.0),
-        (
-            "muse-spark-1.3-contributor",
-            0.1,
-            0.2,
-            0.002,
-            1_048_576.0,
-            943_718.0,
-        ),
         ("muse-spark-1.2", 1.25, 4.25, 0.15, 1_048_576.0, 943_718.0),
-        (
-            "muse-spark-1.2-contributor",
-            0.1,
-            0.2,
-            0.002,
-            1_048_576.0,
-            943_718.0,
-        ),
+        ("muse-ember-1.1", 0.07, 0.35, 0.002, 1_048_576.0, 524_288.0),
+        ("muse-ember-1.0", 0.1, 0.5, 0.004, 1_048_576.0, 524_288.0),
     ];
     assert_eq!(muse.catalog.len(), expected.len());
     for (model, (id, input, output, cache_read, context, max_output)) in

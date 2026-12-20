@@ -122,9 +122,28 @@ mod tests {
         assert_eq!(super::model_auths("qoder", "x"), ["oauth"]);
         assert_eq!(super::model_auths("custom", "x"), ["apiKey"]);
         assert_eq!(super::model_auths("kilo", "kilo-auto/free"), ["apiKey"]);
+        for free_id in [
+            "prime-intellect/intellect-4:free",
+            "nvidia/nemotron-3.5-super-vl:free",
+            "scaledown/toolcall:free",
+            "scaledown/toolcall-fast:free",
+            "upstage/solar-mini-4-5-free",
+            "recursive/flint-v1.1:free",
+            "liquid/lfm-3-1.7b:free",
+        ] {
+            assert_eq!(super::model_auths("kilo", free_id), ["apiKey"], "{free_id}");
+        }
         assert_eq!(super::model_auths("kilo", "unlisted"), ["oauth", "apiKey"]);
+        assert_eq!(
+            super::model_auths("muse", "muse-wonder-full-1.0"),
+            ["oauth"]
+        );
+        assert_eq!(
+            super::model_auths("muse", "muse-wonder-1.0"),
+            ["oauth", "apiKey"]
+        );
         assert!(super::rows(Some("")).is_empty());
         assert!(super::rows(Some("qoder")).is_empty());
-        assert_eq!(super::rows(None).len(), 92);
+        assert_eq!(super::rows(None).len(), 120);
     }
 }
