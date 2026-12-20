@@ -1,30 +1,26 @@
-/// Gemini 4 rows carry the tier ids a live `fetchAvailableModels` reported on
-/// 2026-11-22; prices are Google's public standard rates per family, not the
-/// Carbon/Argon introductory ones that end 2026-11-30.
+/// Gemini 4 and Helium rows carry the tier ids Antigravity exposes (`gemini-4-<family>-<tier>`
+/// and `gemini-helium-<tier>`); prices are Google's public standard rates per family, not the
+/// Carbon/Argon introductory ones that ended 2026-11-30.
 #[test]
-fn builtin_antigravity_lists_gemini_4_tiers_at_standard_rates() {
+fn builtin_antigravity_lists_gemini_4_and_helium_tiers_at_standard_rates() {
     let providers = omni_router::Providers::builtin();
     let catalog = &providers.get("antigravity").expect("provider").catalog;
     let families = [
-        ("carbon", false, 4.0, 20.0, 0.2),
-        ("argon", false, 4.0, 20.0, 0.2),
-        ("neon", true, 3.0, 15.0, 0.15),
-        ("hydrogen", true, 1.5, 7.5, 0.075),
+        ("gemini-4-carbon", false, 4.0, 20.0, 0.2),
+        ("gemini-4-argon", false, 4.0, 20.0, 0.2),
+        ("gemini-4-neon", true, 3.0, 15.0, 0.15),
+        ("gemini-helium", true, 1.5, 7.5, 0.075),
+        ("gemini-4-hydrogen", true, 1.5, 7.5, 0.075),
     ];
     let mut expected = Vec::new();
-    for (family, xhigh, input, output, cache_read) in families {
+    for (prefix, xhigh, input, output, cache_read) in families {
         let tiers: &[&str] = if xhigh {
             &["xhigh", "high", "medium", "low"]
         } else {
             &["high", "medium", "low"]
         };
         for tier in tiers {
-            expected.push((
-                format!("gemini-4-{family}-{tier}"),
-                input,
-                output,
-                cache_read,
-            ));
+            expected.push((format!("{prefix}-{tier}"), input, output, cache_read));
         }
     }
     let ids: Vec<&str> = catalog.iter().map(|m| m.id.as_str()).collect();

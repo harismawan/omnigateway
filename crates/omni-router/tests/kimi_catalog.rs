@@ -1,34 +1,56 @@
-//! Kimi's four catalog rows, pinned against literals and cross-checked with
+//! Kimi's six catalog rows, pinned against literals and cross-checked with
 //! the generated `provider-catalog.json` the dashboard serves.
 
 #[test]
-fn builtin_kimi_lists_four_rows_at_the_published_rates() {
+fn builtin_kimi_lists_six_rows_at_the_published_rates() {
     let providers = omni_router::Providers::builtin();
     let kimi = providers.get("kimi").expect("provider");
-    // (id, input, output, cacheRead, contextWindow, maxOutputTokens)
+    // (id, input, output, cacheRead, cacheWrite5m, cacheWrite1h, contextWindow, maxOutputTokens)
     let expected = [
-        ("k3-256k", 3.0, 15.0, 0.3, 262_144.0, 131_072.0),
-        ("k3", 3.0, 15.0, 0.3, 1_048_576.0, 131_072.0),
-        ("kimi-for-coding", 0.95, 4.0, 0.19, 262_144.0, 131_072.0),
+        ("k3.1-pro", 2.0, 10.0, 0.2, 2.0, 4.0, 1_048_576.0, 131_072.0),
+        (
+            "k3.1-pro-highspeed",
+            4.0,
+            20.0,
+            0.2,
+            4.0,
+            8.0,
+            1_048_576.0,
+            131_072.0,
+        ),
+        ("k3-256k", 3.0, 15.0, 0.3, 3.0, 6.0, 262_144.0, 131_072.0),
+        ("k3", 3.0, 15.0, 0.3, 3.0, 6.0, 1_048_576.0, 131_072.0),
+        (
+            "kimi-for-coding",
+            0.95,
+            4.0,
+            0.19,
+            0.0,
+            0.0,
+            262_144.0,
+            131_072.0,
+        ),
         (
             "kimi-for-coding-highspeed",
             0.95,
             8.0,
             0.19,
+            0.0,
+            0.0,
             262_144.0,
             131_072.0,
         ),
     ];
     assert_eq!(kimi.catalog.len(), expected.len());
-    for (model, (id, input, output, cache_read, context, max_output)) in
+    for (model, (id, input, output, cache_read, write_5m, write_1h, context, max_output)) in
         kimi.catalog.iter().zip(expected)
     {
         assert_eq!(model.id, id);
         assert_eq!(model.pricing.input, input, "{id}");
         assert_eq!(model.pricing.output, output, "{id}");
         assert_eq!(model.pricing.cache_read, Some(cache_read), "{id}");
-        assert_eq!(model.pricing.cache_write_5m, Some(0.0), "{id}");
-        assert_eq!(model.pricing.cache_write_1h, Some(0.0), "{id}");
+        assert_eq!(model.pricing.cache_write_5m, Some(write_5m), "{id}");
+        assert_eq!(model.pricing.cache_write_1h, Some(write_1h), "{id}");
         assert_eq!(model.context_window, Some(context), "{id}");
         assert_eq!(model.max_output_tokens, Some(max_output), "{id}");
     }

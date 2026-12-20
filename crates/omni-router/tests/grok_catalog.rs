@@ -1,12 +1,13 @@
-//! Grok's six catalog rows, pinned against literals and cross-checked with
+//! Grok's seven catalog rows, pinned against literals and cross-checked with
 //! the generated `provider-catalog.json` the dashboard serves.
 
 #[test]
-fn builtin_grok_lists_six_rows_at_the_published_rates() {
+fn builtin_grok_lists_seven_rows_at_the_published_rates() {
     let providers = omni_router::Providers::builtin();
     let grok = providers.get("grok").expect("provider");
     // (id, input, output, cacheRead, contextWindow, maxOutputTokens)
     let expected = [
+        ("grok-4.7", 2.0, 6.0, 0.5, 500_000.0, 128_000.0),
         ("grok-4.6", 2.0, 6.0, 0.5, 500_000.0, 128_000.0),
         ("grok-4.5", 2.0, 6.0, 0.3, 500_000.0, 128_000.0),
         ("grok-4.3", 1.25, 2.5, 0.2, 1_000_000.0, 128_000.0),

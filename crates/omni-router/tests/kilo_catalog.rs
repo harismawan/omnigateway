@@ -4,11 +4,176 @@
 //! claims no prefix of its own.
 
 #[test]
-fn builtin_kilo_lists_twenty_seven_rows_at_the_published_rates() {
+fn builtin_kilo_lists_forty_four_rows_at_the_published_rates() {
     let providers = omni_router::Providers::builtin();
     let kilo = providers.get("kilo").expect("provider");
     // (id, input, output, cacheRead, cacheWrite, contextWindow, maxOutputTokens)
     let expected = [
+        (
+            "anthropic/claude-fable-5.2",
+            8.0,
+            40.0,
+            0.2,
+            10.0,
+            1_000_000.0,
+            128_000.0,
+        ),
+        (
+            "anthropic/claude-opus-5.5",
+            4.0,
+            20.0,
+            0.2,
+            5.0,
+            1_000_000.0,
+            128_000.0,
+        ),
+        (
+            "anthropic/claude-sonnet-5.5",
+            2.0,
+            10.0,
+            0.1,
+            2.5,
+            1_000_000.0,
+            128_000.0,
+        ),
+        (
+            "anthropic/claude-haiku-5.5",
+            0.1,
+            0.5,
+            0.01,
+            0.125,
+            1_000_000.0,
+            128_000.0,
+        ),
+        (
+            "openai/gpt-6.3-astra",
+            8.0,
+            40.0,
+            0.4,
+            10.0,
+            1_050_000.0,
+            128_000.0,
+        ),
+        (
+            "openai/gpt-6.2-sol",
+            2.0,
+            10.0,
+            0.1,
+            2.5,
+            1_050_000.0,
+            128_000.0,
+        ),
+        (
+            "openai/gpt-6.1-terra",
+            1.0,
+            5.0,
+            0.05,
+            1.25,
+            1_050_000.0,
+            128_000.0,
+        ),
+        (
+            "openai/gpt-6-luna",
+            0.1,
+            0.5,
+            0.01,
+            0.125,
+            1_050_000.0,
+            128_000.0,
+        ),
+        (
+            "google/gemini-4-carbon",
+            4.0,
+            20.0,
+            0.2,
+            0.0,
+            1_048_576.0,
+            943_718.0,
+        ),
+        (
+            "google/gemini-4-neon",
+            3.0,
+            15.0,
+            0.15,
+            0.0,
+            1_048_576.0,
+            943_718.0,
+        ),
+        (
+            "google/gemini-helium",
+            1.5,
+            7.5,
+            0.075,
+            0.0,
+            1_048_576.0,
+            65_536.0,
+        ),
+        (
+            "google/gemini-4-hydrogen",
+            1.5,
+            7.5,
+            0.075,
+            0.0,
+            1_048_576.0,
+            943_718.0,
+        ),
+        (
+            "google/gemini-3.8-flash",
+            0.75,
+            3.75,
+            0.075,
+            0.041667,
+            1_048_576.0,
+            65_536.0,
+        ),
+        // Kilo's `top_provider` serves 770K context / 693K max output, narrower
+        // than Kimi direct's 1M window.
+        (
+            "moonshotai/kimi-k3.1-pro",
+            2.0,
+            10.0,
+            0.2,
+            0.0,
+            770_000.0,
+            693_000.0,
+        ),
+        ("x-ai/grok-4.7", 2.0, 6.0, 0.5, 0.0, 500_000.0, 450_000.0),
+        (
+            "meta/muse-wonder",
+            4.0,
+            20.0,
+            0.2,
+            0.0,
+            1_048_576.0,
+            943_718.0,
+        ),
+        (
+            "meta/muse-spark-1.3",
+            1.25,
+            4.25,
+            0.15,
+            0.0,
+            1_048_576.0,
+            943_718.0,
+        ),
+        (
+            "meta/muse-glimmer-1.5",
+            0.3,
+            1.2,
+            0.04,
+            0.0,
+            1_048_576.0,
+            943_718.0,
+        ),
+        (
+            "meta/muse-ember-1.1",
+            0.07,
+            0.35,
+            0.002,
+            0.0,
+            1_048_576.0,
+            943_718.0,
+        ),
         (
             "anthropic/claude-fable-5",
             10.0,
@@ -95,12 +260,12 @@ fn builtin_kilo_lists_twenty_seven_rows_at_the_published_rates() {
             3.0,
             15.0,
             0.3,
-            0.0,
+            3.75,
             1_048_576.0,
-            131_072.0,
+            943_718.0,
         ),
     ];
-    assert_eq!(kilo.catalog.len(), 27);
+    assert_eq!(kilo.catalog.len(), 44);
     for (model, (id, input, output, cache_read, cache_write, context, max_output)) in
         kilo.catalog.iter().zip(expected)
     {
@@ -115,14 +280,46 @@ fn builtin_kilo_lists_twenty_seven_rows_at_the_published_rates() {
     }
     // The free rows are priced at zero, not left unpriced: a zero rate is a
     // fact about the model, an absent one would read as "unknown".
-    let free = kilo
+    for (free_id, context, max_output) in [
+        ("prime-intellect/intellect-4:free", 1_048_576.0, 131_072.0),
+        ("nvidia/nemotron-3.5-super-vl:free", 1_000_000.0, 131_072.0),
+        ("scaledown/toolcall:free", 1_000_000.0, 900_000.0),
+        ("scaledown/toolcall-fast:free", 100_000.0, 90_000.0),
+        ("upstage/solar-mini-4-5-free", 524_288.0, 131_072.0),
+        ("recursive/flint-v1.1:free", 262_144.0, 235_929.0),
+        ("liquid/lfm-3-1.7b:free", 262_144.0, 8_192.0),
+        (
+            "nvidia/nemotron-3-ultra-550b-a55b:free",
+            1_000_000.0,
+            65_536.0,
+        ),
+        ("nvidia/nemotron-3.5-lightning:free", 1_000_000.0, 65_536.0),
+        (
+            "nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free",
+            256_000.0,
+            65_536.0,
+        ),
+    ] {
+        let free = kilo
+            .catalog
+            .iter()
+            .find(|m| m.id == free_id)
+            .unwrap_or_else(|| panic!("missing free row {free_id}"));
+        assert_eq!(free.pricing.input, 0.0, "{free_id}");
+        assert_eq!(free.pricing.output, 0.0, "{free_id}");
+        assert_eq!(free.pricing.cache_read, Some(0.0), "{free_id}");
+        assert_eq!(free.pricing.cache_write_5m, Some(0.0), "{free_id}");
+        assert_eq!(free.pricing.cache_write_1h, Some(0.0), "{free_id}");
+        assert_eq!(free.context_window, Some(context), "{free_id}");
+        assert_eq!(free.max_output_tokens, Some(max_output), "{free_id}");
+    }
+    let auto_free = kilo
         .catalog
         .iter()
-        .find(|m| m.id == "nvidia/nemotron-3-ultra-550b-a55b:free")
-        .expect("free row");
-    assert_eq!(free.pricing.input, 0.0);
-    assert_eq!(free.pricing.output, 0.0);
-    assert_eq!(free.pricing.cache_read, Some(0.0));
+        .find(|m| m.id == "kilo-auto/free")
+        .expect("auto free");
+    assert_eq!(auto_free.context_window, Some(256_000.0));
+    assert_eq!(auto_free.max_output_tokens, Some(32_768.0));
     // The auto rows route by tier; only `small` names a rate.
     let small = kilo
         .catalog

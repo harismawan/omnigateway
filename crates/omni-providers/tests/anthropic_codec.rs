@@ -534,3 +534,36 @@ mod body_order {
         assert_eq!(body["10"], json!("ten"));
     }
 }
+
+/// `claude-fable-5-2` carries the 128K output ceiling when the caller omits
+/// `max_tokens`, matching the other Claude 5 models rather than falling
+/// back to 4096.
+#[test]
+fn claude_fable_5_2_defaults_max_tokens_to_128k() {
+    use omni_providers::anthropic::codec::AnthropicCodec;
+    use omni_providers::codec::{CodecInput, Credentials, ProviderCodec as _};
+
+    let req: omni_ir::request::ChatRequest = serde_json::from_value(serde_json::json!({
+        "model": "claude-fable-5-2",
+        "stream": true,
+        "messages": [{"role": "user", "content": [{"type": "text", "text": "hi"}]}]
+    }))
+    .expect("request");
+    let built = AnthropicCodec
+        .build_request(&CodecInput {
+            request: &req,
+            model: "claude-fable-5-2",
+            credentials: &Credentials {
+                access_token: None,
+                api_key: Some("k".into()),
+                provider_data: Default::default(),
+            },
+            request_id: None,
+            auto_cache_enabled: None,
+            max_output_tokens: None,
+            request_started_at: None,
+        })
+        .expect("build");
+    let body: serde_json::Value = serde_json::from_str(&built.request.body).expect("json");
+    assert_eq!(body["max_tokens"], serde_json::json!(128_000));
+}

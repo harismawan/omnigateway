@@ -320,3 +320,53 @@ pub(crate) async fn put_postgres(
         .await
         .map_err(|e| e.to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::{model_columns, parse_matching};
+    use omni_ir::jsjson::JsValue;
+    use serde_json::json;
+
+    #[test]
+    fn oauth_only_catalog_model_refuses_api_key_only_credentials_and_allows_oauth() {
+        let input = JsValue::from(&json!({
+            "id": "wonder-full",
+            "strategy": "priority",
+            "isAlias": false,
+            "targets": [{
+                "provider": "muse",
+                "model": "muse-wonder-full-1.0",
+                "tier": 1,
+                "weight": 1,
+                "costPerMTok": { "input": 0, "output": 0 },
+                "capabilities": { "tools": true, "images": true, "reasoning": true }
+            }]
+        }));
+        let parsed = parse_matching(Some("wonder-full"), &input).expect("schema");
+        let api_key_cred = JsValue::from(&json!({
+            "id": "cred-api",
+            "provider": "muse",
+            "label": "meta-api",
+            "authType": "apiKey",
+            "providerData": {}
+        }));
+        let err = model_columns("wonder-full", &parsed, vec![api_key_cred], || Ok(vec![]))
+            .expect_err("apiKey-only muse credential cannot reach oauth-only model");
+        assert!(
+            err.starts_with(
+                "BAD_REQUEST: muse serves \"muse-wonder-full-1.0\" to OAuth credentials only"
+            ),
+            "unexpected error: {err}"
+        );
+
+        let oauth_cred = JsValue::from(&json!({
+            "id": "cred-oauth",
+            "provider": "muse",
+            "label": "muse-sub",
+            "authType": "oauth",
+            "providerData": {}
+        }));
+        model_columns("wonder-full", &parsed, vec![oauth_cred], || Ok(vec![]))
+            .expect("oauth muse credential reaches muse-wonder-full-1.0");
+    }
+}
