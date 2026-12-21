@@ -384,12 +384,19 @@ async fn read_text(req: Request<Incoming>, idle: Duration) -> Result<String, Api
             Err(_) => return Err(ApiError::Response(Box::new(crate::http::server::hang_up()))),
             Ok(None) => break,
             Ok(Some(Err(e))) => {
-                if e.downcast_ref::<http_body_util::LengthLimitError>()
-                    .is_some()
-                {
-                    return Err(ApiError::Response(Box::new(payload_too_large())));
-                }
-                return Err(internal());
+                return match crate::http::server::classify_body_error(e.as_ref()) {
+                    crate::http::server::BodyErrorKind::TooLarge => {
+                        Err(ApiError::Response(Box::new(payload_too_large())))
+                    }
+                    crate::http::server::BodyErrorKind::Disconnected => {
+                        Err(ApiError::Response(Box::new(crate::http::server::hang_up())))
+                    }
+                    crate::http::server::BodyErrorKind::Malformed => Err(ApiError::new(
+                        ErrorCode::BadRequest,
+                        "malformed request body",
+                    )),
+                    crate::http::server::BodyErrorKind::Other => Err(internal()),
+                };
             }
             Ok(Some(Ok(frame))) => {
                 if let Ok(data) = frame.into_data() {

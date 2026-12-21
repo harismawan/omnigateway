@@ -3907,3 +3907,318 @@ async fn a_stream_the_gateway_cuts_off_ends_without_the_chunked_terminator() {
     running.shutdown();
     running.wait().await.expect("stop");
 }
+
+#[tokio::test(flavor = "multi_thread")]
+async fn mid_body_disconnect_files_499_across_all_surfaces_and_truncates_capture() {
+    let f = fixture(&["c0"]);
+    set_setting(&f.path, "bodyLoggingEnabled", "true");
+    let g = boot_on(
+        f,
+        &[("m1", "mock-c3-d0")],
+        Options::default(),
+        &[("OMNI_BODY_LOGGING_ALLOWED", "true")],
+    )
+    .await;
+    let auth = bearer(&g);
+    let surfaces = ["/v1/messages", "/v1/chat/completions", "/v1/responses"];
+    for path in surfaces {
+        for raw_req in [
+            format!(
+                "POST {path} HTTP/1.1\r\nhost: x\r\nauthorization: {auth}\r\ncontent-length: 100\r\n\r\n{{\"model\":\"m1\","
+            ),
+            format!(
+                "POST {path} HTTP/1.1\r\nhost: x\r\nauthorization: {auth}\r\ntransfer-encoding: chunked\r\n\r\ne\r\n{{\"model\":\"m1\",\r\n"
+            ),
+        ] {
+            let mut s = TcpStream::connect(&g.base).await.expect("connect");
+            s.write_all(raw_req.as_bytes()).await.expect("write");
+            s.shutdown().await.expect("half-close");
+            let reply = read_until_closed(&mut s, Duration::from_secs(5))
+                .await
+                .expect("server closes connection after mid-body disconnect");
+            assert!(
+                reply.is_empty(),
+                "{path}: expected hang-up without HTTP response, got: {reply}"
+            );
+        }
+    }
+    // Wait for all 6 rows BEFORE stopping the server so shutdown cancellation
+    // cannot mask a missing disconnect completion.
+    tokio::time::timeout(Duration::from_secs(5), async {
+        loop {
+            if rows(&g.f.path, "SELECT count(*) FROM request_logs") == [["6"]] {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(20)).await;
+        }
+    })
+    .await
+    .expect("all 6 disconnect rows committed while server is running");
+
+    let f = stop(g).await;
+    let logged = rows(
+        &f.path,
+        "SELECT id, status, error_code, state, attempts, requested_model, api_key_id FROM request_logs ORDER BY at, id",
+    );
+    assert_eq!(logged.len(), 6, "{logged:?}");
+    let store = omni_store::SqliteStore::open(&f.path, 0).expect("store");
+    for row in &logged {
+        assert_eq!(
+            &row[1..],
+            ["499", "interrupted", "done", "0", "", "kp"],
+            "{row:?}"
+        );
+        let read = store
+            .get_body(&key(), &row[0])
+            .expect("read body")
+            .expect("captured body");
+        let artifact: serde_json::Value = serde_json::from_str(
+            &omni_ir::jsjson::stringify(&read.artifact.expect("artifact")).expect("json"),
+        )
+        .expect("artifact json");
+        assert_eq!(artifact["client"]["truncated"], serde_json::json!(true));
+        assert!(
+            artifact["client"]["response"].is_null(),
+            "expected null client.response, got: {artifact}"
+        );
+        assert!(
+            artifact["client"]["request"].is_null(),
+            "expected null client.request, got: {artifact}"
+        );
+        assert_eq!(
+            artifact["error"],
+            serde_json::json!({"code": "interrupted", "status": 499})
+        );
+        assert_eq!(artifact["attempts"], serde_json::json!([]));
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn malformed_chunked_body_answers_400_in_dialect_across_all_surfaces() {
+    let g = boot().await;
+    let auth = bearer(&g);
+    let cases = [
+        (
+            "/v1/messages",
+            serde_json::json!({
+                "type": "error",
+                "error": {
+                    "type": "invalid_request_error",
+                    "message": "malformed request body"
+                }
+            }),
+        ),
+        (
+            "/v1/chat/completions",
+            serde_json::json!({
+                "error": {
+                    "message": "malformed request body",
+                    "type": "invalid_request_error",
+                    "code": "invalid_request"
+                }
+            }),
+        ),
+        (
+            "/v1/responses",
+            serde_json::json!({
+                "error": {
+                    "message": "malformed request body",
+                    "type": "invalid_request_error",
+                    "param": null,
+                    "code": "invalid_request"
+                }
+            }),
+        ),
+    ];
+    for (path, expected) in cases {
+        let mut s = TcpStream::connect(&g.base).await.expect("connect");
+        let req = format!(
+            "POST {path} HTTP/1.1\r\nhost: x\r\nauthorization: {auth}\r\ntransfer-encoding: chunked\r\n\r\nZZZ\r\n"
+        );
+        s.write_all(req.as_bytes()).await.expect("write");
+        let raw = read_until_closed(&mut s, Duration::from_secs(5))
+            .await
+            .expect("server answers 400 and closes");
+        let (head, body) = raw.split_once("\r\n\r\n").expect("HTTP head and body");
+        let status: u16 = head
+            .lines()
+            .next()
+            .expect("status line")
+            .split(' ')
+            .nth(1)
+            .expect("status code")
+            .parse()
+            .expect("numeric status");
+        assert_eq!(status, 400, "{path}: {raw}");
+        let parsed: serde_json::Value = serde_json::from_str(body).expect("JSON error body");
+        assert_eq!(parsed, expected, "{path}");
+    }
+    let f = stop(g).await;
+    assert_eq!(
+        rows(
+            &f.path,
+            "SELECT status, error_code, state, attempts FROM request_logs ORDER BY at, id"
+        ),
+        [
+            ["400", "BAD_REQUEST", "done", "0"],
+            ["400", "BAD_REQUEST", "done", "0"],
+            ["400", "BAD_REQUEST", "done", "0"],
+        ]
+    );
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn count_tokens_mid_body_disconnect_writes_no_row_and_closes_cleanly() {
+    let g = boot().await;
+    let auth = bearer(&g);
+    for raw_req in [
+        format!(
+            "POST /v1/messages/count_tokens HTTP/1.1\r\nhost: x\r\nauthorization: {auth}\r\ncontent-length: 100\r\n\r\n{{\"model\":\"m1\","
+        ),
+        format!(
+            "POST /v1/messages/count_tokens HTTP/1.1\r\nhost: x\r\nauthorization: {auth}\r\ntransfer-encoding: chunked\r\n\r\ne\r\n{{\"model\":\"m1\",\r\n"
+        ),
+    ] {
+        let mut s = TcpStream::connect(&g.base).await.expect("connect");
+        s.write_all(raw_req.as_bytes()).await.expect("write");
+        s.shutdown().await.expect("half-close");
+        let reply = read_until_closed(&mut s, Duration::from_secs(5))
+            .await
+            .expect("server closes connection cleanly");
+        assert!(reply.is_empty(), "expected hang-up without body: {reply}");
+    }
+    let (status, _, body) = call(
+        &g.base,
+        "POST",
+        "/v1/messages/count_tokens",
+        &[("authorization", &auth)],
+        r#"{"model":"m1","messages":[{"role":"user","content":"hi there"}]}"#,
+    )
+    .await;
+    assert_eq!((status, body.as_str()), (200, "{\"input_tokens\":10}"));
+    let f = stop(g).await;
+    assert!(rows(&f.path, "SELECT id FROM request_logs").is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn api_body_disconnect_hangs_up_and_malformed_chunked_answers_400() {
+    let g = boot().await;
+    for raw_req in [
+        "POST /api/login HTTP/1.1\r\nhost: x\r\ncontent-length: 100\r\n\r\n{\"password\":",
+        "POST /api/login HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\nc\r\n{\"password\":\r\n",
+    ] {
+        let mut s = TcpStream::connect(&g.base).await.expect("connect");
+        s.write_all(raw_req.as_bytes()).await.expect("write");
+        s.shutdown().await.expect("half-close");
+        let reply = read_until_closed(&mut s, Duration::from_secs(5))
+            .await
+            .expect("server closes connection cleanly");
+        assert!(reply.is_empty(), "expected hang-up without body: {reply}");
+    }
+
+    let mut s = TcpStream::connect(&g.base).await.expect("connect");
+    s.write_all(
+        b"POST /api/login HTTP/1.1\r\nhost: x\r\ntransfer-encoding: chunked\r\n\r\nZZZ\r\n",
+    )
+    .await
+    .expect("write");
+    let raw = read_until_closed(&mut s, Duration::from_secs(5))
+        .await
+        .expect("server answers 400 and closes");
+    let (head, body) = raw.split_once("\r\n\r\n").expect("HTTP head and body");
+    let status: u16 = head
+        .lines()
+        .next()
+        .expect("status line")
+        .split(' ')
+        .nth(1)
+        .expect("status code")
+        .parse()
+        .expect("numeric status");
+    assert_eq!(status, 400, "{raw}");
+    let parsed: serde_json::Value = serde_json::from_str(body).expect("JSON error body");
+    assert_eq!(
+        parsed,
+        serde_json::json!({
+            "error": {
+                "code": "BAD_REQUEST",
+                "message": "malformed request body"
+            }
+        })
+    );
+    stop(g).await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn database_import_body_disconnect_hangs_up_and_malformed_chunked_answers_400() {
+    let g = boot().await;
+    let (status, headers, body) = call(
+        &g.base,
+        "POST",
+        "/api/setup",
+        &[],
+        r#"{"password":"import-body-test-password"}"#,
+    )
+    .await;
+    assert_eq!(status, 200, "{body}");
+    let cookie = format!(
+        "omni_admin={}",
+        token_of(&set_cookie(&headers).expect("setup cookie"))
+    );
+
+    for raw_req in [
+        format!(
+            "POST /api/database/import HTTP/1.1\r\nhost: x\r\ncookie: {cookie}\r\ncontent-length: 100\r\n\r\nSQLite format 3\0"
+        ),
+        format!(
+            "POST /api/database/import HTTP/1.1\r\nhost: x\r\ncookie: {cookie}\r\ntransfer-encoding: chunked\r\n\r\n10\r\nSQLite format 3\0\r\n"
+        ),
+    ] {
+        let mut s = TcpStream::connect(&g.base).await.expect("connect");
+        s.write_all(raw_req.as_bytes()).await.expect("write");
+        s.shutdown().await.expect("half-close");
+        let reply = read_until_closed(&mut s, Duration::from_secs(5))
+            .await
+            .expect("server closes connection cleanly");
+        assert!(reply.is_empty(), "expected hang-up without body: {reply}");
+    }
+
+    let mut s = TcpStream::connect(&g.base).await.expect("connect");
+    let bad = format!(
+        "POST /api/database/import HTTP/1.1\r\nhost: x\r\ncookie: {cookie}\r\ntransfer-encoding: chunked\r\n\r\nZZZ\r\n"
+    );
+    s.write_all(bad.as_bytes()).await.expect("write");
+    let raw = read_until_closed(&mut s, Duration::from_secs(5))
+        .await
+        .expect("server answers 400 and closes");
+    let (head, body) = raw.split_once("\r\n\r\n").expect("HTTP head and body");
+    let status: u16 = head
+        .lines()
+        .next()
+        .expect("status line")
+        .split(' ')
+        .nth(1)
+        .expect("status code")
+        .parse()
+        .expect("numeric status");
+    assert_eq!(status, 400, "{raw}");
+    let parsed: serde_json::Value = serde_json::from_str(body).expect("JSON error body");
+    assert_eq!(
+        parsed,
+        serde_json::json!({
+            "error": {
+                "code": "BAD_REQUEST",
+                "message": "malformed request body"
+            }
+        })
+    );
+
+    let f = stop(g).await;
+    let leftovers: Vec<_> = std::fs::read_dir(f.path.parent().expect("dir"))
+        .expect("read_dir")
+        .filter_map(Result::ok)
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".sqlite.part"))
+        .collect();
+    assert!(leftovers.is_empty(), "leftover staged files: {leftovers:?}");
+}

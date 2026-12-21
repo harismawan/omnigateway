@@ -95,9 +95,19 @@ pub async fn serve(
         let mut size = 0;
         while let Some(frame) = tokio::time::timeout(app.idle_timeout, body.frame())
             .await
-            .map_err(|_| ApiError::internal())?
+            .map_err(|_| ApiError::Response(Box::new(crate::http::server::hang_up())))?
         {
-            let frame = frame.map_err(|_| ApiError::internal())?;
+            let frame = frame.map_err(|e| match crate::http::server::classify_body_error(&e) {
+                crate::http::server::BodyErrorKind::Disconnected => {
+                    ApiError::Response(Box::new(crate::http::server::hang_up()))
+                }
+                crate::http::server::BodyErrorKind::Malformed => ApiError::new(
+                    omni_ir::error::ErrorCode::BadRequest,
+                    "malformed request body",
+                ),
+                crate::http::server::BodyErrorKind::TooLarge
+                | crate::http::server::BodyErrorKind::Other => ApiError::internal(),
+            })?;
             if let Ok(bytes) = frame.into_data() {
                 size += bytes.len();
                 if size as u64 > limit {
