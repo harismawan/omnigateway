@@ -962,20 +962,78 @@ fn preseed_miss(app: &App, auth: &ProxyAuth, missed: bool, now: i64) {
     }
 }
 
-/// `await request.json()`'s text: the body read under the limit, decoded as
-/// UTF-8 with replacement and a leading BOM stripped.
+/// Classification of a failure while reading an HTTP request body.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BodyErrorKind {
+    TooLarge,
+    Disconnected,
+    Malformed,
+    Other,
+}
+
+/// Classifies an error returned while reading an HTTP request body.
+pub(crate) fn classify_body_error(e: &(dyn std::error::Error + 'static)) -> BodyErrorKind {
+    let mut cur: Option<&(dyn std::error::Error + 'static)> = Some(e);
+    while let Some(err) = cur {
+        if err
+            .downcast_ref::<http_body_util::LengthLimitError>()
+            .is_some()
+        {
+            return BodyErrorKind::TooLarge;
+        }
+        if let Some(io) = err.downcast_ref::<std::io::Error>() {
+            match io.kind() {
+                std::io::ErrorKind::UnexpectedEof
+                | std::io::ErrorKind::ConnectionReset
+                | std::io::ErrorKind::ConnectionAborted
+                | std::io::ErrorKind::BrokenPipe
+                | std::io::ErrorKind::NotConnected
+                | std::io::ErrorKind::TimedOut => return BodyErrorKind::Disconnected,
+                std::io::ErrorKind::InvalidInput | std::io::ErrorKind::InvalidData => {
+                    return BodyErrorKind::Malformed;
+                }
+                _ => {}
+            }
+        }
+        if let Some(he) = err.downcast_ref::<hyper::Error>() {
+            if he.is_parse() {
+                return BodyErrorKind::Malformed;
+            }
+            if he.is_incomplete_message() || he.is_canceled() || he.is_closed() || he.is_timeout() {
+                return BodyErrorKind::Disconnected;
+            }
+            if err.source().is_some_and(|s| {
+                !s.is::<std::io::Error>()
+                    && !s.is::<hyper::Error>()
+                    && s.source().is_none()
+                    && s.to_string() == "connection error"
+            }) {
+                return BodyErrorKind::Disconnected;
+            }
+        }
+        cur = err.source();
+    }
+    BodyErrorKind::Other
+}
+
 /// Why a body read stopped short.
 fn body_error(e: &(dyn std::error::Error + 'static)) -> GatewayError {
-    if e.downcast_ref::<http_body_util::LengthLimitError>()
-        .is_some()
-    {
-        GatewayError::new(
+    match classify_body_error(e) {
+        BodyErrorKind::TooLarge => GatewayError::new(
             ErrorCode::BadRequest,
             format!("request body exceeds {BODY_LIMIT} bytes"),
         )
-        .gateway_authored()
-    } else {
-        GatewayError::new(ErrorCode::Internal, "request body could not be read").gateway_authored()
+        .gateway_authored(),
+        BodyErrorKind::Malformed => {
+            GatewayError::new(ErrorCode::BadRequest, "malformed request body").gateway_authored()
+        }
+        BodyErrorKind::Disconnected => {
+            GatewayError::new(ErrorCode::Timeout, BODY_DISCONNECTED).gateway_authored()
+        }
+        BodyErrorKind::Other => {
+            GatewayError::new(ErrorCode::Internal, "request body could not be read")
+                .gateway_authored()
+        }
     }
 }
 
@@ -1041,8 +1099,13 @@ impl From<BodyIdle> for GatewayError {
 /// The marker message for [`BodyIdle`]; never sent to a client.
 const BODY_IDLE: &str = "request body idle timeout";
 
-fn is_body_idle(e: &GatewayError) -> bool {
-    e.code == ErrorCode::Timeout && e.message == BODY_IDLE
+/// The marker message for a mid-body client disconnect; never sent to a client.
+const BODY_DISCONNECTED: &str = "client disconnected while reading request body";
+
+fn is_body_hang_up(e: &GatewayError) -> bool {
+    e.gateway_authored
+        && e.code == ErrorCode::Timeout
+        && matches!(e.message.as_str(), BODY_IDLE | BODY_DISCONNECTED)
 }
 
 /// A response that makes hyper close the connection without an answer:
@@ -1350,7 +1413,15 @@ async fn proxy(app: Arc<App>, surface: Surface, req: Request<Incoming>) -> Respo
             });
         }
         let headers = headers_of(&req);
-        let body = read_body(req, Duration::ZERO).await?;
+        let body = match read_body(req, Duration::ZERO).await {
+            Ok(body) => body,
+            Err(e) => {
+                if app.deps.writer.postgres_closed() {
+                    fin.abandon_before_admission();
+                }
+                return Err(e);
+            }
+        };
         // Reading a slow body can outlive the writer even after a successful
         // reservation. No completion owner should file a row in that case.
         if app.deps.writer.postgres_closed() {
@@ -1583,7 +1654,14 @@ async fn proxy(app: Arc<App>, surface: Surface, req: Request<Incoming>) -> Respo
     match outcome {
         Ok(res) => res,
         // The socket closes: no answer, and the row reads as a hang-up.
-        Err(e) if is_body_idle(&e) => {
+        Err(e) if is_body_hang_up(&e) => {
+            tracing::warn!(
+                requestId = %request_id,
+                surface = sname,
+                apiKeyId = fin.key_id.as_deref(),
+                reason = e.message.as_str(),
+                "request body interrupted"
+            );
             drop(fin);
             hang_up()
         }
@@ -2374,7 +2452,7 @@ async fn count_tokens(app: Arc<App>, req: Request<Incoming>) -> Response<Body> {
     }
     .await;
     match result {
-        Err(e) if is_body_idle(&e) => hang_up(),
+        Err(e) if is_body_hang_up(&e) => hang_up(),
         Ok(n) => {
             let mut body = String::from("{\"input_tokens\":");
             omni_ir::jsjson::write_number(n, &mut body);
@@ -2605,5 +2683,104 @@ mod tests {
         mut rx: tokio::sync::mpsc::UnboundedReceiver<T>,
     ) -> impl futures_util::Stream<Item = T> + Send {
         futures_util::stream::poll_fn(move |cx| rx.poll_recv(cx))
+    }
+
+    #[derive(Debug)]
+    struct Wrapped(Option<Box<dyn std::error::Error + Send + Sync>>);
+
+    impl std::fmt::Display for Wrapped {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            f.write_str("wrapped")
+        }
+    }
+
+    impl std::error::Error for Wrapped {
+        fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+            self.0
+                .as_deref()
+                .map(|e| e as &(dyn std::error::Error + 'static))
+        }
+    }
+
+    #[tokio::test]
+    async fn classify_body_error_covers_limit_disconnect_malformed_and_other() {
+        let mut limited = Limited::new(Full::new(Bytes::from_static(b"ab")), 1);
+        let limit_err = limited
+            .frame()
+            .await
+            .expect("frame")
+            .expect_err("over limit");
+        assert_eq!(
+            classify_body_error(limit_err.as_ref()),
+            BodyErrorKind::TooLarge
+        );
+        let ge = body_error(limit_err.as_ref());
+        assert_eq!(ge.code, ErrorCode::BadRequest);
+        assert!(ge.gateway_authored);
+        assert_eq!(
+            ge.message,
+            format!("request body exceeds {BODY_LIMIT} bytes")
+        );
+        assert!(!is_body_hang_up(&ge));
+        let wrapped_limit = Wrapped(Some(limit_err));
+        assert_eq!(classify_body_error(&wrapped_limit), BodyErrorKind::TooLarge);
+
+        for kind in [
+            std::io::ErrorKind::UnexpectedEof,
+            std::io::ErrorKind::ConnectionReset,
+            std::io::ErrorKind::ConnectionAborted,
+            std::io::ErrorKind::BrokenPipe,
+            std::io::ErrorKind::NotConnected,
+            std::io::ErrorKind::TimedOut,
+        ] {
+            let direct = std::io::Error::new(kind, "peer gone");
+            assert_eq!(classify_body_error(&direct), BodyErrorKind::Disconnected);
+            let wrapped = Wrapped(Some(Box::new(std::io::Error::new(kind, "peer gone"))));
+            assert_eq!(classify_body_error(&wrapped), BodyErrorKind::Disconnected);
+            let ge = body_error(&wrapped);
+            assert!(is_body_hang_up(&ge));
+            assert_eq!(ge.message, BODY_DISCONNECTED);
+        }
+
+        for kind in [
+            std::io::ErrorKind::InvalidInput,
+            std::io::ErrorKind::InvalidData,
+        ] {
+            let direct = std::io::Error::new(kind, "bad chunk");
+            assert_eq!(classify_body_error(&direct), BodyErrorKind::Malformed);
+            let wrapped = Wrapped(Some(Box::new(std::io::Error::new(kind, "bad chunk"))));
+            assert_eq!(classify_body_error(&wrapped), BodyErrorKind::Malformed);
+            let ge = body_error(&wrapped);
+            assert_eq!(ge.code, ErrorCode::BadRequest);
+            assert!(ge.gateway_authored);
+            assert_eq!(ge.message, "malformed request body");
+            assert!(!is_body_hang_up(&ge));
+        }
+
+        for other in [
+            Wrapped(None),
+            Wrapped(Some(Box::new(std::io::Error::other("boom")))),
+            Wrapped(Some(Box::new(std::io::Error::new(
+                std::io::ErrorKind::PermissionDenied,
+                "denied",
+            )))),
+            Wrapped(Some(Box::new(std::io::Error::other("connection error")))),
+        ] {
+            assert_eq!(classify_body_error(&other), BodyErrorKind::Other);
+            let ge = body_error(&other);
+            assert_eq!(ge.code, ErrorCode::Internal);
+            assert!(ge.gateway_authored);
+            assert_eq!(ge.message, "request body could not be read");
+            assert!(!is_body_hang_up(&ge));
+        }
+
+        assert!(is_body_hang_up(&GatewayError::from(BodyIdle)));
+        assert!(!is_body_hang_up(&GatewayError::new(
+            ErrorCode::Timeout,
+            BODY_DISCONNECTED
+        )));
+        assert!(!is_body_hang_up(
+            &GatewayError::new(ErrorCode::Timeout, "request deadline exceeded").gateway_authored()
+        ));
     }
 }
