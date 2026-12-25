@@ -253,10 +253,10 @@ the classifier is replaced:
   per-dialect vendor bags, which `responseFormat.ts` translates across providers. A bare-word reply
   parsed strictly is the simpler acceptable choice.
 - **A verdict is read only off a finished reply.** The collected stop reason must be `endTurn` or
-  `stopSequence`; `maxTokens`, `contentFilter`, `toolUse`, `pauseTurn` make the reply unreadable
-  whatever its text — an `ALLOW` cut off at the ceiling may have been on its way to "ALLOW, but…".
-  Unreadable refuses as `UPSTREAM` and is not cached. `FINISHED` in `guardrail/classifier.ts` is a
-  `Record<StopReason, boolean>`, so a new stop reason fails typecheck until it is placed.
+  `stopSequence`; `maxTokens`, `contentFilter`, `toolUse`, `pauseTurn`, `schemaEnforcementFailed`,
+  `contextWindowExceeded` make the reply unreadable whatever its text — an `ALLOW` cut off at the
+  ceiling may have been on its way to "ALLOW, but…". Unreadable refuses as `UPSTREAM` and is not
+  cached. `read_word` (`inference/screening.rs`) lists the two accepted reasons, so a new one is refused by default.
 - Called through `dispatch()` directly, with its own request id, the client's `AbortSignal`
   composed with `guardrailTimeoutMs`, and the parent request untouched.
 - **No request transforms on the classifier call:** no ponytail injection, no RTK. Dispatch needs an

@@ -240,6 +240,87 @@ async fn anthropic_api_key_dispatch_uses_messages_codec() {
     flush(h).await;
 }
 
+/// `schema_enforcement_failed` is a billed 200: usage is recorded, nothing is
+/// retried or failed over (even when no delta ever committed the stream), and
+/// the credential's health sees a success.
+#[tokio::test]
+async fn a_schema_enforcement_failure_is_a_completed_billed_reply() {
+    use omni_ir::stream::StopReason;
+    let start = "event: message_start\ndata: {\"message\":{\"id\":\"m\",\"model\":\"claude-opus-5-6\",\"usage\":{\"input_tokens\":10}}}\n\n";
+    let end = "event: message_delta\ndata: {\"delta\":{\"stop_reason\":\"schema_enforcement_failed\",\"stop_details\":null},\"usage\":{\"output_tokens\":4}}\n\nevent: message_stop\ndata: {}\n\n";
+    let open = "event: content_block_start\ndata: {\"index\":0,\"content_block\":{\"type\":\"tool_use\",\"id\":\"t\",\"name\":\"get\",\"input\":{}}}\n\n";
+    let partial = "event: content_block_delta\ndata: {\"index\":0,\"delta\":{\"type\":\"input_json_delta\",\"partial_json\":\"{\\\"a\\\":\"}}\n\n";
+    let anthropic = |credentials: &[&str]| {
+        let f = fixture(credentials);
+        rusqlite::Connection::open(&f.path)
+            .expect("db")
+            .execute(
+                "UPDATE credentials SET provider='anthropic', provider_data='{}'",
+                [],
+            )
+            .expect("provider");
+        f
+    };
+    for (case, content, forwarded) in [
+        ("no content", String::new(), 2),
+        ("a block that never got a delta", open.to_owned(), 3),
+        ("a call cut short", format!("{open}{partial}"), 4),
+    ] {
+        let reply = || Reply::Http(200, vec![], vec![format!("{start}{content}{end}")]);
+
+        // A second credential and a second reply are there to be misused.
+        let f = anthropic(&["c0", "c1"]);
+        let h = harness(&f, vec![reply(), reply()]);
+        let mut d = dispatch(h.deps.clone(), req("claude-opus-5-6"));
+        let events = drain(&mut d).await;
+        assert_eq!(events.len(), forwarded, "{case}: {events:?}");
+        assert!(
+            matches!(
+                events.last(),
+                Some(StreamEvent::End {
+                    stop_reason: StopReason::SchemaEnforcementFailed,
+                    ..
+                })
+            ),
+            "{case}: {events:?}"
+        );
+        assert_eq!(h.script.calls(), 1, "{case}: resent");
+        let log = d.log.lock().expect("log").clone();
+        assert_eq!(
+            (log.status, log.error_code, log.attempts),
+            (200, None, 1),
+            "{case}"
+        );
+        assert_eq!((log.input_tokens, log.output_tokens), (10, 4), "{case}");
+        assert_eq!(log.cost_usd, (10.0 * 4.0 + 4.0 * 20.0) / 1e6, "{case}");
+        let snap = h.deps.holder.load();
+        for id in ["c0", "c1"] {
+            assert!(
+                snap.routing.health_of(id, "claude-opus-5-6").is_none(),
+                "{case}: {id} was penalised"
+            );
+        }
+        flush(h).await;
+
+        // It is a success to the breaker: it clears a failure on record.
+        let f = anthropic(&["c0"]);
+        let h = harness(&f, vec![Reply::Refused, reply()]);
+        for failures in [1, 0] {
+            let mut d = dispatch(h.deps.clone(), req("claude-opus-5-6"));
+            drain(&mut d).await;
+            let snap = h.deps.holder.load();
+            assert_eq!(
+                snap.routing
+                    .health_of("c0", "claude-opus-5-6")
+                    .map(|row| row.consecutive_failures),
+                Some(failures),
+                "{case}"
+            );
+        }
+        flush(h).await;
+    }
+}
+
 #[tokio::test]
 async fn a_healthy_stream_is_forwarded_and_begins_one_pending_row() {
     let f = fixture(&["c0"]);

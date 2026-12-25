@@ -250,6 +250,9 @@ checks every catalog key.
 - A cache breakpoint on the final mid-conversation system turn is retargeted or dropped
   (`anthropic/wire.rs`). Unpinned.
 - `pause_turn` is its own stop reason.
+- A `StopReason::cut_short` end is a billed 200, never a retry. The call a reply was cut inside (such
+  an end, an error, a disconnect) is never `done` on Responses, and is left out of buffered
+  Chat/Responses. Pins: `egress_vectors.rs` `*cut_inside*`, `omni-providers/tests/cut_calls.rs`.
 - Tool-result images/files never serialised into text: text files inlined, binaries via the wire's
   own carrier, else dropped (`tool_result_files.rs`).
 - Tool-name cloak on the Anthropic **OAuth** leg only, built per request (`ToolCloak::build`),

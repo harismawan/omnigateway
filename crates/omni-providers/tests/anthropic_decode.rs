@@ -1,4 +1,9 @@
-use omni_providers::{anthropic::decode::AnthropicDecoder, codec::StreamDecoder, sse::SseMessage};
+use omni_ir::stream::{StopReason, StreamEvent, Usage};
+use omni_providers::{
+    anthropic::decode::AnthropicDecoder,
+    codec::{Flow, StreamDecoder},
+    sse::SseMessage,
+};
 use std::collections::VecDeque;
 
 mod common;
@@ -74,4 +79,84 @@ fn deep_valid_events_are_not_silently_discarded() {
         decoder.message(&msg, &mut out).is_err(),
         "depth policy must be explicit"
     );
+}
+
+fn decode_stop(reason: &str) -> (Flow, VecDeque<StreamEvent>) {
+    let mut decoder = AnthropicDecoder::default();
+    let mut out = VecDeque::new();
+    let mut send = |event: &str, data: String| {
+        decoder
+            .message(
+                &SseMessage {
+                    event: event.into(),
+                    data,
+                },
+                &mut out,
+            )
+            .expect("decode")
+    };
+    send(
+        "message_start",
+        r#"{"message":{"id":"m","model":"x","usage":{"input_tokens":10}}}"#.into(),
+    );
+    let flow = send(
+        "message_delta",
+        format!(
+            r#"{{"delta":{{"stop_reason":"{reason}","stop_sequence":null,"stop_details":null}},"usage":{{"output_tokens":4}}}}"#
+        ),
+    );
+    if flow == Flow::Continue {
+        send("message_stop", "{}".into());
+    }
+    out.pop_front();
+    (flow, out)
+}
+
+#[test]
+fn a_documented_cut_is_a_billed_end_not_a_protocol_error() {
+    for (reason, stop_reason) in [
+        (
+            "schema_enforcement_failed",
+            StopReason::SchemaEnforcementFailed,
+        ),
+        (
+            "model_context_window_exceeded",
+            StopReason::ContextWindowExceeded,
+        ),
+    ] {
+        let (flow, out) = decode_stop(reason);
+        assert_eq!(flow, Flow::Continue);
+        assert_eq!(
+            out,
+            [StreamEvent::End {
+                stop_reason,
+                usage: Usage {
+                    input_tokens: 10.0,
+                    output_tokens: 4.0,
+                    ..Usage::default()
+                },
+                vendor: None,
+            }]
+        );
+    }
+}
+
+#[test]
+fn an_unknown_stop_reason_still_fails_visibly() {
+    for reason in [
+        "schema_enforcement",
+        "context_window_exceeded",
+        "a_later_reason",
+    ] {
+        let (flow, out) = decode_stop(reason);
+        assert_eq!(flow, Flow::Stop);
+        assert_eq!(
+            out,
+            [StreamEvent::Error {
+                code: omni_ir::error::ErrorCode::Upstream,
+                message: format!("unrecognized Anthropic stop reason \"{reason}\"").into(),
+                retryable: false,
+            }]
+        );
+    }
 }

@@ -145,6 +145,8 @@ omni-ir/src/request.rs :: fn vendor_bag(&self, name: &str) -> Option<&Map<String
 omni-ir/src/request.rs :: fn vendor_value(&self, name: &str) -> Option<&Value>	borrowed IR inspection; serialization helpers use deep::ser; IR owners have iterative field Drop
 omni-ir/src/stream.rs :: fn as_str(self) -> &'static str	iterative collector / safe clone and insert; StreamEvent and CollectedResponse release fields iteratively; raw Value return transfers drop obligation
 omni-ir/src/stream.rs :: fn collect(events: impl IntoIterator<Item = StreamEvent>) -> CollectedResponse	iterative collector / safe clone and insert; StreamEvent and CollectedResponse release fields iteratively; raw Value return transfers drop obligation
+omni-ir/src/stream.rs :: fn cut_short(self) -> bool	no JSON carrier
+omni-ir/src/stream.rs :: fn finished_content(&self) -> impl Iterator<Item = &CollectedBlock>	borrows collected blocks; moves and releases nothing
 omni-ir/src/stream.rs :: fn has_json_payload(&self) -> bool	iterative collector / safe clone and insert; StreamEvent and CollectedResponse release fields iteratively; raw Value return transfers drop obligation
 omni-ir/src/stream.rs :: fn number(v: f64) -> Value	iterative collector / safe clone and insert; StreamEvent and CollectedResponse release fields iteratively; raw Value return transfers drop obligation
 omni-ir/src/stream.rs :: fn prompt_tokens(usage: &Usage) -> f64	iterative collector / safe clone and insert; StreamEvent and CollectedResponse release fields iteratively; raw Value return transfers drop obligation
@@ -153,6 +155,7 @@ omni-ir/src/stream.rs :: fn to_value(&self) -> JsValue	lossless canonical event;
 omni-ir/src/stream.rs :: fn try_collect( events: impl IntoIterator<Item = StreamEvent>, ) -> Result<CollectedResponse, crate::error::GatewayError>	iterative collector / safe clone and insert; StreamEvent and CollectedResponse release fields iteratively; raw Value return transfers drop obligation
 omni-ir/src/stream.rs :: fn usage_from_prompt_total( prompt_tokens: f64, output_tokens: f64, cache_read_tokens: f64, cache_write_tokens: f64, ) -> Usage	iterative collector / safe clone and insert; StreamEvent and CollectedResponse release fields iteratively; raw Value return transfers drop obligation
 omni-ir/src/stream.rs :: fn usage_value(u: &Usage) -> JsValue	raw counts cloned with stack-safe JsValue ownership
+omni-ir/src/text.rs :: fn is_json(&self) -> bool	iterative validation; builds no value
 omni-ir/src/text.rs :: fn from_utf16(units: Vec<u16>) -> Self	scalar/string API; no arbitrary JSON ownership
 omni-ir/src/text.rs :: fn push(&mut self, other: &Self)	scalar/string API; no arbitrary JSON ownership
 omni-ir/src/text.rs :: fn write_json(&self, out: &mut String)	scalar/string API; no arbitrary JSON ownership

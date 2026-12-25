@@ -21,6 +21,8 @@ fn stop_reason(s: StopReason) -> &'static str {
         StopReason::ToolUse => "tool_use",
         StopReason::ContentFilter => "refusal",
         StopReason::PauseTurn => "pause_turn",
+        StopReason::SchemaEnforcementFailed => "schema_enforcement_failed",
+        StopReason::ContextWindowExceeded => "model_context_window_exceeded",
     }
 }
 

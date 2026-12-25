@@ -16,6 +16,7 @@ mod antigravity_wire;
 mod body_read_tripwire;
 mod custom_decode;
 mod custom_vectors;
+mod cut_calls;
 mod decoder_errors;
 mod grok_codec;
 mod grok_decode;

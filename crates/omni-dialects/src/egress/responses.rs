@@ -20,7 +20,9 @@ fn status(s: StopReason) -> (&'static str, Option<&'static str>) {
         | StopReason::ToolUse
         | StopReason::StopSequence
         | StopReason::PauseTurn => ("completed", None),
-        StopReason::MaxTokens => ("incomplete", Some("max_output_tokens")),
+        StopReason::MaxTokens
+        | StopReason::SchemaEnforcementFailed
+        | StopReason::ContextWindowExceeded => ("incomplete", Some("max_output_tokens")),
         StopReason::ContentFilter => ("incomplete", Some("content_filter")),
     }
 }
@@ -91,6 +93,7 @@ struct Item {
 }
 
 /// `customToolInput`: the program inside `{"input": "<program>"}`, else raw.
+/// Parses the whole call, so run it once per call, when the item closes.
 fn custom_tool_input(raw: &Text) -> Text {
     raw.with_json_source(|s| omni_ir::jsjson::parse_bounded(s, omni_ir::deep::depth_of(s)).ok())
         .and_then(|parsed| parsed.get("input").and_then(JsValue::as_text))
@@ -149,10 +152,11 @@ fn write_item(item: &Item, status: &str, out: &mut String) {
             } else {
                 r#","arguments":"#
             });
-            match (done, custom) {
-                (false, _) => out.push_str(r#""""#),
-                (true, false) => item.text.write_json(out),
-                (true, true) => custom_tool_input(&item.text).write_json(out),
+            // A custom call's text is its program by the time it is done.
+            if done {
+                item.text.write_json(out);
+            } else {
+                out.push_str(r#""""#);
             }
             out.push('}');
         }
@@ -209,6 +213,10 @@ pub struct ResponsesStream {
     output: String,
     next_output_index: u32,
     open: Option<Item>,
+    /// A call whose block ended with arguments that are not JSON: malformed,
+    /// absent, or cut off, which only the next event tells apart. Kept apart
+    /// from `open`, so to every delta its block is as closed as it was.
+    held: Option<Item>,
 }
 
 /// Frame fields after `type` and `sequence_number`, written by the caller.
@@ -273,6 +281,7 @@ impl ResponsesStream {
             output: String::new(),
             next_output_index: 0,
             open: None,
+            held: None,
         }
     }
 
@@ -397,10 +406,30 @@ impl ResponsesStream {
         });
     }
 
+    /// The reply stopped short of its end. Clients run a call on its
+    /// `output_item.done`, so one the reply was cut inside gets none, and no
+    /// place in the snapshot. Nor does an open native item: a server tool's
+    /// call, or a reasoning item still without its payload. What is left open
+    /// is text or reasoning, which closes as it stands.
+    fn drop_cut_call(&mut self) {
+        self.held = None;
+        self.open.take_if(|item| {
+            matches!(
+                item.kind,
+                Kind::FunctionCall | Kind::CustomToolCall | Kind::Native
+            )
+        });
+    }
+
+    /// Closes the held call or the open item; never both, since a block start
+    /// closes what is held before it opens another.
     fn close_current(&mut self, out: &mut String) {
-        let Some(item) = self.open.take() else {
+        let Some(mut item) = self.held.take().or_else(|| self.open.take()) else {
             return;
         };
+        if item.kind == Kind::CustomToolCall {
+            item.text = custom_tool_input(&item.text);
+        }
         let (id, oi) = (&item.id, item.output_index);
         match item.kind {
             Kind::Message => {
@@ -444,16 +473,16 @@ impl ResponsesStream {
                 });
             }
             Kind::CustomToolCall => {
-                let input = custom_tool_input(&item.text);
+                let input = &item.text;
                 self.frame("response.custom_tool_call_input.delta", out, |f| {
                     f.text("item_id", id)
                         .num("output_index", oi)
-                        .text("delta", &input);
+                        .text("delta", input);
                 });
                 self.frame("response.custom_tool_call_input.done", out, |f| {
                     f.text("item_id", id)
                         .num("output_index", oi)
-                        .text("input", &input);
+                        .text("input", input);
                 });
             }
             Kind::Native => {}
@@ -684,13 +713,24 @@ impl ResponsesStream {
                 }
             }
             StreamEvent::BlockEnd { index } => {
-                if self.open.as_ref().is_some_and(|o| o.ir_index == *index) {
+                let Some(item) = self.open.as_ref().filter(|o| o.ir_index == *index) else {
+                    return;
+                };
+                // Arguments are one JSON object and no strict prefix of one
+                // parses, so a call that parses is whole.
+                let call = matches!(item.kind, Kind::FunctionCall | Kind::CustomToolCall);
+                if call && !item.text.is_json() {
+                    self.held = self.open.take();
+                } else {
                     self.close_current(out);
                 }
             }
             StreamEvent::End {
                 stop_reason, usage, ..
             } => {
+                if stop_reason.cut_short() {
+                    self.drop_cut_call();
+                }
                 self.close_current(out);
                 let (status, reason) = status(*stop_reason);
                 self.terminated = true;
@@ -711,6 +751,7 @@ impl ResponsesStream {
                 self.snapshot_frame(name, status, extra, out);
             }
             StreamEvent::Error { code, message, .. } => {
+                self.drop_cut_call();
                 self.close_current(out);
                 self.terminated = true;
                 let code = error_type(*code).1;
@@ -722,6 +763,7 @@ impl ResponsesStream {
 
     pub fn finish(&mut self, out: &mut String) {
         if !self.terminated {
+            self.drop_cut_call();
             self.close_current(out);
             let extra = |out: &mut String| {
                 write_failure(
@@ -755,7 +797,7 @@ pub(crate) fn write_response(
     let rid = &render.request_id;
     let mut s = ResponsesStream::new(render.clone());
     s.model.clone_from(&collected.model);
-    for (i, block) in collected.content.iter().enumerate() {
+    for (i, block) in collected.finished_content().enumerate() {
         let oi = u32::try_from(i).unwrap_or(u32::MAX);
         let empty = Text::default();
         let item = |kind, id: Text, text: Text, tool_name: &Text, call_id: &Text| Item {
@@ -796,7 +838,12 @@ pub(crate) fn write_response(
                         Kind::FunctionCall
                     },
                     id.surrounded(if custom { "ctc_" } else { "fc_" }, ""),
-                    omni_ir::jsjson::render(input).into(),
+                    // A custom call's program, as `custom_tool_input` reads it.
+                    input
+                        .get("input")
+                        .filter(|_| custom)
+                        .and_then(JsValue::as_text)
+                        .unwrap_or_else(|| omni_ir::jsjson::render(input).into()),
                     name,
                     id,
                 )

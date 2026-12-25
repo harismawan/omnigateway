@@ -1,5 +1,5 @@
 {
-  "source": "Claude Code 2.1.348 (npm @anthropic-ai/claude-code-linux-x64, published 2026-12-15T17:10:04Z), local captures on 2026-12-16 with scripts/capture/claude: interactive TUI, synthetic claude.ai login (OAuth leg) and synthetic API key (API-key leg), _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1 so the client sends its api.anthropic.com shape to the local recorder (and once against api.anthropic.com itself, DNS pointed at a TLS recorder), network namespace with loopback only. Turns: first prompt \"say hi\", a second prompt \"now say bye\", and a prompt \"read note.txt\" answered with one Read tool call. `claude auth login --claudeai` with a synthetic code, and a token refresh, against the TLS recorder. 2.1.333 captured beside it the same way: every request identical in what the gateway presents but for the version and its cc_version suffix (local first-party runs also added cc_entrypoint inside notReproduced metadata.user_id). Header names in wire order and casing; ids, tokens, prompts, tools and paths removed. notSent holds captured headers the gateway deliberately omits.",
+  "source": "Claude Code 2.1.358 (npm @anthropic-ai/claude-code-linux-x64, published 2026-12-24T03:50:47Z), local captures on 2026-12-24 with scripts/capture/claude: interactive TUI, synthetic claude.ai login (OAuth leg) and synthetic API key (API-key leg), _CLAUDE_CODE_ASSUME_FIRST_PARTY_BASE_URL=1 so the client sends its api.anthropic.com shape to the local recorder (and once against api.anthropic.com itself, DNS pointed at a TLS recorder), network namespace with loopback only. Turns: first prompt \"say hi\", a second prompt \"now say bye\", and a prompt \"read note.txt\" answered with one Read tool call. `claude auth login --claudeai` with a synthetic code, and a token refresh, against the TLS recorder. 2.1.348 captured beside it the same way: every request identical in what the gateway presents but for the version and its cc_version suffix (the client's own default model, system prompt and context message text, some tool schemas and descriptions, and safeguards classifier facts moved; none is synthesized here). Header names in wire order and casing; ids, tokens, prompts, tools and paths removed. notSent holds captured headers the gateway deliberately omits.",
   "requestLine": "POST /v1/messages?beta=true HTTP/1.1",
   "headerNames": [
     "Accept",
@@ -34,7 +34,7 @@
   "headerValues": {
     "Accept": "application/json",
     "Content-Type": "application/json",
-    "User-Agent": "claude-cli/2.1.348 (external, cli)",
+    "User-Agent": "claude-cli/2.1.358 (external, cli)",
     "X-Stainless-Lang": "js",
     "X-Stainless-Package-Version": "0.128.0",
     "X-Stainless-Retry-Count": "0",
@@ -73,9 +73,9 @@
     "stream"
   ],
   "firstUserText": "say hi",
-  "billing": "x-anthropic-billing-header: cc_version=2.1.348.3be; cc_entrypoint=cli; cch=<5 hex>; cc_prompt_id=<prompt uuid>; cc_turn_origin=human; cc_prompt_index=1; cc_turn_index=1;",
-  "toolLoopBilling": "x-anthropic-billing-header: cc_version=2.1.348.719; cc_entrypoint=cli; cch=<5 hex>; cc_prev_req=<request-id of the reply before>; cc_prompt_id=<the same prompt uuid>; cc_turn_origin=human; cc_prompt_index=1; cc_turn_index=1;",
-  "secondPromptBilling": "x-anthropic-billing-header: cc_version=2.1.348.3be; cc_entrypoint=cli; cch=<5 hex>; cc_prev_req=<request-id of the reply before>; cc_prompt_id=<new prompt uuid>; cc_turn_origin=human; cc_prompt_index=2; cc_turn_index=2;",
+  "billing": "x-anthropic-billing-header: cc_version=2.1.358.456; cc_entrypoint=cli; cch=<5 hex>; cc_prompt_id=<prompt uuid>; cc_turn_origin=human; cc_prompt_index=1; cc_turn_index=1;",
+  "toolLoopBilling": "x-anthropic-billing-header: cc_version=2.1.358.81b; cc_entrypoint=cli; cch=<5 hex>; cc_prev_req=<request-id of the reply before>; cc_prompt_id=<the same prompt uuid>; cc_turn_origin=human; cc_prompt_index=1; cc_turn_index=1;",
+  "secondPromptBilling": "x-anthropic-billing-header: cc_version=2.1.358.456; cc_entrypoint=cli; cch=<5 hex>; cc_prev_req=<request-id of the reply before>; cc_prompt_id=<new prompt uuid>; cc_turn_origin=human; cc_prompt_index=2; cc_turn_index=2;",
   "notReproduced": {
     "cc_prev_req": "the server's request-id of the previous reply; the codec is pure and keeps no response state",
     "metadata.user_id": "{\"device_id\":<64 hex>,\"account_uuid\":<uuid or empty>,\"session_id\":<the X-Claude-Code-Session-Id>[,\"cc_entrypoint\":\"cli\"]}; forwarded only when the client sends one",

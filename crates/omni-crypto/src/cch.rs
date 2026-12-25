@@ -11,13 +11,12 @@
 //! vectors were then moved to 2.1.333 bodies (`cc_version=2.1.333.8f9`, so
 //! the tokens changed) and re-recorded from that runtime (`tests/data/cch.json`,
 //! provenance in its `source`), and every 2.1.333 TUI capture reproduces.
-//! Checked again against the 2.1.348 binary (2026-12-16): the seed immediates
-//! are unchanged and all 11 captured 2.1.348 `/v1/messages` bodies (OAuth,
-//! tool loop, API-key, and direct `api.anthropic.com`) reproduce byte for
-//! byte; 2.1.348's runtime ignores `--preload` in `BUN_OPTIONS`, so the 39
-//! synthetic oracle vectors in `tests/data/cch.json` remain those recorded
-//! from the 2.1.333 runtime. The
-//! runtime:
+//! The 2.1.348 binary ignores `--preload` in `BUN_OPTIONS` (not retried on
+//! 2.1.358), so the vectors remain those of the 2.1.333 runtime and a release
+//! is checked through its captures. Last checked against 2.1.358 (2026-12-24):
+//! the seed immediates are unchanged and all 11 captured `/v1/messages` bodies
+//! (OAuth, tool loop, API-key, and direct `api.anthropic.com`) reproduce byte
+//! for byte. The runtime:
 //!
 //! 1. signs only a request whose URL contains `/v1/messages` and that carries
 //!    `anthropic-version` (the codec sends both);
@@ -56,18 +55,18 @@ use std::{collections::BTreeMap, sync::OnceLock};
 
 /// xxHash64 seed of the `cch` token, from the 2.1.332 runtime's state
 /// initialisation (`v3 = seed`; `v2 = seed + PRIME64_2` is the immediate
-/// `0x101840560aff1db7` beside it); both immediates occur once each in 2.1.348 too.
+/// `0x101840560aff1db7` beside it); both immediates occur once each in 2.1.358 too.
 pub const CCH_SEED: u64 = 0x4d65_9218_e32a_3268;
 const CCH_MASK: u64 = 0xf_ffff;
 pub const CCH_PLACEHOLDER: &str = "00000";
-/// Salt of the `cc_version` suffix. Read again from the 2.1.348 binary
-/// (2026-12-16) and checked against its capture: `"say hi"` gives `3be`,
-/// `"read note.txt"` gives `719`.
+/// Salt of the `cc_version` suffix. Read again from the 2.1.358 binary
+/// (2026-12-24) and checked against its capture: `"say hi"` gives `456`,
+/// `"read note.txt"` gives `81b`.
 const CCV_SALT: &str = "59cf53e54c78";
 /// `ANTHROPIC_CLI_VERSION` without an `OMNI_ANTHROPIC_CLI_VERSION` override:
 /// the Claude Code release the Anthropic profile presents as. The profile's
 /// User-Agent reads this same constant.
-pub const DEFAULT_CLI_VERSION: &str = "2.1.348";
+pub const DEFAULT_CLI_VERSION: &str = "2.1.358";
 pub const BILLING_PREFIX: &str = "x-anthropic-billing-header:";
 
 const SYSTEM_KEY: &[u8] = b"\"system\":[";

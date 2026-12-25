@@ -28,6 +28,56 @@ After deploying this version, start a **new Claude Code session** and check
 classifier calls instead; these remain billed as token usage. See
 [Anthropic's notice guide](https://code.claude.com/docs/en/auto-mode-classifier-billing).
 
+## Claude `schema_enforcement_failed`
+
+Claude Opus 5.6 and Sonnet 5.6 can end a structured-output or strict-tool reply
+with the stop reason `schema_enforcement_failed`: the output did not satisfy the
+schema. It is a completed, billed 200, logged as a success. The content may be
+empty or cut short, so the client must discard it. **The gateway does not
+resend the request**, fail over or penalise the credential; resending is the
+client's choice, and is billed again.
+
+| Client API | What it sees |
+|---|---|
+| Anthropic Messages | `stop_reason: "schema_enforcement_failed"` |
+| Chat Completions | `finish_reason: "length"`, as Anthropic's own OpenAI-compatible endpoint |
+| Responses | `status: "incomplete"`, `incomplete_details.reason: "max_output_tokens"` |
+
+**Run none of the reply's tool calls**, including ones that completed before the
+failure; how a cut call looks to each client is in the next section. A Responses
+client that runs calls as each `output_item.done` arrives may already have run an
+earlier one. A guardrail classifier reply that ends this way never admits.
+
+## Replies cut off inside a tool call
+
+A reply can stop in the middle of a tool call's arguments: at the output limit,
+at the context window (Claude's `model_context_window_exceeded`, which Chat sees
+as `length` and Responses as `max_output_tokens`), at a stop sequence, at a
+refusal or content filter, at an upstream error or at a disconnect. When the
+upstream reports it, the gateway does not present such a call as one to run:
+
+| Client API | Streaming | Buffered |
+|---|---|---|
+| Responses | no `output_item.done`, absent from the final `output` | left out |
+| Chat Completions | the fragments were already sent: check `finish_reason` first | left out |
+| Anthropic Messages | passed through as received: check `stop_reason` first | kept, with `{}` for unfinished input (left out under `schema_enforcement_failed` if it never ended): check `stop_reason` first |
+
+Calls that were complete before the cut are delivered as usual, with one
+exception: a last call that takes no arguments and was sent with none looks the
+same as one cut before its first argument, so Responses and buffered Chat leave
+it out.
+
+Two cut calls are not recognised, and reach the client as finished ones:
+
+- **A stop sequence on any provider but Anthropic.** The others report it as an
+  ordinary `stop`.
+- **An earlier parallel call.** Only the last call started is checked.
+
+An SDK helper that rebuilds a Responses reply from the stream may still list the
+cut call, as `in_progress`; do not run it. Anthropic's own buffered replies leave out a
+`strict` call that was cut, where the gateway keeps it. If replies often end this
+way, raise the request's or the target's output limit.
+
 ## OpenAI OAuth (ChatGPT) presents as Codex
 
 **An OpenAI OAuth (ChatGPT) target presents itself as Codex, and answers like
