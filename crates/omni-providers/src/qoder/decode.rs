@@ -121,8 +121,18 @@ impl QoderDecoder {
         if let Some((_, i)) = self.open.take() {
             out.push_back(StreamEvent::BlockEnd { index: i });
         }
-        for (_, tool) in &self.tools {
+        // A reply is cut inside its last call. That one's arguments go out as
+        // they stand, so that the client side can tell it was cut: `{}` would
+        // make it look whole, and an error would lose a truncated reply. An
+        // earlier call is held to the same rules as in a finished reply, since
+        // the block after it presents it as complete.
+        let last = self.tools.len().saturating_sub(1);
+        for (at, (_, tool)) in self.tools.iter().enumerate() {
+            let cut = at == last && self.stop_reason.cut_short();
             if tool.id.is_empty() || tool.name.is_empty() {
+                if cut {
+                    continue;
+                }
                 return Err(fail(
                     ErrorCode::Upstream,
                     "Qoder tool call missing identity",
@@ -130,7 +140,7 @@ impl QoderDecoder {
             }
             let index = self.next;
             self.next += 1;
-            let arguments = if tool.arguments.is_empty() {
+            let arguments = if tool.arguments.is_empty() && !cut {
                 Text::from("{}")
             } else {
                 tool.arguments.clone()
@@ -141,9 +151,13 @@ impl QoderDecoder {
             let depth = omni_ir::deep::depth_of(&text);
             let parsed = if depth > omni_ir::deep::MAX_DEPTH {
                 Err(())
+            } else if cut {
+                Ok(())
             } else {
                 omni_ir::deep::scope_for_bound(depth, |_| {
-                    jsjson::parse_bounded(&text, depth).map_err(|_| ())
+                    jsjson::parse_bounded(&text, depth)
+                        .map(|_| ())
+                        .map_err(|_| ())
                 })
             };
             if parsed.is_err() {
@@ -156,10 +170,12 @@ impl QoderDecoder {
                     name: tool.name.clone(),
                 },
             });
-            out.push_back(StreamEvent::BlockDelta {
-                index,
-                delta: Delta::ToolJson { partial: arguments },
-            });
+            if !arguments.is_empty() {
+                out.push_back(StreamEvent::BlockDelta {
+                    index,
+                    delta: Delta::ToolJson { partial: arguments },
+                });
+            }
             out.push_back(StreamEvent::BlockEnd { index });
         }
         out.push_back(StreamEvent::End {

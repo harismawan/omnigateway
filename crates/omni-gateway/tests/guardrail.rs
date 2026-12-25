@@ -125,3 +125,46 @@ async fn allow_and_deny_are_cached_and_independently_logged() {
         );
     }
 }
+
+/// A verdict word in a reply that was cut short is not a verdict: refused, and
+/// not cached. `end_turn` is the control.
+#[tokio::test]
+async fn an_allow_from_a_reply_cut_short_does_not_admit() {
+    omni_gateway::runtime::clock::init_request_ids().expect("RNG");
+    for (stop, admitted, calls) in [
+        ("schema_enforcement_failed", false, 2),
+        ("model_context_window_exceeded", false, 2),
+        ("max_tokens", false, 2),
+        ("end_turn", true, 1),
+    ] {
+        let f = fixture(&["c0"]);
+        set_setting(&f.path, "guardrailModel", "\"claude-opus-5-6\"");
+        rusqlite::Connection::open(&f.path)
+            .expect("db")
+            .execute(
+                "UPDATE credentials SET provider='anthropic', provider_data='{}'",
+                [],
+            )
+            .expect("provider");
+        let body = format!(
+            "event: message_start\ndata: {{\"message\":{{\"id\":\"m\",\"model\":\"claude-opus-5-6\"}}}}\n\nevent: content_block_start\ndata: {{\"index\":0,\"content_block\":{{\"type\":\"text\",\"text\":\"\"}}}}\n\nevent: content_block_delta\ndata: {{\"index\":0,\"delta\":{{\"type\":\"text_delta\",\"text\":\"ALLOW\"}}}}\n\nevent: content_block_stop\ndata: {{\"index\":0}}\n\nevent: message_delta\ndata: {{\"delta\":{{\"stop_reason\":\"{stop}\"}}}}\n\nevent: message_stop\ndata: {{}}\n\n"
+        );
+        let reply = || Reply::Http(200, vec![], vec![body.clone()]);
+        let h = harness(&f, vec![reply(), reply()]);
+        let req = Request {
+            request: chat("m1", false),
+            request_id: "parent".into(),
+            api_key_id: Some("cut-short-key".into()),
+            route_started_at: 1000,
+        };
+        for _ in 0..2 {
+            let policy = format!("cut-short-policy-{stop}");
+            let (refusal, notes) = judge(h.deps.clone(), &req, &policy, None).await;
+            assert_eq!(refusal.is_none(), admitted, "{stop}");
+            let note = if admitted { "allowed" } else { "unavailable" };
+            assert_eq!(notes, [format!("guardrail:{note}")], "{stop}");
+        }
+        assert_eq!(h.script.calls(), calls, "{stop}");
+        h.writer.close().await.expect("close");
+    }
+}

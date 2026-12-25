@@ -289,6 +289,8 @@ impl AnthropicDecoder {
                         Some("tool_use") => StopReason::ToolUse,
                         Some("refusal") => StopReason::ContentFilter,
                         Some("pause_turn") => StopReason::PauseTurn,
+                        Some("schema_enforcement_failed") => StopReason::SchemaEnforcementFailed,
+                        Some("model_context_window_exceeded") => StopReason::ContextWindowExceeded,
                         _ => {
                             return Ok(protocol(
                                 out,

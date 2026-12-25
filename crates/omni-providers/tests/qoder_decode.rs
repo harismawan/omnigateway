@@ -373,3 +373,136 @@ fn error_presence_short_circuits_before_code_coercion() {
     let err = drive(&[frame(json!({"code": {"toString": 1}}))]).expect_err("coercion must throw");
     assert!(matches!(err, DecodeError::Throw(_)), "{err:?}");
 }
+
+fn tool_reply(function: Value, reason: &str) -> Vec<String> {
+    vec![
+        frame(json!({"choices": [{
+            "delta": {"tool_calls": [
+                {"index": 0, "id": "a", "function": {"name": "one", "arguments": "{}"}},
+                {"index": 1, "id": "b", "function": function}
+            ]},
+            "finish_reason": reason
+        }]})),
+        DONE.into(),
+    ]
+}
+
+/// A truncated reply sends its last call's arguments as they stand, so the
+/// client side can tell it was cut: neither completed to `{}` nor refused.
+#[test]
+fn a_cut_reply_forwards_unfinished_arguments_as_they_are() {
+    for (reason, stop) in [
+        ("length", StopReason::MaxTokens),
+        ("content_filter", StopReason::ContentFilter),
+    ] {
+        for arguments in ["", "{\"city\":"] {
+            let events = drive(&tool_reply(
+                json!({"name": "two", "arguments": arguments}),
+                reason,
+            ))
+            .expect("a truncated reply is not an upstream error");
+            let sent: Vec<&StreamEvent> = events
+                .iter()
+                .filter(|e| matches!(e, StreamEvent::BlockDelta { index: 1, .. }))
+                .collect();
+            let want = StreamEvent::BlockDelta {
+                index: 1,
+                delta: Delta::ToolJson {
+                    partial: arguments.into(),
+                },
+            };
+            if arguments.is_empty() {
+                assert!(sent.is_empty(), "{sent:?}");
+            } else {
+                assert_eq!(sent, [&want]);
+            }
+            assert!(events.contains(&StreamEvent::BlockEnd { index: 1 }));
+            assert_eq!(events.last(), Some(&end(stop, usage(0.0, 0.0, 0.0, 0.0))));
+        }
+        // Cut before the call was even named: there is no call to send.
+        let events = drive(&tool_reply(json!({}), reason)).expect("truncated");
+        assert!(events.contains(&StreamEvent::BlockEnd { index: 0 }));
+        assert!(
+            !events
+                .iter()
+                .any(|e| matches!(e, StreamEvent::BlockStart { index: 1, .. }))
+        );
+        assert_eq!(events.last(), Some(&end(stop, usage(0.0, 0.0, 0.0, 0.0))));
+    }
+}
+
+/// Only the last call can be the one that was cut: the block after an earlier
+/// one presents it as complete, so it is still completed or refused.
+#[test]
+fn a_cut_reply_holds_its_earlier_calls_to_the_finished_rules() {
+    let two = |first: serde_json::Value| {
+        [
+            frame(json!({"id": "x", "choices": [{
+                "delta": {"tool_calls": [
+                    {"index": 0, "id": "a", "function": first},
+                    {"index": 1, "id": "b", "function": {"name": "two", "arguments": "{\"c\":"}}
+                ]},
+                "finish_reason": "length"
+            }]})),
+            DONE.into(),
+        ]
+    };
+    let events = drive(&two(json!({"name": "one"}))).expect("no arguments");
+    for (index, partial) in [(0, "{}"), (1, "{\"c\":")] {
+        assert!(events.contains(&StreamEvent::BlockDelta {
+            index,
+            delta: Delta::ToolJson {
+                partial: partial.into()
+            },
+        }));
+    }
+    for (first, message) in [
+        (
+            json!({"name": "one", "arguments": "{\"input\":\"rm -rf /tmp/a"}),
+            "Malformed Qoder tool arguments",
+        ),
+        (json!({}), "Qoder tool call missing identity"),
+    ] {
+        gateway(
+            drive(&two(first)).expect_err("an earlier call"),
+            ErrorCode::Upstream,
+            message,
+        );
+    }
+}
+
+#[test]
+fn a_finished_reply_still_completes_empty_arguments_and_refuses_bad_ones() {
+    let events = drive(&tool_reply(json!({"name": "two"}), "tool_calls")).expect("no arguments");
+    assert!(events.contains(&StreamEvent::BlockDelta {
+        index: 1,
+        delta: Delta::ToolJson {
+            partial: "{}".into()
+        },
+    }));
+    gateway(
+        drive(&tool_reply(
+            json!({"name": "two", "arguments": "{\"city\":"}),
+            "tool_calls",
+        ))
+        .expect_err("malformed"),
+        ErrorCode::Upstream,
+        "Malformed Qoder tool arguments",
+    );
+    gateway(
+        drive(&tool_reply(json!({}), "tool_calls")).expect_err("unnamed"),
+        ErrorCode::Upstream,
+        "Qoder tool call missing identity",
+    );
+    // Hostile nesting is refused however the reply ends.
+    let deep = "[".repeat(40_001);
+    gateway(
+        drive(&tool_reply(
+            json!({"name": "two", "arguments": deep}),
+            "length",
+        ))
+        .expect_err("too deep"),
+        ErrorCode::Upstream,
+        "Malformed Qoder tool arguments",
+    );
+}

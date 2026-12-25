@@ -250,9 +250,33 @@ own.
 | `blockStart{toolUse}`, name in `customToolNames` | `response.output_item.added` (`custom_tool_call`) |
 | `blockDelta{toolJson}`, same | buffered, then `response.custom_tool_call_input.delta` and `.done` **at close only** |
 | `blockStart` / `blockDelta` for `providerNative` owned by openai | replayed as its own item, verbatim |
-| `blockEnd` | the matching `…_text.done`, `…_part.done`, `output_item.done` |
-| `end` | `response.completed` or `response.incomplete`, then `data: [DONE]` |
-| `error` | `response.failed` carrying `response.error{code, message}` |
+| `blockEnd` | the matching `…_text.done`, `…_part.done`, `output_item.done`; a call whose arguments are not JSON waits for the next event (below) |
+| `end` | what is still open or waiting is closed, or dropped if the reply was cut short; `response.completed` or `response.incomplete`, then `data: [DONE]` |
+| `error`, or no `end` at all | a call still open or waiting is dropped; `response.failed` carrying `response.error{code, message}` |
+
+**A call the reply was cut inside is never reported as done** (added 2026-12-24). Clients run a call
+on `output_item.done`, and a custom tool would be handed a raw fragment such as
+`{"input":"rm -rf /tmp/a`. `StopReason::cut_short` (`omni-ir`) is the one rule for which reasons cut
+a reply short: `maxTokens`, `stopSequence` (it can match inside a call's arguments; the reply still
+reads as `completed`), `contentFilter`, `schemaEnforcementFailed`, `contextWindowExceeded`. An
+upstream error and a stream that just ends count the same. `blockEnd` proves nothing here: it
+usually arrives before the reason, and several decoders synthesize it. The arguments do: they are one
+JSON object, no strict prefix of which parses. So at `blockEnd` a function or custom call
+
+- whose arguments parse is closed at once;
+- whose arguments are empty or do not parse is held. A following `blockStart` or a normal `end`
+  closes it unchanged, since a no-argument call and a model's own malformed JSON must reach the
+  client; a cut drops it.
+
+A call with no `blockEnd` at a cut is dropped whether or not it parses, and so is an open native item
+(a server tool's call, or a reasoning item that never got its payload). Dropped means no `…done`, no `output_item.done` and no place in the final
+snapshot; its `output_item.added` and argument deltas have already been sent. Open text and reasoning
+close as they stand. A buffered body leaves the same call out (`CollectedResponse::finished_content`),
+as does Chat's; Anthropic's carries it with `{}`, for the client to judge by `stop_reason`, except
+under `schemaEnforcementFailed`, which leaves out an unended one. Anthropic's own API leaves out a
+`strict` call that fails its schema at every early stop; the gateway does not reproduce that.
+
+Interleaved parallel calls are the known gap: only the block started last can be recognised as cut.
 
 A custom tool's input is buffered and emitted whole, never streamed: the IR carries it as
 `{"input": "<program>"}`, and streaming those JSON fragments would show the client the envelope
@@ -308,6 +332,13 @@ in particular, the gateway's own cost arithmetic must keep using `Usage`, not th
 | `maxTokens` | `status: "incomplete"`, `incomplete_details.reason: "max_output_tokens"` |
 | `contentFilter` | `status: "incomplete"`, `incomplete_details.reason: "content_filter"` |
 | `pauseTurn` | `status: "completed"` |
+| `schemaEnforcementFailed` | `status: "incomplete"`, `incomplete_details.reason: "max_output_tokens"` |
+| `contextWindowExceeded` | `status: "incomplete"`, `incomplete_details.reason: "max_output_tokens"` |
+
+`schemaEnforcementFailed` (Anthropic's `schema_enforcement_failed`, added 2026-12-24) takes the
+reading Anthropic's own OpenAI-compatible endpoint gives it, `finish_reason: "length"`: the output
+stopped before it was usable. `contextWindowExceeded` (Anthropic's `model_context_window_exceeded`,
+same date) is a truncation at the context window instead of the output limit.
 
 `pauseTurn` flattens to `completed`, which is what the chat surface already does with it
 (`egress/openai.ts:30-34` renders `"stop"`), and it carries the same comment for the same reason. Two
@@ -342,6 +373,8 @@ same reading in two dialects, not two readings — and the full tables are paral
 | `maxTokens` | `length` | `incomplete` + `max_output_tokens` |
 | `contentFilter` | `content_filter` | `incomplete` + `content_filter` |
 | `pauseTurn` | `stop` | `completed` |
+| `schemaEnforcementFailed` | `length` | `incomplete` + `max_output_tokens` |
+| `contextWindowExceeded` | `length` | `incomplete` + `max_output_tokens` |
 
 So there is nothing to align, and aligning the *spellings* would be the error: a Responses client
 reading `finish_reason` or a chat client reading `status` is a client that has been handed the wrong

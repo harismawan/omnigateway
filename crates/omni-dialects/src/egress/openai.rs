@@ -15,7 +15,11 @@ use super::{Obj, begin_frame, end_frame, js_max0, js_string, reported};
 fn finish_reason(s: StopReason) -> &'static str {
     match s {
         StopReason::EndTurn | StopReason::StopSequence | StopReason::PauseTurn => "stop",
-        StopReason::MaxTokens => "length",
+        // `length` for a schema failure is what Anthropic's own
+        // OpenAI-compatible endpoint reports.
+        StopReason::MaxTokens
+        | StopReason::SchemaEnforcementFailed
+        | StopReason::ContextWindowExceeded => "length",
         StopReason::ToolUse => "tool_calls",
         StopReason::ContentFilter => "content_filter",
     }
@@ -218,7 +222,7 @@ pub fn response(collected: &CollectedResponse, request_id: &str, created: i64) -
     let mut text = Text::default();
     let mut reasoning = Text::default();
     let mut tool_calls = Vec::new();
-    for b in &collected.content {
+    for b in collected.finished_content() {
         match b {
             CollectedBlock::Text { text: t, .. } => text.push(t),
             CollectedBlock::Thinking { text: t, .. } => reasoning.push(t),

@@ -120,6 +120,12 @@ impl Text {
         text
     }
 
+    /// Whether `JSON.parse` accepts the text. Builds nothing, and is iterative
+    /// at any nesting.
+    pub fn is_json(&self) -> bool {
+        self.with_json_source(|source| crate::jsc_json::parse_error(source).is_none())
+    }
+
     /// Ordinary Rust JSON APIs require UTF-8. For a lossless JSON boundary,
     /// use `write_json` instead, including when a fragment is itself JSON.
     pub fn with_json_source<R>(&self, f: impl FnOnce(&str) -> R) -> R {

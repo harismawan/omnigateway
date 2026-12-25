@@ -21,9 +21,29 @@ pub enum StopReason {
     StopSequence,
     ContentFilter,
     PauseTurn,
+    /// The upstream ended the reply because its output did not satisfy the
+    /// declared schema: a billed 200 whose content is not to be used.
+    SchemaEnforcementFailed,
+    /// The reply filled the model's context window.
+    ContextWindowExceeded,
 }
 
 impl StopReason {
+    /// The reply stopped before the model was done with it, so a call it was
+    /// inside is not one to run. A stop sequence can match inside a call's
+    /// arguments. One rule for every surface; exhaustive, so a new reason has
+    /// to be placed.
+    pub fn cut_short(self) -> bool {
+        match self {
+            StopReason::MaxTokens
+            | StopReason::StopSequence
+            | StopReason::ContentFilter
+            | StopReason::SchemaEnforcementFailed
+            | StopReason::ContextWindowExceeded => true,
+            StopReason::EndTurn | StopReason::ToolUse | StopReason::PauseTurn => false,
+        }
+    }
+
     pub fn as_str(self) -> &'static str {
         match self {
             StopReason::EndTurn => "endTurn",
@@ -32,6 +52,8 @@ impl StopReason {
             StopReason::StopSequence => "stopSequence",
             StopReason::ContentFilter => "contentFilter",
             StopReason::PauseTurn => "pauseTurn",
+            StopReason::SchemaEnforcementFailed => "schemaEnforcementFailed",
+            StopReason::ContextWindowExceeded => "contextWindowExceeded",
         }
     }
 }
@@ -449,6 +471,16 @@ pub struct CollectedResponse {
     pub stop_reason: StopReason,
     pub usage: Usage,
     pub vendor: Option<Map<String, Value>>,
+    /// Where in `content` the call the reply was cut inside sits.
+    cut: Option<usize>,
+}
+impl CollectedResponse {
+    /// `content` without the call the reply was cut inside, for a dialect
+    /// whose buffered body cannot say that a call is incomplete.
+    pub fn finished_content(&self) -> impl Iterator<Item = &CollectedBlock> {
+        let blocks = self.content.iter().enumerate();
+        blocks.filter_map(|(at, block)| (Some(at) != self.cut).then_some(block))
+    }
 }
 impl Drop for CollectedResponse {
     fn drop(&mut self) {
@@ -466,6 +498,7 @@ impl Clone for CollectedResponse {
             stop_reason: self.stop_reason,
             usage: self.usage.clone(),
             vendor: self.vendor.as_ref().map(crate::deep::clone_map),
+            cut: self.cut,
         }
     }
 }
@@ -506,6 +539,7 @@ enum Accum {
         id: Text,
         name: Text,
         json: Text,
+        ended: bool,
     },
     ProviderNative {
         provider: ProviderId,
@@ -513,6 +547,7 @@ enum Accum {
         data: JsValue,
         json: Text,
         merges: Vec<JsValue>,
+        ended: bool,
     },
 }
 
@@ -534,6 +569,7 @@ pub fn try_collect(
     let mut vendor = None;
     let mut usage = Usage::default();
     let mut blocks: BTreeMap<u32, Accum> = BTreeMap::new();
+    let mut last_started = None;
 
     for mut ev in events {
         match &mut ev {
@@ -547,6 +583,7 @@ pub fn try_collect(
                         id: std::mem::take(id),
                         name: std::mem::take(name),
                         json: Text::default(),
+                        ended: false,
                     },
                     ContentBlockStart::Thinking { .. } => Accum::Thinking {
                         text: Text::default(),
@@ -562,6 +599,7 @@ pub fn try_collect(
                         data: std::mem::replace(data, JsValue::Null),
                         json: Text::default(),
                         merges: Vec::new(),
+                        ended: false,
                     },
                     ContentBlockStart::Text => Accum::Text {
                         text: Text::default(),
@@ -569,6 +607,7 @@ pub fn try_collect(
                     },
                 };
                 blocks.insert(*index, acc);
+                last_started = Some(*index);
             }
             StreamEvent::BlockDelta { index, delta } => {
                 let Some(acc) = blocks.get_mut(index) else {
@@ -627,31 +666,68 @@ pub fn try_collect(
                 }
                 vendor = v.take();
             }
-            StreamEvent::BlockEnd { .. } | StreamEvent::Error { .. } => {}
+            StreamEvent::BlockEnd { index } => {
+                if let Some(Accum::ToolUse { ended, .. } | Accum::ProviderNative { ended, .. }) =
+                    blocks.get_mut(index)
+                {
+                    *ended = true;
+                }
+            }
+            StreamEvent::Error { .. } => {}
         }
     }
 
+    // A strict call that failed its schema never ends, and the upstream's own
+    // buffered reply leaves it out; its partial arguments are not even read.
+    // A server tool's call is a native block, and is cut the same way.
+    if stop_reason == StopReason::SchemaEnforcementFailed {
+        blocks.retain(|_, acc| {
+            !matches!(
+                acc,
+                Accum::ToolUse { ended: false, .. } | Accum::ProviderNative { ended: false, .. }
+            )
+        });
+    }
+    // Only the block started last can be the one a reply was cut inside.
+    let last_started = last_started.filter(|_| stop_reason.cut_short());
+    let mut cut = None;
     let content = blocks
-        .into_values()
-        .map(|acc| match acc {
+        .into_iter()
+        .enumerate()
+        .map(|(at, (index, acc))| match acc {
             Accum::Text { text, citations } => CollectedBlock::Text { text, citations },
             Accum::Thinking { text, signature } => CollectedBlock::Thinking { text, signature },
-            Accum::ToolUse { id, name, json } => CollectedBlock::ToolUse {
+            Accum::ToolUse {
                 id,
                 name,
-                input: parse_tool_json(&json, &mut depth_error),
-            },
+                json,
+                ended,
+            } => {
+                let input = parse_tool_json(&json, &mut depth_error);
+                if last_started == Some(index) && !(ended && input.is_some()) {
+                    cut = Some(at);
+                }
+                CollectedBlock::ToolUse {
+                    id,
+                    name,
+                    input: input.unwrap_or_else(empty_object),
+                }
+            }
             Accum::ProviderNative {
                 provider,
                 block_type,
                 mut data,
                 json,
                 merges,
+                ended,
             } => {
+                if last_started == Some(index) && !ended {
+                    cut = Some(at);
+                }
                 if !json.is_empty() {
                     data.put(
                         "input".encode_utf16().collect(),
-                        parse_tool_json(&json, &mut depth_error),
+                        parse_tool_json(&json, &mut depth_error).unwrap_or_else(empty_object),
                     );
                 }
                 for merge in merges {
@@ -673,6 +749,7 @@ pub fn try_collect(
         stop_reason,
         usage,
         vendor,
+        cut,
     };
     if depth_error {
         return Err(crate::error::GatewayError::new(
@@ -684,15 +761,15 @@ pub fn try_collect(
 }
 
 /// Tool arguments arrive in fragments; a truncated stream must not throw.
-fn parse_tool_json(raw: &Text, depth_error: &mut bool) -> JsValue {
+/// `None` is text that is not JSON, the empty text included.
+fn parse_tool_json(raw: &Text, depth_error: &mut bool) -> Option<JsValue> {
     raw.with_json_source(|source| {
-        match jsjson::parse_bounded(source, crate::deep::depth_of(source)) {
-            Ok(value) => value,
-            Err(crate::deep::ParseError::TooDeep) => {
-                *depth_error = true;
-                JsValue::Object(Vec::new())
-            }
-            Err(crate::deep::ParseError::Syntax) => JsValue::Object(Vec::new()),
-        }
+        let parsed = jsjson::parse_bounded(source, crate::deep::depth_of(source));
+        *depth_error |= matches!(parsed, Err(crate::deep::ParseError::TooDeep));
+        parsed.ok()
     })
+}
+
+fn empty_object() -> JsValue {
+    JsValue::Object(Vec::new())
 }
