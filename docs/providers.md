@@ -53,18 +53,28 @@ earlier one. A guardrail classifier reply that ends this way never admits.
 A reply can stop in the middle of a tool call's arguments: at the output limit,
 at the context window (Claude's `model_context_window_exceeded`, which Chat sees
 as `length` and Responses as `max_output_tokens`), at a stop sequence, at a
-refusal or content filter, at an upstream error or at a disconnect. The gateway does not present
-such a call as one to run:
+refusal or content filter, at an upstream error or at a disconnect. When the
+upstream reports it, the gateway does not present such a call as one to run:
 
 | Client API | Streaming | Buffered |
 |---|---|---|
 | Responses | no `output_item.done`, absent from the final `output` | left out |
 | Chat Completions | the fragments were already sent: check `finish_reason` first | left out |
-| Anthropic Messages | passed through as received: check `stop_reason` first | kept, with `{}` for unfinished input: check `stop_reason` first |
+| Anthropic Messages | passed through as received: check `stop_reason` first | kept, with `{}` for unfinished input (left out under `schema_enforcement_failed` if it never ended): check `stop_reason` first |
 
-Calls that were complete before the cut are delivered as usual. An SDK helper
-that rebuilds a Responses reply from the stream may still list the cut call, as
-`in_progress`; do not run it. Anthropic's own buffered replies leave out a
+Calls that were complete before the cut are delivered as usual, with one
+exception: a last call that takes no arguments and was sent with none looks the
+same as one cut before its first argument, so Responses and buffered Chat leave
+it out.
+
+Two cut calls are not recognised, and reach the client as finished ones:
+
+- **A stop sequence on any provider but Anthropic.** The others report it as an
+  ordinary `stop`.
+- **An earlier parallel call.** Only the last call started is checked.
+
+An SDK helper that rebuilds a Responses reply from the stream may still list the
+cut call, as `in_progress`; do not run it. Anthropic's own buffered replies leave out a
 `strict` call that was cut, where the gateway keeps it. If replies often end this
 way, raise the request's or the target's output limit.
 

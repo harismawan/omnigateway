@@ -525,3 +525,44 @@ fn finished_content_leaves_out_only_the_call_the_reply_was_cut_inside() {
         Some(CollectedBlock::Text { .. })
     ));
 }
+
+/// The cut call is found by its place in `content`, not by its block index: the
+/// two differ when indexes are sparse, and when an unended block is left out.
+#[test]
+fn the_cut_call_is_found_where_block_indexes_are_not_positions() {
+    let text = |index| {
+        [
+            StreamEvent::BlockStart {
+                index,
+                block: ContentBlockStart::Text,
+            },
+            delta(index, Delta::Text { text: "ok".into() }),
+            StreamEvent::BlockEnd { index },
+        ]
+    };
+    let cut_call = |index| {
+        let [open, partial] = open_call(index, "cut", r#"{"b":"#);
+        [open, partial, StreamEvent::BlockEnd { index }]
+    };
+
+    let mut sparse = vec![start()];
+    sparse.extend(text(3));
+    sparse.extend(cut_call(7));
+    sparse.push(end(StopReason::MaxTokens));
+
+    let mut one_left_out = vec![start()];
+    one_left_out.extend(open_call(0, "unended", r#"{"a":"#));
+    one_left_out.extend(text(1));
+    one_left_out.extend(cut_call(2));
+    one_left_out.push(end(StopReason::SchemaEnforcementFailed));
+
+    for events in [sparse, one_left_out] {
+        let r = collect(events);
+        assert_eq!(call_ids(&r), ["cut"]);
+        let finished: Vec<_> = r.finished_content().collect();
+        assert!(
+            matches!(finished[..], [CollectedBlock::Text { .. }]),
+            "{finished:?}"
+        );
+    }
+}
