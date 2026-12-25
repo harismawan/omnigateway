@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)]
 //! Claude Code literals held against a sanitized capture of the real client
-//! (`fixtures/claude-code-2.1.348.json`, procedure in `scripts/capture/claude/`).
+//! (`fixtures/claude-code-2.1.358.json`, procedure in `scripts/capture/claude/`).
 //! Only what the gateway claims to reproduce is pinned; the fixture's `notSent`
 //! and `notReproduced` list what it deliberately leaves out.
 use omni_providers::anthropic::codec::AnthropicCodec;
@@ -10,11 +10,11 @@ use omni_providers::oauth::PendingFlow;
 use serde_json::Value;
 
 fn fixture() -> Value {
-    serde_json::from_str(include_str!("fixtures/claude-code-2.1.348.json")).unwrap()
+    serde_json::from_str(include_str!("fixtures/claude-code-2.1.358.json")).unwrap()
 }
 
 const FIRST: &str = r#"{"model":"m","stream":true,"max_tokens":64,"messages":[{"role":"user","content":[{"type":"text","text":"say hi"}]}]}"#;
-const TOOL_LOOP: &str = r#"{"model":"m","stream":true,"max_tokens":64,"messages":[{"role":"user","content":[{"type":"text","text":"say hi"}]},{"role":"assistant","content":[{"type":"toolUse","id":"t","name":"Read","input":{}}]},{"role":"user","content":[{"type":"toolResult","toolUseId":"t","content":"ok"}]}]}"#;
+const TOOL_LOOP: &str = r#"{"model":"m","stream":true,"max_tokens":64,"messages":[{"role":"user","content":[{"type":"text","text":"read note.txt"}]},{"role":"assistant","content":[{"type":"toolUse","id":"t","name":"Read","input":{}}]},{"role":"user","content":[{"type":"toolResult","toolUseId":"t","content":"ok"}]}]}"#;
 const SECOND: &str = r#"{"model":"m","stream":true,"max_tokens":64,"messages":[{"role":"user","content":[{"type":"text","text":"say hi"}]},{"role":"assistant","content":[{"type":"text","text":"hi"}]},{"role":"user","content":[{"type":"text","text":"now say bye"}]}]}"#;
 
 fn build_turn(
@@ -173,9 +173,9 @@ fn matches_form(text: &str, form: &str, drop: &[&str]) -> bool {
     rest.is_empty()
 }
 
-/// Where the suffix sits in a captured billing form, after holding its
-/// `cc_version` to `<the presented version>.<3 lowercase hex>` exactly.
-fn cc_version_suffix(form: &str) -> std::ops::Range<usize> {
+/// Holds a captured billing form's `cc_version` to
+/// `<the presented version>.<3 lowercase hex>` exactly.
+fn check_cc_version(form: &str) {
     let start = form.find("cc_version=").unwrap() + "cc_version=".len();
     let end = start + form[start..].find(';').unwrap();
     let (version, suffix) = form[start..end].rsplit_once('.').unwrap();
@@ -187,7 +187,6 @@ fn cc_version_suffix(form: &str) -> std::ops::Range<usize> {
                 .all(|b| matches!(b, b'0'..=b'9' | b'a'..=b'f')),
         "{form}"
     );
-    end - 3..end
 }
 
 #[test]
@@ -206,14 +205,10 @@ fn the_billing_block_reproduces_the_captured_turn_forms() {
             let b = build_turn(oauth, request);
             let body: Value = serde_json::from_str(&b.request.body).unwrap();
             let text = body["system"][0]["text"].as_str().unwrap();
-            let mut form = f[form].as_str().unwrap().to_owned();
-            let suffix = cc_version_suffix(&form);
-            // The tool-loop fixture's prompt was "read note.txt"; the suffix is
-            // pinned on the first turn, so only its shape is held here.
-            if request != FIRST {
-                form.replace_range(suffix, "<suffix>");
-            }
-            assert!(matches_form(text, &form, drop), "{text}\n{form}");
+            // The turns open with the captured prompts, so the suffix is held too.
+            let form = f[form].as_str().unwrap();
+            check_cc_version(form);
+            assert!(matches_form(text, form, drop), "{text}\n{form}");
             assert_eq!(body["system"][1]["text"], f["system1"], "{oauth}");
             let id = &text[text.find("cc_prompt_id=").unwrap() + 13..][..36];
             assert_eq!(header(&b, "x-claude-code-prompt-id"), Some(id));
@@ -226,7 +221,12 @@ fn the_billing_block_reproduces_the_captured_turn_forms() {
                 .collect();
             in_captured_order(&keys, &order);
         }
-        assert_eq!(prompt_ids[0], prompt_ids[1], "a tool loop keeps its prompt");
+        let read = build_turn(oauth, &FIRST.replace("say hi", "read note.txt"));
+        assert_eq!(
+            header(&read, "x-claude-code-prompt-id"),
+            Some(prompt_ids[1].as_str()),
+            "a tool loop keeps its prompt"
+        );
         assert_ne!(prompt_ids[0], prompt_ids[2], "a new prompt moves it");
     }
 }

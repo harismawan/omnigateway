@@ -100,11 +100,11 @@ mod tests {
     }
 }
 
-/// The Claude Code 2.1.348 interactive TUI's own headers, in its wire order.
+/// The Claude Code 2.1.358 interactive TUI's own headers, in its wire order.
 ///
-/// Captured 2026-12-16 from the real client against a local recorder
+/// Captured 2026-12-24 from the real client against a local recorder
 /// (`scripts/capture/claude/`, fixture
-/// `tests/fixtures/claude-code-2.1.348.json`), API-key and OAuth legs, in the
+/// `tests/fixtures/claude-code-2.1.358.json`), API-key and OAuth legs, in the
 /// shape it sends to api.anthropic.com. These are the values every request
 /// shares; the codec adds the per-request ones in their captured positions:
 /// `Accept: application/json` (also while streaming), `X-Stainless-Timeout`,

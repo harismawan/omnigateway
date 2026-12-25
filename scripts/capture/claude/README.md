@@ -7,11 +7,11 @@ you what Claude Code *can* send; only a capture tells you what it *does* send.
 This directory runs the real client against a local server that records every
 request byte for byte, with a synthetic API key or a synthetic claude.ai login.
 
-Current measured release: **2.1.348** (2026-12-15), fixture
-`crates/omni-providers/tests/fixtures/claude-code-2.1.348.json`, pinned by
+Current measured release: **2.1.358** (2026-12-24), fixture
+`crates/omni-providers/tests/fixtures/claude-code-2.1.358.json`, pinned by
 `crates/omni-providers/tests/anthropic_fingerprint_literals.rs`. Design and the
 deliberate gaps: `docs/superpowers/specs/2026-11-28-claude-code-2.1.332-fingerprint-design.md`;
-the 2.1.348 measurement: `docs/superpowers/specs/2026-12-16-claude-code-2.1.348-fingerprint-design.md`.
+the 2.1.358 measurement: `docs/superpowers/specs/2026-12-24-claude-code-2.1.358-fingerprint-design.md`.
 
 Nothing here talks to Anthropic. The credentials are fake, the server answers
 locally, and every run happens inside a network namespace that holds only

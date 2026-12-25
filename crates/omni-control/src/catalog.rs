@@ -144,6 +144,6 @@ mod tests {
         );
         assert!(super::rows(Some("")).is_empty());
         assert!(super::rows(Some("qoder")).is_empty());
-        assert_eq!(super::rows(None).len(), 120);
+        assert_eq!(super::rows(None).len(), 124);
     }
 }

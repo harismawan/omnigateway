@@ -4,7 +4,7 @@
 //! claims no prefix of its own.
 
 #[test]
-fn builtin_kilo_lists_forty_four_rows_at_the_published_rates() {
+fn builtin_kilo_lists_forty_six_rows_at_the_published_rates() {
     let providers = omni_router::Providers::builtin();
     let kilo = providers.get("kilo").expect("provider");
     // (id, input, output, cacheRead, cacheWrite, contextWindow, maxOutputTokens)
@@ -19,11 +19,29 @@ fn builtin_kilo_lists_forty_four_rows_at_the_published_rates() {
             128_000.0,
         ),
         (
+            "anthropic/claude-opus-5.6",
+            4.0,
+            20.0,
+            0.2,
+            5.0,
+            1_000_000.0,
+            128_000.0,
+        ),
+        (
             "anthropic/claude-opus-5.5",
             4.0,
             20.0,
             0.2,
             5.0,
+            1_000_000.0,
+            128_000.0,
+        ),
+        (
+            "anthropic/claude-sonnet-5.6",
+            2.0,
+            10.0,
+            0.1,
+            2.5,
             1_000_000.0,
             128_000.0,
         ),
@@ -265,7 +283,7 @@ fn builtin_kilo_lists_forty_four_rows_at_the_published_rates() {
             943_718.0,
         ),
     ];
-    assert_eq!(kilo.catalog.len(), 44);
+    assert_eq!(kilo.catalog.len(), 46);
     for (model, (id, input, output, cache_read, cache_write, context, max_output)) in
         kilo.catalog.iter().zip(expected)
     {
